@@ -38,8 +38,7 @@ const { compareTorrentPaths, padLength, suggestPieceLength, createHybridTorrent 
 );
 const { DEFAULT_TRACKERS } = await import(pathToFileURL(path.join(CORE_DIR, "trackers.js")).href);
 const {
-  buildModelTags,
-  buildEventTemplate,
+  createModelEvent,
   detectFormats,
   parseModelEvent,
 } = await import(pathToFileURL(path.join(CORE_DIR, "nip35.js")).href);
@@ -47,7 +46,7 @@ const { RelayPool } = await import(pathToFileURL(path.join(CORE_DIR, "relay.js")
 
 // Resolve nostr-tools from packages/core (works cleanly under pnpm strict node_modules)
 const coreRequire = createRequire(path.join(REPO_ROOT, "packages/core/package.json"));
-const { finalizeEvent, nip19 } = coreRequire("nostr-tools");
+const { generateSecretKey, nip19 } = coreRequire("nostr-tools");
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -307,11 +306,61 @@ async function runSelfTest() {
     throw new Error("SELF-TEST FAIL (single-file infoBytes mismatch)");
   }
 
+  // 3. NIP-35 createModelEvent -> parseModelEvent round-trip parity
+  const testSk = generateSecretKey();
+  const sampleBep19 = "https://nostrface.co/ws/model/test-org/Test-Multi/0123456789abcdef0123456789abcdef01234567/";
+  const sampleFlat = "https://huggingface.co/test-org/Test-Multi/resolve/0123456789abcdef0123456789abcdef01234567/";
+  const signed = createModelEvent(
+    {
+      type: "model",
+      modelId: "test-org/Test-Multi",
+      title: "test-org/Test-Multi",
+      infoHashHex: actualMulti.infoHashV1,
+      infoHashV2Hex: actualMulti.infoHashV2,
+      totalSize: streamedMulti.reduce((s, f) => s + f.length, 0),
+      revision: "0123456789abcdef0123456789abcdef01234567",
+      upstream: "https://huggingface.co/test-org/Test-Multi",
+      formats: detectFormats(streamedMulti.map((f) => f.path)),
+      description: "self-test model",
+      trackers: DEFAULT_TRACKERS,
+      webSeeds: [sampleBep19],
+      flatWebSeeds: [sampleFlat],
+      files: streamedMulti.map((r) => ({
+        name: r.path,
+        size: r.length,
+        sha256: r.sha256,
+        ...(r.piecesRoot ? { piecesRoot: r.piecesRoot } : {}),
+      })),
+    },
+    testSk,
+  );
+  const parsed = parseModelEvent(signed);
+  if (!parsed) throw new Error("SELF-TEST FAIL (parseModelEvent returned null)");
+  if (parsed.infoHashHex !== actualMulti.infoHashV1 || parsed.infoHashV2 !== actualMulti.infoHashV2) {
+    throw new Error("SELF-TEST FAIL (NIP-35 infoHash v1/v2 round-trip mismatch)");
+  }
+  if (
+    parsed.webSeedEntries.length !== 2 ||
+    parsed.webSeedEntries[0].url !== sampleBep19 ||
+    parsed.webSeedEntries[0].flat !== false ||
+    parsed.webSeedEntries[1].url !== sampleFlat ||
+    parsed.webSeedEntries[1].flat !== true
+  ) {
+    throw new Error("SELF-TEST FAIL (NIP-35 webSeedEntries round-trip mismatch)");
+  }
+  if (
+    parsed.files.length !== streamedMulti.length ||
+    parsed.files.some((f, i) => f.sha256 !== streamedMulti[i].sha256 || f.piecesRoot !== streamedMulti[i].piecesRoot)
+  ) {
+    throw new Error("SELF-TEST FAIL (NIP-35 files sha256/piecesRoot round-trip mismatch)");
+  }
+
   console.log(
     JSON.stringify({
       selfTest: "PASS",
       multi: { v1: actualMulti.infoHashV1, v2: actualMulti.infoHashV2 },
       single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
+      eventId: signed.id,
     }),
   );
 }
@@ -875,9 +924,8 @@ async function processJob(job, sk, lane) {
     modelId: repoId,
     title: repoId,
     infoHashHex: infoHashV1,
-    infoHashV2,
+    infoHashV2Hex: infoHashV2,
     totalSize: totalBytes,
-    pieceLength,
     revision: commitSha,
     upstream: `https://huggingface.co/${hfPathPrefix}`,
     license: detectLicense(meta),
@@ -890,11 +938,8 @@ async function processJob(job, sk, lane) {
         ? meta.cardData.summary.trim().slice(0, 500)
         : `Archived from Hugging Face (${repoId} @ ${commitSha.slice(0, 12)}) via NostrFace zero-disk RAM stream-archiver.`,
     trackers: DEFAULT_TRACKERS,
-    webSeeds: [bep19WebSeed, flatHfWebSeed],
-    webSeedEntries: [
-      { url: bep19WebSeed, flat: false },
-      { url: flatHfWebSeed, flat: true },
-    ],
+    webSeeds: [bep19WebSeed],
+    flatWebSeeds: [flatHfWebSeed],
     files: results.map((r) => ({
       name: r.path,
       size: r.length,
@@ -903,14 +948,12 @@ async function processJob(job, sk, lane) {
     })),
   };
 
-  const tags = buildModelTags(input);
-  const template = buildEventTemplate(input, tags);
-  const signed = finalizeEvent(template, sk);
+  const signed = createModelEvent(input, sk);
 
-  // Publish to all configured relays (best-effort parallel; require >= 1 OK)
+  // Publish to all configured relays (best-effort; require >= 1 OK)
   const acceptedBy = [];
   for (const relayUrl of PUBLISH_RELAYS) {
-    const pool = new RelayPool([relayUrl], 8000);
+    const pool = new RelayPool([relayUrl], { timeoutMs: 8000 });
     try {
       await pool.connect();
       const pub = await pool.publish(signed);
