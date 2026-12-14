@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { HEALTH_THRESHOLDS } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
-import { loadFollows, loadMutes } from "../lib/store";
+import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { resolveHealth } from "../lib/health";
 import { GIB } from "../lib/facets";
 import {
@@ -94,16 +94,14 @@ export default function Swarm() {
   const [scope, setScope] = useState<Scope>("all");
   const [pledgeGb, setPledgeGb] = useState<number>(500);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [mutes] = useState<string[]>(() => loadMutes());
-  const [follows] = useState<string[]>(() => loadFollows());
-  const followSet = useMemo(() => new Set(follows), [follows]);
+  const sg = useSocialGraph();
+  const followSet = sg.trustedAuthorities;
 
   const rows = useMemo(() => {
-    const muteSet = new Set(mutes);
     const seen = new Set<string>();
     const out = [];
     for (const m of models) {
-      if (muteSet.has(m.event.pubkey)) continue;
+      if (shouldHideAuthor(m.event.pubkey)) continue;
       const k = m.infoHashHex.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
@@ -120,7 +118,8 @@ export default function Swarm() {
       out.push({ m, health, bucket: classifySwarmBucket(health.seeders) });
     }
     return out;
-  }, [models, index, mutes, scope]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, index, sg.version, scope]);
 
   const stats = useMemo(() => {
     const counts: Record<SwarmBucket, number> = {

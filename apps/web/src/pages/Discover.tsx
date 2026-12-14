@@ -1,8 +1,8 @@
 /**
  * Discover — OpenWeights v2 Terminal Archive.
  * Hero terminal query bar + quick filters, 6 real-data KPI tiles + survival bar,
- * Models | Datasets tabs, WoT scope, Cards | Table toggle, sort, right rail
- * (Endangered + Recently published), and dense Archive Index table.
+ * Models | Datasets tabs, nostr-social-graph WoT scope, Cards | Table toggle, sort,
+ * right rail (Endangered + Recently published), and dense Archive Index table.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -20,11 +20,17 @@ import type { ModelType, ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { healthBucket, resolveHealth } from "../lib/health";
 import { paginate, sortRows, type Row, type SortKey } from "../lib/facets";
-import { loadFollows, loadMutes } from "../lib/store";
+import {
+  getSocialRelation,
+  shouldHideAuthor,
+  useSocialGraph,
+  type SocialRelation,
+} from "../lib/socialGraph";
 import {
   downloadCommandFor,
   humanSize,
   relativeTime,
+  toNpub,
   truncPubkey,
 } from "../lib/format";
 import {
@@ -37,13 +43,15 @@ import {
 import CatalogStatsStrip, { computeCatalogKpi } from "../components/CatalogStatsStrip";
 import ModelCard from "../components/ModelCard";
 import ArchiveTable from "../components/ArchiveTable";
+import SocialDistanceBadge from "../components/SocialDistanceBadge";
 import Pager from "../components/Pager";
 
-type WotScope = "all" | "follows";
+type WotScope = "all" | "network" | "follows";
 type ViewMode = "cards" | "table";
 
 const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
   { value: "newest", label: "Newest" },
+  { value: "trust", label: "Social Graph (WoT)" },
   { value: "seeded", label: "Most Seeded" },
   { value: "largest", label: "Largest" },
   { value: "smallest", label: "Smallest" },
@@ -54,6 +62,7 @@ export default function Discover() {
   const feed = useModelFeed();
   const { models, status, connectedRelays, error } = feed;
   const { index } = useSwarmHealth();
+  const sg = useSocialGraph();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -67,9 +76,6 @@ export default function Discover() {
   const [scope, setScope] = useState<WotScope>("all");
   const [view, setView] = useState<ViewMode>("cards");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [follows] = useState<string[]>(() => loadFollows());
-  const [mutes] = useState<string[]>(() => loadMutes());
-  const followSet = useMemo(() => new Set(follows), [follows]);
 
   const setNav = (t: ModelType, p: number, s: SortKey = sort) => {
     const next = new URLSearchParams();
@@ -79,34 +85,68 @@ export default function Discover() {
     setParams(next, { replace: true });
   };
 
-  const visible = useMemo(() => {
-    const muteSet = new Set(mutes);
-    let list = models.filter((m) => !muteSet.has(m.event.pubkey));
-    if (scope === "follows") {
-      list = list.filter((m) => followSet.has(m.event.pubkey));
+  // Memoize SocialRelation lookups per unique publisher pubkey for this graph revision
+  const relationByPubkey = useMemo(() => {
+    const map = new Map<string, SocialRelation>();
+    for (const m of models) {
+      const pk = m.event.pubkey.toLowerCase();
+      if (!pk || map.has(pk)) continue;
+      map.set(pk, getSocialRelation(pk));
     }
-    return list;
-  }, [models, scope, followSet, mutes]);
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, sg.version]);
 
-  const rows: Row[] = useMemo(
-    () => visible.map((m) => ({ m, health: resolveHealth(m, index) })),
-    [visible, index],
-  );
+  const unhiddenRows: Row[] = useMemo(() => {
+    const out: Row[] = [];
+    for (const m of models) {
+      const pk = m.event.pubkey.toLowerCase();
+      if (pk && shouldHideAuthor(pk)) continue;
+      const social = pk ? relationByPubkey.get(pk) : undefined;
+      out.push({ m, health: resolveHealth(m, index), social });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, index, relationByPubkey, sg.version]);
+
+  const scopeCounts = useMemo(() => {
+    let network = 0;
+    let follows = 0;
+    for (const r of unhiddenRows) {
+      const d = r.social?.distance;
+      if (d !== null && d !== undefined) {
+        if (d <= 2) network += 1;
+        if (d <= 1) follows += 1;
+      }
+    }
+    return { all: unhiddenRows.length, network, follows };
+  }, [unhiddenRows]);
+
+  const rows: Row[] = useMemo(() => {
+    if (scope === "follows") {
+      return unhiddenRows.filter((r) => r.social?.distance !== null && (r.social?.distance ?? 1000) <= 1);
+    }
+    if (scope === "network") {
+      return unhiddenRows.filter((r) => r.social?.distance !== null && (r.social?.distance ?? 1000) <= 2);
+    }
+    return unhiddenRows;
+  }, [unhiddenRows, scope]);
 
   // Deduplicated-by-infohash catalog metrics (real data only)
   const kpi = useMemo(() => computeCatalogKpi(rows), [rows]);
 
   const typeCounts = useMemo(() => {
     const c = { model: 0, dataset: 0 };
-    for (const m of visible) c[m.type] += 1;
+    for (const r of rows) c[r.m.type] += 1;
     return c;
-  }, [visible]);
+  }, [rows]);
 
   const sortedOfType = useMemo(() => {
     const filtered = rows.filter((r) => r.m.type === type);
     return sortRows(filtered, {
       q: "",
       type,
+      wot: "all",
       format: [],
       size: [],
       license: [],
@@ -147,15 +187,17 @@ export default function Discover() {
       .slice(0, 4);
   }, [rows]);
 
-  // Right rail: recently published (followed npubs when present, else latest relay events)
+  // Right rail: recently published (in-network ≤2 publishers when present, else latest relay events)
   const recentRail = useMemo(() => {
-    const followedOnly = rows.filter((r) => followSet.has(r.m.event.pubkey));
-    const source = followedOnly.length > 0 ? followedOnly : rows;
+    const inNetwork = rows.filter(
+      (r) => r.social?.distance !== null && (r.social?.distance ?? 1000) <= 2,
+    );
+    const source = inNetwork.length > 0 ? inNetwork : rows;
     return {
-      isFollowedOnly: followedOnly.length > 0,
+      isNetworkOnly: inNetwork.length > 0,
       items: source.slice(0, 4),
     };
-  }, [rows, followSet]);
+  }, [rows]);
 
   const submitHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -195,20 +237,35 @@ export default function Discover() {
               Discover Archives
             </h1>
             <p className="font-mono text-xs text-ink-dim">
-              Browse, sort, and filter every signed kind-2003 model and dataset across your configured Nostr relays.
+              Browse, sort, and filter every signed kind-2003 model and dataset with client-side Nostr Social Graph trust.
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 rounded border border-edge bg-panel-subtle px-3 py-1.5 font-mono text-[11px] text-ink-dim">
-            <StatusDot state={dot} />
-            <span>
-              {status === "open"
-                ? `${connectedRelays} relay${connectedRelays === 1 ? "" : "s"} live`
-                : status === "connecting"
-                  ? "querying relays…"
-                  : status === "degraded"
-                    ? "cached snapshot"
-                    : "offline"}
-            </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {sg.stats.loaded && sg.stats.users > 0 && (
+              <Link
+                to="/settings#wot"
+                className="inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-primary hover:text-primary transition-colors"
+                title={`Social graph (${sg.stats.users.toLocaleString()} profiles, ${sg.stats.follows.toLocaleString()} follows)`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-info" aria-hidden="true" />
+                <span>
+                  {sg.stats.rootedAtViewer ? "Your graph" : "Public graph"} ·{" "}
+                  {sg.stats.users.toLocaleString()} users
+                </span>
+              </Link>
+            )}
+            <div className="inline-flex items-center gap-2 rounded border border-edge bg-panel-subtle px-3 py-1.5 font-mono text-[11px] text-ink-dim">
+              <StatusDot state={dot} />
+              <span>
+                {status === "open"
+                  ? `${connectedRelays} relay${connectedRelays === 1 ? "" : "s"} live`
+                  : status === "connecting"
+                    ? "querying relays…"
+                    : status === "degraded"
+                      ? "cached snapshot"
+                      : "offline"}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -288,12 +345,13 @@ export default function Discover() {
             ]}
           />
           <Segmented<WotScope>
-            ariaLabel="Trust scope"
+            ariaLabel="Social Graph scope"
             value={scope}
             onChange={setScope}
             options={[
               { value: "all", label: "All Relays" },
-              { value: "follows", label: `Follows (${follows.length})` },
+              { value: "network", label: `Network ≤2 (${scopeCounts.network})` },
+              { value: "follows", label: `Following (${scopeCounts.follows})` },
             ]}
           />
         </div>
@@ -343,13 +401,13 @@ export default function Discover() {
       </div>
 
       {/* Notices & states */}
-      {scope === "follows" && follows.length === 0 && (
+      {scope === "follows" && sg.trustedAuthorities.size === 0 && (
         <Panel className="p-4 border-warn/50 bg-warn-tint font-mono text-xs text-warn flex items-center justify-between gap-3 flex-wrap">
           <span>
-            Your Web-of-Trust follow list is empty — add trusted publisher or scraper npubs in Settings.
+            No followed pubkeys yet — connect NIP-07, set your social graph root, or pin trusted publisher npubs in Settings.
           </span>
           <Link to="/settings#wot" className="underline font-semibold">
-            Open Settings →
+            Open Social Graph Settings →
           </Link>
         </Panel>
       )}
@@ -394,13 +452,19 @@ export default function Discover() {
             </Panel>
           )}
 
-          {scope === "follows" && follows.length > 0 && visible.length === 0 && (
-            <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
-              No events from the {follows.length} pubkey(s) you follow.
+          {scope !== "all" && unhiddenRows.length > 0 && rows.length === 0 && (
+            <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-2">
+              <p>
+                No archives from publishers within{" "}
+                {scope === "follows" ? "your direct follows (distance ≤1)" : "your social network (distance ≤2)"}.
+              </p>
+              <Link to="/settings#wot" className="text-primary hover:underline inline-block">
+                Configure Social Graph root &amp; follows →
+              </Link>
             </Panel>
           )}
 
-          {visible.length > 0 && sortedOfType.length === 0 && (
+          {rows.length > 0 && sortedOfType.length === 0 && (
             <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
               No {type === "dataset" ? "datasets" : "models"} on the configured relays yet.
             </Panel>
@@ -409,19 +473,19 @@ export default function Discover() {
           {slice.length > 0 &&
             (view === "cards" ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {slice.map(({ m, health }) => (
+                {slice.map(({ m, health, social }) => (
                   <ModelCard
                     key={m.event.id}
                     m={m}
                     health={health}
-                    followed={followSet.has(m.event.pubkey)}
+                    followed={Boolean(social?.isFollowed)}
+                    relation={social}
                   />
                 ))}
               </div>
             ) : (
               <ArchiveTable
                 rows={slice}
-                follows={followSet}
                 label={`${type === "dataset" ? "Datasets" : "Models"} table`}
               />
             ))}
@@ -514,7 +578,7 @@ export default function Discover() {
                 Recently published
               </div>
               <span className="font-mono text-[10px] text-primary">
-                {recentRail.isFollowedOnly ? "Followed npubs" : "Relay stream"}
+                {recentRail.isNetworkOnly ? "Social graph ≤2" : "Relay stream"}
               </span>
             </div>
             {recentRail.items.length === 0 ? (
@@ -523,12 +587,20 @@ export default function Discover() {
               </p>
             ) : (
               <ul className="divide-y divide-edge/70">
-                {recentRail.items.map(({ m }) => (
+                {recentRail.items.map(({ m, social }) => (
                   <li key={m.event.id} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-mono text-[10px] text-primary truncate">
-                        {truncPubkey(m.event.pubkey)} ·{" "}
-                        <span className="text-ink-faint">{relativeTime(m.event.created_at)}</span>
+                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-primary truncate">
+                        {social && <SocialDistanceBadge relation={social} size={13} />}
+                        <Link
+                          to={`/p/${toNpub(m.event.pubkey)}`}
+                          className="hover:underline truncate"
+                        >
+                          {truncPubkey(m.event.pubkey)}
+                        </Link>
+                        <span className="text-ink-faint shrink-0">
+                          · {relativeTime(m.event.created_at)}
+                        </span>
                       </div>
                       <Link
                         to={`/model/${m.infoHashHex}`}
@@ -569,7 +641,7 @@ export default function Discover() {
               </Link>
             </div>
           </div>
-          <ArchiveTable rows={slice} follows={followSet} label="Archive Index" />
+          <ArchiveTable rows={slice} label="Archive Index" />
         </section>
       )}
     </main>

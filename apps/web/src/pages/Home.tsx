@@ -10,7 +10,8 @@ import { ArrowRight, Check, Copy, Search as SearchIcon, ShieldCheck } from "luci
 import type { ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
-import { loadMutes, loadRelays } from "../lib/store";
+import { loadRelays } from "../lib/store";
+import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { downloadCommandFor, humanSize, toNpub, truncHex } from "../lib/format";
 import {
   AsciiHealthBar,
@@ -70,23 +71,23 @@ export default function Home() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [typedPlaceholder, setTypedPlaceholder] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [mutes] = useState<string[]>(() => loadMutes());
+  const sg = useSocialGraph();
   const [primaryRelay] = useState<string>(() => loadRelays()[0] ?? "wss://relay.nostrface.co");
 
   // Deduplicated-by-infohash catalog rows
   const catalog = useMemo(() => {
-    const muteSet = new Set(mutes);
     const seen = new Set<string>();
     const out = [];
     for (const m of models) {
-      if (muteSet.has(m.event.pubkey)) continue;
+      if (shouldHideAuthor(m.event.pubkey)) continue;
       const k = m.infoHashHex.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
       out.push({ m, health: resolveHealth(m, index) });
     }
     return out;
-  }, [models, index, mutes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, index, sg.version]);
 
   const kpi = useMemo(() => computeCatalogKpi(catalog), [catalog]);
 

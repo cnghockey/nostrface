@@ -2,11 +2,13 @@
  * Faceted search: filter / sort / paginate the cached kind-2003 feed.
  *
  * All state lives in the URL query string so result links are shareable:
- *   q, type (all|model|dataset), format, size, license, health, arch, quant
+ *   q, type (all|model|dataset), wot (all|follows|network|extended),
+ *   format, size, license, health, arch, quant
  *   (comma-separated, OR within a facet, AND across facets), sort, per, page.
  */
 import type { ModelType, ParsedModelEvent } from "@nostrface/core";
 import { healthBucket, type HealthBucket, type ModelHealth } from "./health";
+import type { SocialRelation } from "./socialGraph";
 
 export const GIB = 1024 ** 3;
 
@@ -44,9 +46,18 @@ export function formatFacets(m: ParsedModelEvent): FormatFacet[] {
 
 export const HEALTH_FACETS: HealthBucket[] = ["immortal", "vulnerable", "endangered", "unknown"];
 
-export type SortKey = "relevance" | "newest" | "largest" | "smallest" | "seeded" | "name";
+export type WotFacet = "all" | "follows" | "network" | "extended";
+export const WOT_FACETS: { value: WotFacet; label: string; maxDistance: number | null }[] = [
+  { value: "all", label: "All relays", maxDistance: null },
+  { value: "follows", label: "Following (≤1)", maxDistance: 1 },
+  { value: "network", label: "Friends of friends (≤2)", maxDistance: 2 },
+  { value: "extended", label: "Extended network (≤3)", maxDistance: 3 },
+];
+
+export type SortKey = "relevance" | "trust" | "newest" | "largest" | "smallest" | "seeded" | "name";
 export const SORTS: { value: SortKey; label: string }[] = [
   { value: "relevance", label: "Relevance" },
+  { value: "trust", label: "Social Graph (WoT)" },
   { value: "newest", label: "Newest" },
   { value: "largest", label: "Largest" },
   { value: "smallest", label: "Smallest" },
@@ -61,6 +72,7 @@ export type FacetType = "all" | ModelType;
 export interface FacetState {
   q: string;
   type: FacetType;
+  wot: WotFacet;
   format: string[];
   size: string[];
   license: string[];
@@ -83,12 +95,14 @@ function list(params: URLSearchParams, key: string): string[] {
 
 export function readFacetState(params: URLSearchParams): FacetState {
   const typeRaw = params.get("type");
+  const wotRaw = params.get("wot") as WotFacet | null;
   const sortRaw = params.get("sort") as SortKey | null;
   const perRaw = Number(params.get("per"));
   const pageRaw = Number(params.get("page"));
   return {
     q: params.get("q") ?? "",
     type: typeRaw === "model" || typeRaw === "dataset" ? typeRaw : "all",
+    wot: wotRaw && WOT_FACETS.some((w) => w.value === wotRaw) ? wotRaw : "all",
     format: list(params, "format"),
     size: list(params, "size"),
     license: list(params, "license"),
@@ -106,6 +120,7 @@ export function writeFacetState(s: FacetState): URLSearchParams {
   const p = new URLSearchParams();
   if (s.q.trim()) p.set("q", s.q);
   if (s.type !== "all") p.set("type", s.type);
+  if (s.wot !== "all") p.set("wot", s.wot);
   for (const k of LIST_KEYS) if (s[k].length > 0) p.set(k, s[k].join(","));
   if (s.sort !== "relevance") p.set("sort", s.sort);
   if (s.per !== 25) p.set("per", String(s.per));
@@ -116,6 +131,17 @@ export function writeFacetState(s: FacetState): URLSearchParams {
 export interface Row {
   m: ParsedModelEvent;
   health: ModelHealth;
+  social?: SocialRelation;
+}
+
+export function matchesWot(r: Row, wot: WotFacet): boolean {
+  if (wot === "all") return true;
+  const dist = r.social?.distance;
+  if (dist === null || dist === undefined) return false;
+  if (wot === "follows") return dist <= 1;
+  if (wot === "network") return dist <= 2;
+  if (wot === "extended") return dist <= 3;
+  return true;
 }
 
 /** Value(s) a row contributes to each facet. */
@@ -179,9 +205,14 @@ function matchesFacets(r: Row, s: FacetState, skip?: ListFacetKey): boolean {
   return true;
 }
 
-/** Rows of the selected type (or all types) that match the text query (pre-facet). */
+/** Rows of the selected type + WoT scope that match the text query (pre-facet). */
 export function baseRows(rows: Row[], s: FacetState): Row[] {
-  return rows.filter((r) => (s.type === "all" || r.m.type === s.type) && textScore(r.m, s.q) > 0);
+  return rows.filter(
+    (r) =>
+      (s.type === "all" || r.m.type === s.type) &&
+      matchesWot(r, s.wot) &&
+      textScore(r.m, s.q) > 0,
+  );
 }
 
 export function applyFacets(rows: Row[], s: FacetState): Row[] {
@@ -189,13 +220,37 @@ export function applyFacets(rows: Row[], s: FacetState): Row[] {
   return sortRows(out, s);
 }
 
+function socialOrderDistance(r: Row): number {
+  if (r.social?.isOvermuted) return 2000;
+  return r.social?.distance ?? 1000;
+}
+
+function compareSocialTrust(a: Row, b: Row): number {
+  return (
+    socialOrderDistance(a) - socialOrderDistance(b) ||
+    (b.social?.followedByFriendsCount ?? 0) - (a.social?.followedByFriendsCount ?? 0)
+  );
+}
+
 export function sortRows(rows: Row[], s: FacetState): Row[] {
   const byNewest = (a: Row, b: Row) => b.m.event.created_at - a.m.event.created_at;
   const out = [...rows];
   switch (s.sort) {
     case "relevance":
-      if (!s.q.trim()) return out.sort(byNewest);
-      return out.sort((a, b) => textScore(b.m, s.q) - textScore(a.m, s.q) || byNewest(a, b));
+      if (!s.q.trim()) return out.sort((a, b) => compareSocialTrust(a, b) || byNewest(a, b));
+      return out.sort(
+        (a, b) =>
+          textScore(b.m, s.q) - textScore(a.m, s.q) ||
+          compareSocialTrust(a, b) ||
+          byNewest(a, b),
+      );
+    case "trust":
+      return out.sort(
+        (a, b) =>
+          compareSocialTrust(a, b) ||
+          b.health.seeders - a.health.seeders ||
+          byNewest(a, b),
+      );
     case "newest":
       return out.sort(byNewest);
     case "largest":
@@ -228,6 +283,21 @@ export function facetCounts(
   for (const r of baseRows(rows, s)) {
     if (!matchesFacets(r, s, key)) continue;
     for (const v of new Set(facetValues(r, key))) counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Counts per WoT scope holding type + text query + list facets constant. */
+export function wotCounts(rows: Row[], s: FacetState): Record<WotFacet, number> {
+  const counts: Record<WotFacet, number> = { all: 0, follows: 0, network: 0, extended: 0 };
+  for (const r of rows) {
+    if (s.type !== "all" && r.m.type !== s.type) continue;
+    if (textScore(r.m, s.q) <= 0) continue;
+    if (!matchesFacets(r, s)) continue;
+    counts.all += 1;
+    if (matchesWot(r, "follows")) counts.follows += 1;
+    if (matchesWot(r, "network")) counts.network += 1;
+    if (matchesWot(r, "extended")) counts.extended += 1;
   }
   return counts;
 }

@@ -9,15 +9,19 @@ import { Check, Copy, Magnet } from "lucide-react";
 import type { Row } from "../lib/facets";
 import { magnetFor } from "./ModelCard";
 import { HealthBadge, TrustBadge, TypeBadge } from "./HealthBadge";
+import SocialDistanceBadge from "./SocialDistanceBadge";
 import { downloadCommandFor, humanSize, truncHex } from "../lib/format";
+import type { SocialRelation } from "../lib/socialGraph";
 
 export default function ArchiveTable({
   rows,
   follows = new Set<string>(),
+  getRelation,
   label = "Archive index",
 }: {
   rows: Row[];
   follows?: Set<string>;
+  getRelation?: (pubkey: string) => SocialRelation;
   label?: string;
 }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -55,9 +59,11 @@ export default function ArchiveTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-edge/70 text-xs">
-          {rows.map(({ m, health }) => {
+          {rows.map((row) => {
+            const { m, health } = row;
             const hashesPublished = m.files.length > 0 && m.files.every((f) => Boolean(f.sha256));
-            const followed = follows.has(m.event.pubkey);
+            const relation = row.social ?? getRelation?.(m.event.pubkey) ?? null;
+            const followed = relation ? relation.isFollowed : follows.has(m.event.pubkey);
             const magnet = magnetFor(m);
             const cmd = downloadCommandFor(m, true);
             const fmtLabel = [
@@ -97,7 +103,14 @@ export default function ArchiveTable({
                   {m.license ?? "—"}
                 </td>
                 <td className="py-2.5 px-1.5 whitespace-nowrap">
-                  <TrustBadge hashesPublished={hashesPublished} followed={followed} />
+                  <span className="inline-flex items-center gap-1.5">
+                    {relation && <SocialDistanceBadge relation={relation} size={14} />}
+                    <TrustBadge
+                      hashesPublished={hashesPublished}
+                      followed={followed}
+                      relation={relation}
+                    />
+                  </span>
                 </td>
                 <td className="py-2.5 px-1.5 whitespace-nowrap">
                   <HealthBadge h={health} compact />

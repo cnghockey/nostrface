@@ -1,5 +1,5 @@
 /** App shell: React Router routes + shared TopNavBar + terminal grid background. */
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import TopNavBar from "./components/TopNavBar";
 import CommandPalette from "./components/CommandPalette";
@@ -17,12 +17,17 @@ import Terms from "./pages/Terms";
 import Donate from "./pages/Donate";
 import Profile from "./pages/Profile";
 import { ONION_URL } from "./lib/store";
+import { warmSocialGraph } from "./lib/socialGraph";
 
 const Swarm3D = lazy(() => import("./pages/Swarm3D"));
 
 export default function App() {
   const { pathname } = useLocation();
   const isFullBleed = pathname === "/swarm/3d";
+
+  useEffect(() => {
+    void warmSocialGraph();
+  }, []);
 
   return (
     <div className="min-h-screen bg-grid-terminal text-ink font-sans flex flex-col">
