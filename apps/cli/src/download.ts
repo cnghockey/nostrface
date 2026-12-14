@@ -506,23 +506,27 @@ export async function runDownload(
   );
   const httpSeeds: WebSeed[] = [...parsed.webSeedEntries, ...ipfsFallbackSeeds];
   const v1 = v1Of(parsed);
+  const v2 = parsed.infoHashV2 && /^[0-9a-f]{64}$/i.test(parsed.infoHashV2) ? parsed.infoHashV2.toLowerCase() : undefined;
   const trackers = [...new Set([...(parsed.trackers ?? []), ...(input.trackers ?? [])])];
 
   // ---- 1. BitTorrent engine ----
   let engine: TorrentEngine | null = null;
   let fetchRes: FetchResult | null = null;
   let engineReport: Record<string, unknown> = { used: false };
-  if (input.p2p !== false && v1) {
+  if (input.p2p !== false && (v1 || v2)) {
     const loaded = await loadEngine(input.engineOptions, input.engineFactory);
     if (!loaded.engine) {
       const msg = `torrent engine unavailable (${loaded.error}); falling back to web seeds`;
       warnings.push(msg);
       log?.("warning: " + msg + "\n");
       engineReport = { used: false, error: loaded.error };
+    } else if (!v1 && !loaded.engine.supportsV2) {
+      warnings.push("event has no v1 infohash; BitTorrent engine skipped");
+      await loaded.engine.destroy();
     } else {
       engine = loaded.engine;
     }
-  } else if (input.p2p !== false && !v1) {
+  } else if (input.p2p !== false && !v1 && !v2) {
     warnings.push("event has no v1 infohash; BitTorrent engine skipped");
   }
 
@@ -544,9 +548,14 @@ export async function runDownload(
   await mkdir(dir, { recursive: true });
 
   try {
-    if (engine && v1) {
+    if (engine && (v1 || (v2 && engine.supportsV2))) {
       // peers only: HTTP seeds are served by step 2 (see header)
-      const engineMagnet = createMagnet({ infoHashHex: v1, name: input.modelId, trackers });
+      const engineMagnet = createMagnet({
+        infoHashHex: v1,
+        infoHashV2Hex: engine.supportsV2 ? v2 : undefined,
+        name: input.modelId,
+        trackers,
+      });
       const metadataTimeoutMs = input.peerTimeoutMs ?? (httpSeeds.length > 0 ? 15_000 : 120_000);
       log?.(
         `p2p: ${engine.name} [${engine.transports.join(",")}] looking for peers` +
