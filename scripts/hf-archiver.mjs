@@ -19,7 +19,7 @@
  */
 
 import http from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -72,9 +72,13 @@ const PUBLISH_RELAYS = (
   .map((s) => s.trim())
   .filter(Boolean);
 
-const FILE_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.ARCHIVER_CONCURRENCY || "2")));
-const RANGE_PREFETCH = Math.max(1, Math.min(6, Number(process.env.ARCHIVER_PREFETCH || "3")));
-const RANGE_CHUNK_BYTES = Math.max(1, Number(process.env.ARCHIVER_CHUNK_MB || "4")) * 1024 * 1024;
+const FILE_CONCURRENCY = Math.max(1, Math.min(6, Number(process.env.ARCHIVER_CONCURRENCY || "3")));
+const RANGE_PREFETCH = Math.max(1, Math.min(8, Number(process.env.ARCHIVER_PREFETCH || "4")));
+const RANGE_CHUNK_BYTES = Math.max(1, Number(process.env.ARCHIVER_CHUNK_MB || "8")) * 1024 * 1024;
+const FAST_LANE_MAX_BYTES = Number(
+  process.env.ARCHIVER_FAST_MAX_BYTES || String(20 * 1024 ** 3),
+); // 20 GiB
+const ARCHIVER_SECRET = (process.env.ARCHIVER_SECRET || "").trim();
 
 const MAX_USER_REPO_BYTES = Number(process.env.ARCHIVER_MAX_BYTES || String(1024 ** 4)); // 1 TiB
 const MAX_TRENDING_REPO_BYTES = Number(
@@ -668,9 +672,9 @@ function checkRateLimit(ip) {
 }
 
 // ---------------------------------------------------------------------------
-// Enqueue & Worker Loop
+// Enqueue & 2-Lane Worker Loop (fast lane <= 20 GiB + heavy lane > 20 GiB)
 // ---------------------------------------------------------------------------
-let workerActive = false;
+const activeLanes = { fast: false, heavy: false };
 
 async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes = MAX_USER_REPO_BYTES }) {
   const meta = await fetchHfRepoMeta(repoId, type, revision);
@@ -738,16 +742,23 @@ async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes =
   return { status: "queued", job };
 }
 
-function pickNextQueuedJob() {
+function pickNextQueuedJob(lane) {
   const queued = state.jobs.filter((j) => j.status === "queued");
   if (queued.length === 0) return null;
-  // Higher priority first (user > trending), then FIFO (oldest createdAt first)
-  queued.sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
-  return queued[0];
+  const sortFn = (a, b) => b.priority - a.priority || a.createdAt - b.createdAt;
+  if (lane === "fast") {
+    const small = queued.filter((j) => j.bytesTotal <= FAST_LANE_MAX_BYTES).sort(sortFn);
+    return small[0] || null;
+  }
+  // Heavy lane prefers > FAST_LANE_MAX_BYTES, falling back to any queued job if no heavy job is waiting.
+  const heavy = queued.filter((j) => j.bytesTotal > FAST_LANE_MAX_BYTES).sort(sortFn);
+  if (heavy.length > 0) return heavy[0];
+  return [...queued].sort(sortFn)[0] || null;
 }
 
-async function processJob(job, sk) {
+async function processJob(job, sk, lane) {
   job.status = "running";
+  job.lane = lane;
   job.startedAt = Math.floor(Date.now() / 1000);
   job.bytesDone = 0;
   job.filesDone = 0;
@@ -893,32 +904,37 @@ async function processJob(job, sk) {
   );
 }
 
-async function kickWorker() {
-  if (workerActive) return;
-  const sk = loadSecretKey();
-  if (!sk) {
-    console.error("[archiver] ERROR: no signing key (ARCHIVER_NSEC / NF_NSEC / OW_SCRAPE_NSEC)");
-    return;
-  }
-  workerActive = true;
+async function runLane(lane, sk) {
+  if (activeLanes[lane]) return;
+  activeLanes[lane] = true;
   try {
     while (true) {
-      const next = pickNextQueuedJob();
+      const next = pickNextQueuedJob(lane);
       if (!next) break;
       try {
-        await processJob(next, sk);
+        await processJob(next, sk, lane);
       } catch (err) {
         next.status = "failed";
         next.completedAt = Math.floor(Date.now() / 1000);
         next.currentFile = null;
         next.error = err?.message || String(err);
         saveState();
-        console.error(`[archiver] FAIL ${next.id} ${next.repoId}: ${next.error}`);
+        console.error(`[archiver:${lane}] FAIL ${next.id} ${next.repoId}: ${next.error}`);
       }
     }
   } finally {
-    workerActive = false;
+    activeLanes[lane] = false;
   }
+}
+
+async function kickWorker() {
+  const sk = loadSecretKey();
+  if (!sk) {
+    console.error("[archiver] ERROR: no signing key (ARCHIVER_NSEC / NF_NSEC / OW_SCRAPE_NSEC)");
+    return;
+  }
+  void runLane("fast", sk);
+  void runLane("heavy", sk);
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,8 +1061,18 @@ function clientIp(req) {
   return req.socket?.remoteAddress || "";
 }
 
+function checkSharedSecret(req) {
+  if (!ARCHIVER_SECRET) return true;
+  const got = String(req.headers["x-archiver-secret"] || "");
+  const a = Buffer.from(got);
+  const b = Buffer.from(ARCHIVER_SECRET);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function buildQueueResponse() {
-  const running = state.jobs.filter((j) => j.status === "running");
+  const running = state.jobs
+    .filter((j) => j.status === "running")
+    .sort((a, b) => (a.lane === "fast" ? -1 : 1) - (b.lane === "fast" ? -1 : 1));
   const queued = state.jobs
     .filter((j) => j.status === "queued")
     .sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
@@ -1058,10 +1084,13 @@ function buildQueueResponse() {
   return {
     ok: true,
     active: running[0] || null,
+    actives: running,
     queued,
     history,
     stats: {
       running: running.length,
+      lanes: 2,
+      fastLaneMaxBytes: FAST_LANE_MAX_BYTES,
       queued: queued.length,
       completed: state.jobs.filter((j) => j.status === "completed").length,
       failed: state.jobs.filter((j) => j.status === "failed").length,
@@ -1092,6 +1121,11 @@ function startServer() {
         "Access-Control-Allow-Headers": "Content-Type",
       });
       res.end();
+      return;
+    }
+
+    if (!checkSharedSecret(req)) {
+      sendJson(res, 403, { ok: false, error: "forbidden" });
       return;
     }
 

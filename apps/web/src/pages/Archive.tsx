@@ -31,6 +31,7 @@ interface ArchiveJob {
   revision: string;
   commitSha: string;
   source: "user" | "trending";
+  lane?: "fast" | "heavy";
   status: "queued" | "running" | "completed" | "failed";
   filesTotal: number;
   filesDone: number;
@@ -51,6 +52,7 @@ interface ArchiveJob {
 interface QueueResponse {
   ok: boolean;
   active: ArchiveJob | null;
+  actives?: ArchiveJob[];
   queued: ArchiveJob[];
   history: ArchiveJob[];
   stats: {
@@ -177,10 +179,10 @@ export default function Archive() {
     }
   };
 
-  const active = queue?.active ?? null;
+  const actives = queue?.actives ?? (queue?.active ? [queue.active] : []);
   const queued = queue?.queued ?? [];
   const history = queue?.history ?? [];
-  const totalShown = (active ? 1 : 0) + queued.length + history.length;
+  const totalShown = actives.length + queued.length + history.length;
 
   return (
     <main className="mx-auto max-w-[1040px] px-4 sm:px-6 py-8 sm:py-12 space-y-6">
@@ -312,49 +314,56 @@ export default function Archive() {
         </div>
       )}
 
-      {/* Active Job */}
-      {active && (
-        <Panel className="p-4 sm:p-5 border-primary/50 space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2 min-w-0">
-              <Activity className="w-4 h-4 text-primary animate-pulse shrink-0" aria-hidden="true" />
-              <span className="font-mono text-sm font-bold text-ink truncate">{active.repoId}</span>
-              <Badge tone="verified">streaming</Badge>
-              <Badge tone={active.source === "trending" ? "wot" : "info"}>
-                {active.source === "trending" ? "trending" : "user"}
-              </Badge>
-            </div>
-            <span className="font-mono text-xs text-primary tabular-nums">
-              {active.mbPerSec > 0 ? `${active.mbPerSec.toFixed(1)} MiB/s` : "connecting…"}
-            </span>
-          </div>
-
-          {(() => {
+      {/* Active Streaming Lanes (Fast Lane <= 20 GB + Heavy Lane > 20 GB) */}
+      {actives.length > 0 && (
+        <div className="space-y-3">
+          {actives.map((job) => {
             const pct =
-              active.bytesTotal > 0
-                ? Math.min(100, (active.bytesDone / active.bytesTotal) * 100)
+              job.bytesTotal > 0
+                ? Math.min(100, (job.bytesDone / job.bytesTotal) * 100)
                 : 0;
             return (
-              <div className="space-y-1.5">
-                <div className="h-2 w-full rounded bg-panel-subtle border border-edge overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all duration-500"
-                    style={{ width: `${pct.toFixed(1)}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-dim">
-                  <span className="tabular-nums">
-                    {humanSize(active.bytesDone)} / {humanSize(active.bytesTotal)} ({pct.toFixed(1)}
-                    %) · {active.filesDone}/{active.filesTotal} files
+              <Panel key={job.id} className="p-4 sm:p-5 border-primary/50 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <Activity className="w-4 h-4 text-primary animate-pulse shrink-0" aria-hidden="true" />
+                    <span className="font-mono text-sm font-bold text-ink break-all">{job.repoId}</span>
+                    <Badge tone="verified">streaming</Badge>
+                    {job.lane && (
+                      <Badge tone={job.lane === "fast" ? "info" : "claimed"}>
+                        {job.lane === "fast" ? "fast lane" : "heavy lane"}
+                      </Badge>
+                    )}
+                    <Badge tone={job.source === "trending" ? "wot" : "info"}>
+                      {job.source === "trending" ? "trending" : "user"}
+                    </Badge>
+                  </div>
+                  <span className="font-mono text-xs text-primary tabular-nums">
+                    {job.mbPerSec > 0 ? `${job.mbPerSec.toFixed(1)} MiB/s` : "connecting…"}
                   </span>
-                  {active.currentFile && (
-                    <span className="text-ink-faint break-all">{active.currentFile}</span>
-                  )}
                 </div>
-              </div>
+
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full rounded bg-panel-subtle border border-edge overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-500"
+                      style={{ width: `${pct.toFixed(1)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-dim">
+                    <span className="tabular-nums">
+                      {humanSize(job.bytesDone)} / {humanSize(job.bytesTotal)} ({pct.toFixed(1)}
+                      %) · {job.filesDone}/{job.filesTotal} files
+                    </span>
+                    {job.currentFile && (
+                      <span className="text-ink-faint break-all">{job.currentFile}</span>
+                    )}
+                  </div>
+                </div>
+              </Panel>
             );
-          })()}
-        </Panel>
+          })}
+        </div>
       )}
 
       {/* Live Archival Queue & Completed History */}
@@ -380,7 +389,7 @@ export default function Archive() {
           </div>
         )}
 
-        {!loading && !loadErr && queued.length === 0 && history.length === 0 && !active && (
+        {!loading && !loadErr && queued.length === 0 && history.length === 0 && actives.length === 0 && (
           <div className="py-8 text-center font-mono text-xs text-ink-faint">
             Queue is idle. Paste any public Hugging Face model or dataset above to archive it.
           </div>
