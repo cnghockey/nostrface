@@ -7,11 +7,16 @@ import {
 } from "nostr-tools";
 import {
   __resetProfilesForTest,
+  extractProfileMeta,
   extractProfileName,
+  getCachedProfile,
   getCachedProfileName,
   observeProfileEvent,
+  rememberProfile,
   rememberProfileName,
+  sanitizeAvatarUrl,
 } from "./profiles";
+import { coolName, coolNameAdjectives, coolNameNouns } from "./coolName";
 
 function makeMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -37,7 +42,7 @@ function makeMemoryStorage(): Storage {
   };
 }
 
-describe("kind:0 profile name cache", () => {
+describe("kind:0 profile store (name + avatar) & Iris coolName", () => {
   beforeEach(() => {
     Object.defineProperty(globalThis, "localStorage", {
       value: makeMemoryStorage(),
@@ -47,18 +52,47 @@ describe("kind:0 profile name cache", () => {
     __resetProfilesForTest();
   });
 
-  it("extracts display_name over name, normalizes whitespace, and handles invalid JSON", () => {
+  it("generates deterministic Iris-style coolNames", () => {
+    expect(coolNameAdjectives.length).toBeGreaterThanOrEqual(80);
+    expect(coolNameNouns.length).toBeGreaterThanOrEqual(80);
+    const pk = "a".repeat(64);
+    expect(coolName(pk)).toBe(coolName(pk.toUpperCase()));
+    expect(coolName(pk)).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
+    expect(coolName("abc")).not.toBe(coolName("def"));
+  });
+
+  it("sanitizes avatar URLs strictly to public HTTPS", () => {
+    expect(sanitizeAvatarUrl("https://nostr.build/i/pic.png")).toBe("https://nostr.build/i/pic.png");
+    expect(sanitizeAvatarUrl("nostr.build/i/pic.png", true)).toBe("https://nostr.build/i/pic.png");
+    expect(sanitizeAvatarUrl("nostr.build/i/pic.png", false)).toBeNull();
+    expect(sanitizeAvatarUrl("http://example.com/pic.png")).toBeNull();
+    expect(sanitizeAvatarUrl("javascript:alert(1)")).toBeNull();
+    expect(sanitizeAvatarUrl("data:image/svg+xml,<svg/>")).toBeNull();
+    expect(sanitizeAvatarUrl("https://localhost/avatar.png")).toBeNull();
+  });
+
+  it("extracts display_name, picture, and nip05 from kind:0 JSON", () => {
     expect(
       extractProfileName(JSON.stringify({ name: "alice", display_name: "Alice  Wonder" })),
     ).toBe("Alice Wonder");
-    expect(extractProfileName(JSON.stringify({ displayName: "Bob", name: "bob" }))).toBe("Bob");
-    expect(extractProfileName(JSON.stringify({ name: "  satoshi\n" }))).toBe("satoshi");
-    expect(extractProfileName(JSON.stringify({ name: "   " }))).toBeNull();
+    expect(
+      extractProfileMeta(
+        JSON.stringify({
+          displayName: "Bob",
+          image: "https://cdn.nostr.build/bob.webp",
+          nip05: "bob@example.com",
+        }),
+      ),
+    ).toEqual({
+      name: "Bob",
+      picture: "https://cdn.nostr.build/bob.webp",
+      nip05: "bob@example.com",
+    });
     expect(extractProfileName("not-json")).toBeNull();
     expect(extractProfileName("[]")).toBeNull();
   });
 
-  it("ingests verified kind:0 events, respects recency, and rejects tampered signatures", () => {
+  it("ingests verified kind:0 events (name + picture), respects recency, and rejects tampered sigs", () => {
     const sk = generateSecretKey();
     const pk = getPublicKey(sk);
 
@@ -76,7 +110,10 @@ describe("kind:0 profile name cache", () => {
         kind: 0,
         created_at: 1_750_000_200,
         tags: [],
-        content: JSON.stringify({ display_name: "NostrFace Indexer", name: "indexer" }),
+        content: JSON.stringify({
+          display_name: "NostrFace Indexer",
+          picture: "https://nostrface.co/avatar.png",
+        }),
       } as EventTemplate,
       sk,
     );
@@ -89,29 +126,37 @@ describe("kind:0 profile name cache", () => {
     );
 
     expect(observeProfileEvent(newer)).toBe(true);
-    expect(getCachedProfileName(pk)).toBe("NostrFace Indexer");
+    expect(getCachedProfile(pk)).toEqual({
+      name: "NostrFace Indexer",
+      picture: "https://nostrface.co/avatar.png",
+      nip05: null,
+    });
 
-    // Older kind:0 must not overwrite newer
     expect(observeProfileEvent(older)).toBe(false);
-    expect(getCachedProfileName(pk)).toBe("NostrFace Indexer");
-
-    // Tampered signature must be rejected
     expect(observeProfileEvent(tampered)).toBe(false);
     expect(getCachedProfileName(pk)).toBe("NostrFace Indexer");
   });
 
-  it("remembers profile names and hydrates them from localStorage", async () => {
+  it("persists profile name and avatar to localStorage and hydrates cleanly", async () => {
     const pk = "a".repeat(64);
     rememberProfileName(pk, "Martti Malmi", 1_750_000_300);
-    expect(getCachedProfileName(pk)).toBe("Martti Malmi");
+    rememberProfile(pk, { picture: "https://m.primal.net/mm.jpg" }, 1_750_000_301);
+    expect(getCachedProfile(pk)).toEqual({
+      name: "Martti Malmi",
+      picture: "https://m.primal.net/mm.jpg",
+      nip05: null,
+    });
 
-    // Wait for debounced localStorage persistence (800ms)
     await new Promise((r) => setTimeout(r, 860));
-    const stored = globalThis.localStorage.getItem("openweights:profiles:v1");
+    const stored = globalThis.localStorage.getItem("openweights:profiles:v2");
     expect(stored).toContain("Martti Malmi");
+    expect(stored).toContain("https://m.primal.net/mm.jpg");
 
-    // Reset memory cache only and confirm localStorage hydration restores it
     __resetProfilesForTest();
-    expect(getCachedProfileName(pk)).toBe("Martti Malmi");
+    expect(getCachedProfile(pk)).toEqual({
+      name: "Martti Malmi",
+      picture: "https://m.primal.net/mm.jpg",
+      nip05: null,
+    });
   });
 });

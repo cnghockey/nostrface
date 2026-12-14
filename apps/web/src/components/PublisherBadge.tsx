@@ -1,15 +1,15 @@
 /**
- * PublisherBadge — displays a publisher/user's resolved Nostr name (or short
- * npub fallback) paired with their `SocialDistanceBadge`, linking to `/p/:npub`.
- *
- * Replaces generic "verified" pills so users immediately see *who* published
- * an archive and how they connect in the Nostr Social Graph.
+ * PublisherBadge — renders an uploader/user's avatar, resolved Nostr name
+ * (falling back to an Iris-style deterministic `coolName` when unnamed), and
+ * `SocialDistanceBadge` checkmark, linking to `/p/:npub`.
  */
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import SocialDistanceBadge from "./SocialDistanceBadge";
-import { useProfileName } from "../lib/profiles";
-import { toNpub, truncPubkey } from "../lib/format";
+import UserAvatar from "./UserAvatar";
+import { useProfile } from "../lib/profiles";
+import { coolName } from "../lib/coolName";
+import { toNpub } from "../lib/format";
 import type { SocialRelation } from "../lib/socialGraph";
 
 export interface PublisherBadgeProps {
@@ -29,11 +29,13 @@ export default function PublisherBadge({
   compact = false,
   className = "",
 }: PublisherBadgeProps) {
-  const resolvedName = useProfileName(pubkey);
+  const profile = useProfile(pubkey);
   if (!pubkey) return null;
 
   const npub = toNpub(pubkey);
-  const label = resolvedName || truncPubkey(pubkey);
+  const explicitName = profile?.name ?? null;
+  const label = explicitName || coolName(pubkey);
+  const isFallback = !explicitName;
   const isOvermuted = Boolean(relation?.isOvermuted);
   const isMuted = Boolean(relation?.isMuted);
   const isDirect = Boolean(
@@ -54,7 +56,7 @@ export default function PublisherBadge({
           : "border-edge-strong bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary";
 
   const tooltipParts = [
-    resolvedName ? `${resolvedName} (${npub})` : npub,
+    explicitName ? `${explicitName} (${npub})` : `${label} · ${npub}`,
     relation?.description ?? (followed ? "Following" : null),
     hashesPublished === true
       ? "SHA-256 hashes published"
@@ -68,15 +70,23 @@ export default function PublisherBadge({
       to={`/p/${npub}`}
       title={tooltipParts.join(" · ")}
       className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold transition-colors min-w-0 ${
-        compact ? "max-w-[136px]" : "max-w-[180px]"
+        compact ? "max-w-[152px]" : "max-w-[196px]"
       } ${toneCls} ${className}`}
     >
+      <UserAvatar
+        pubkey={pubkey}
+        picture={profile?.picture}
+        name={label}
+        size={compact ? 14 : 16}
+      />
+      <span className={`truncate ${isFallback ? "italic opacity-80 font-medium" : ""}`}>
+        {label}
+      </span>
       {relation ? (
-        <SocialDistanceBadge relation={relation} size={compact ? 13 : 14} />
+        <SocialDistanceBadge relation={relation} size={compact ? 12 : 14} />
       ) : followed ? (
-        <SocialDistanceBadge distance={1} size={compact ? 13 : 14} />
+        <SocialDistanceBadge distance={1} size={compact ? 12 : 14} />
       ) : null}
-      <span className="truncate">{label}</span>
       {hashesPublished === false && (
         <ShieldAlert
           className="w-3 h-3 shrink-0 text-warn"

@@ -5,14 +5,18 @@
  */
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { Menu, Moon, Search as SearchIcon, Sun, User, X } from "lucide-react";
+import { Menu, Moon, Search as SearchIcon, Sun, X } from "lucide-react";
 import { isImportedLocalKey, isNip07Available, loadOrCreateLocalKey } from "@nostrface/core";
 import { loadRelays, probeRelay, RELAYS_CHANGED_EVENT } from "../lib/store";
-import { setSocialGraphViewer } from "../lib/socialGraph";
-import { truncPubkey } from "../lib/format";
+import { getSocialRelation, setSocialGraphViewer, useSocialGraph } from "../lib/socialGraph";
+import { useProfile } from "../lib/profiles";
+import { coolName } from "../lib/coolName";
+import { toNpub } from "../lib/format";
 import { useTheme } from "../lib/theme";
 import { StatusDot } from "./ui";
 import NostrFaceLogo from "./NostrFaceLogo";
+import UserAvatar from "./UserAvatar";
+import SocialDistanceBadge from "./SocialDistanceBadge";
 import { openCommandPalette } from "./CommandPalette";
 
 const NAV_ITEMS = [
@@ -35,6 +39,13 @@ export default function TopNavBar() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { resolved, toggleQuick } = useTheme();
   const location = useLocation();
+  const sg = useSocialGraph();
+  const myProfile = useProfile(identity);
+  const myRelation = identity ? getSocialRelation(identity) : null;
+  const myExplicitName = myProfile?.name ?? null;
+  const myLabel = identity ? myExplicitName || coolName(identity) : "";
+  const myNpub = identity ? toNpub(identity) : "";
+  void sg.version;
 
   useEffect(() => {
     setMobileOpen(false);
@@ -167,13 +178,21 @@ export default function TopNavBar() {
           {identity && (
             <Link
               to="/settings#keys"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-edge-strong hover:text-ink transition-colors"
-              title={nip07 ? `NIP-07: ${identity}` : `Local key: ${identity}`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2 py-1 font-mono text-[11px] text-ink-dim hover:border-edge-strong hover:text-ink transition-colors max-w-[200px]"
+              title={`${myLabel} (${nip07 ? "NIP-07" : "Local key"} · ${myNpub})`}
             >
-              <User className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>{truncPubkey(identity)}</span>
+              <UserAvatar
+                pubkey={identity}
+                picture={myProfile?.picture}
+                name={myLabel}
+                size={18}
+              />
+              <span className={`truncate ${myExplicitName ? "text-ink font-medium" : "italic opacity-80"}`}>
+                {myLabel}
+              </span>
+              {myRelation && <SocialDistanceBadge relation={myRelation} size={13} />}
               {nip07 && (
-                <span className="rounded bg-ok-tint text-ok px-1 text-[9px] font-semibold">
+                <span className="rounded bg-ok-tint text-ok px-1 text-[9px] font-semibold shrink-0">
                   NIP-07
                 </span>
               )}
@@ -250,11 +269,20 @@ export default function TopNavBar() {
           {identity && (
             <Link
               to="/settings#keys"
-              className="flex items-center gap-2 rounded px-3 py-2 font-mono text-[11px] text-ink-faint border-t border-edge mt-2 pt-2.5"
+              className="flex items-center gap-2 rounded px-3 py-2 font-mono text-[11px] text-ink-dim border-t border-edge mt-2 pt-2.5"
+              title={`${myLabel} (${myNpub})`}
             >
-              <User className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>{truncPubkey(identity)}</span>
-              {nip07 && <span className="text-ok">NIP-07</span>}
+              <UserAvatar
+                pubkey={identity}
+                picture={myProfile?.picture}
+                name={myLabel}
+                size={18}
+              />
+              <span className={`truncate ${myExplicitName ? "text-ink font-medium" : "italic opacity-80"}`}>
+                {myLabel}
+              </span>
+              {myRelation && <SocialDistanceBadge relation={myRelation} size={13} />}
+              {nip07 && <span className="text-ok shrink-0">NIP-07</span>}
             </Link>
           )}
         </nav>

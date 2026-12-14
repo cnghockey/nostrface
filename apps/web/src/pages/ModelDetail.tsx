@@ -69,7 +69,9 @@ import {
 import { HealthBadge, TypeBadge } from "../components/HealthBadge";
 import PublisherBadge from "../components/PublisherBadge";
 import SocialDistanceBadge from "../components/SocialDistanceBadge";
-import { useProfileName } from "../lib/profiles";
+import UserAvatar from "../components/UserAvatar";
+import { useProfile } from "../lib/profiles";
+import { coolName } from "../lib/coolName";
 import {
   CodeFileViewer,
   ModelCardViewer,
@@ -180,7 +182,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const { comments } = useComments(resolved?.event.id ?? "");
   const { statuses } = useSeedingStatus(resolved?.infoHashHex ?? "");
   const { index: healthIndex } = useSwarmHealth();
-  const cachedPublisherName = useProfileName(resolved?.event.pubkey);
+  const cachedPublisherProfile = useProfile(resolved?.event.pubkey);
 
   const [lightning, setLightning] = useState<PublisherLightning | null>(null);
   useEffect(() => {
@@ -315,7 +317,10 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
       ? `${m.upstream.replace(/\/+$/, "")}/tree/${m.revision}`
       : null;
   const publisherNpub = toNpub(m.event.pubkey);
-  const publisherName = lightning?.displayName || lightning?.name || cachedPublisherName;
+  const explicitPublisherName =
+    lightning?.displayName || lightning?.name || cachedPublisherProfile?.name || null;
+  const publisherName = explicitPublisherName || coolName(m.event.pubkey);
+  const publisherPicture = lightning?.picture || cachedPublisherProfile?.picture || null;
   const [orgPart, namePart] = m.modelId.includes("/")
     ? m.modelId.split("/", 2)
     : ["", m.modelId];
@@ -386,23 +391,22 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
           <div className="flex items-center gap-2.5 flex-wrap font-mono text-xs">
             <span className="text-ink-faint">Publisher:</span>
-            {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={16} />}
-            {publisherName && (
-              <Link
-                to={`/p/${publisherNpub}`}
-                className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-ink hover:text-primary transition-colors"
-              >
-                {lightning?.picture &&
-                  /^https:\/\/nostrface\.co\//.test(lightning.picture) && (
-                    <img
-                      src={lightning.picture}
-                      alt=""
-                      className="w-4 h-4 rounded-[3px] border border-edge"
-                    />
-                  )}
-                <span>{publisherName}</span>
-              </Link>
-            )}
+            <Link
+              to={`/p/${publisherNpub}`}
+              className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-ink hover:text-primary transition-colors"
+              title={`${publisherName} (${publisherNpub})`}
+            >
+              <UserAvatar
+                pubkey={m.event.pubkey}
+                picture={publisherPicture}
+                name={publisherName}
+                size={20}
+              />
+              <span className={explicitPublisherName ? "" : "italic opacity-80 font-medium"}>
+                {publisherName}
+              </span>
+              {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={15} />}
+            </Link>
             {lightning?.nip05Verified && lightning.nip05Display && (
               <Link to={`/p/${publisherNpub}`}>
                 <Badge tone="verified" className="normal-case tracking-normal hover:border-primary">
@@ -414,24 +418,17 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             <button
               type="button"
               onClick={() => copy("pub", publisherNpub)}
-              className="inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2 py-0.5 text-ink hover:border-primary transition-colors cursor-pointer"
-              title={`Click to copy ${publisherNpub}`}
+              className="inline-flex items-center gap-1 rounded border border-edge bg-panel-subtle px-1.5 py-0.5 text-[11px] text-ink-dim hover:border-primary hover:text-ink transition-colors cursor-pointer"
+              title={`Copy publisher npub (${publisherNpub})`}
+              aria-label={`Copy publisher npub ${publisherNpub}`}
             >
-              <span>{truncHex(publisherNpub, 16, 8)}</span>
               {copied === "pub" ? (
                 <Check className="w-3 h-3 text-ok" aria-hidden="true" />
               ) : (
                 <Copy className="w-3 h-3 text-ink-faint" aria-hidden="true" />
               )}
+              <span>{copied === "pub" ? "Copied" : "npub"}</span>
             </button>
-            {!publisherName && (
-              <Link
-                to={`/p/${publisherNpub}`}
-                className="text-primary hover:underline"
-              >
-                Profile →
-              </Link>
-            )}
             <span
               className={
                 publisherRelation?.isOvermuted || publisherRelation?.isMuted

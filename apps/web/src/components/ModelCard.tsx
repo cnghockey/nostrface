@@ -11,7 +11,7 @@ import { createMagnet } from "@nostrface/core";
 import { AsciiHealthBar, Chip, CopyCommand, Panel } from "./ui";
 import { TrustBadge, TypeBadge } from "./HealthBadge";
 import PublisherBadge from "./PublisherBadge";
-import { downloadCommandFor, humanSize, truncHex } from "../lib/format";
+import { downloadCommandFor, humanSize } from "../lib/format";
 import { NO_HEALTH, type ModelHealth } from "../lib/health";
 import { bep19WebSeedsFor } from "../lib/webseed";
 import type { SocialRelation } from "../lib/socialGraph";
@@ -129,22 +129,7 @@ export default function ModelCard({
         />
       </div>
 
-      {/* Row 5: Infohashes + SHA-256 indicator */}
-      <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-ink-faint">
-        <span className="truncate" title={m.infoHashHex}>
-          btih:{truncHex(m.infoHashHex, 10, 6)}
-          {m.infoHashV2 && <span className="ml-2 text-info">v2</span>}
-        </span>
-        <div className="inline-flex items-center gap-2 shrink-0">
-          {hashesPublished ? (
-            <span className="text-ok font-semibold">SHA-256</span>
-          ) : (
-            <span className="text-warn font-semibold">no sha-256</span>
-          )}
-        </div>
-      </div>
-
-      {/* Row 6: Actions */}
+      {/* Row 5: Actions */}
       <div className="flex items-center gap-2 mt-auto pt-1">
         <a
           href={magnet}

@@ -38,7 +38,7 @@ import { loadRelays } from "./store";
 import { buildHealthIndex, EMPTY_HEALTH_INDEX, type HealthIndex } from "./health";
 import { cacheGet, cacheSet } from "./cache";
 import { observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
-import { getCachedProfileName, rememberProfileName } from "./profiles";
+import { getCachedProfileName, rememberProfile } from "./profiles";
 
 /** Compact edge-cached catalog summary (/api/stats.json, ~200 KB gzipped) for
  *  Discover / Search / Swarm / Profile list views. Single-model detail pages always
@@ -1121,7 +1121,15 @@ export async function fetchPublisherLightning(
       picture: typeof profile.picture === "string" ? profile.picture : null,
     };
     profileCache.set(key, result);
-    rememberProfileName(key, result.displayName || result.name, latest.created_at);
+    rememberProfile(
+      key,
+      {
+        name: result.displayName || result.name,
+        picture: result.picture,
+        nip05: result.nip05,
+      },
+      latest.created_at,
+    );
     return result;
   } catch {
     return null;
@@ -1183,9 +1191,11 @@ export async function fetchProfileNames(
         const displayName =
           typeof parsed.display_name === "string" ? parsed.display_name.trim() : null;
         const label = displayName || name;
-        if (label) {
-          result.set(pk, label);
-          rememberProfileName(pk, label, ev.created_at);
+        const picture = typeof parsed.picture === "string" ? parsed.picture : null;
+        const nip05 = typeof parsed.nip05 === "string" ? parsed.nip05.trim() : null;
+        if (label) result.set(pk, label);
+        if (label || picture) {
+          rememberProfile(pk, { name: label, picture, nip05 }, ev.created_at);
         }
         if (!profileCache.has(pk)) {
           profileCache.set(pk, {

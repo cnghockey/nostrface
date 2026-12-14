@@ -52,8 +52,8 @@ import {
   saveSocialGraphSettings,
 } from "../lib/store";
 import {
-  DEFAULT_SOCIAL_GRAPH_LABEL,
   exportSocialGraphBinary,
+  getSocialRelation,
   importSocialGraphBinary,
   recalculateSocialGraph,
   resetSocialGraphToBundled,
@@ -65,6 +65,7 @@ import {
 import { cacheClear, cacheKeyCount, cacheSizeBytes } from "../lib/cache";
 import { useTheme, type ThemePref } from "../lib/theme";
 import { Badge, Button, MonoInput, Panel, StatusDot } from "../components/ui";
+import PublisherBadge from "../components/PublisherBadge";
 import { humanSize, relativeTime, toNpub, truncHex } from "../lib/format";
 
 interface RelayProbeState {
@@ -781,16 +782,14 @@ export default function Settings() {
                   <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
                     Graph Perspective (Root Pubkey)
                   </div>
-                  <span className="font-mono text-[11px] text-ink-dim">
-                    Active:{" "}
-                    <Link
-                      to={`/p/${toNpub(graphStats.root)}`}
-                      className="text-primary hover:underline"
-                    >
-                      {graphStats.rootMode === "public"
-                        ? DEFAULT_SOCIAL_GRAPH_LABEL
-                        : `${truncHex(toNpub(graphStats.root), 12, 6)} (${graphStats.rootMode})`}
-                    </Link>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-dim">
+                    <span>Active:</span>
+                    <PublisherBadge
+                      pubkey={graphStats.root}
+                      relation={getSocialRelation(graphStats.root)}
+                      compact
+                    />
+                    <span className="text-ink-faint">({graphStats.rootMode})</span>
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -952,15 +951,11 @@ export default function Settings() {
                   <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5 font-mono text-xs">
                     {follows.map((f) => (
                       <li key={f} className="py-2.5 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/p/${toNpub(f)}`}
-                            className="text-ink hover:text-primary block truncate"
-                            title={toNpub(f)}
-                          >
-                            {toNpub(f)}
-                          </Link>
-                          <div className="text-[10px] text-ink-faint truncate">{f}</div>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <PublisherBadge pubkey={f} relation={getSocialRelation(f)} compact />
+                          <span className="hidden sm:inline text-[10px] text-ink-faint truncate">
+                            {truncHex(toNpub(f), 12, 6)}
+                          </span>
                         </div>
                         <button
                           type="button"
@@ -1012,13 +1007,12 @@ export default function Settings() {
                 <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5 font-mono text-xs">
                   {mutes.map((m) => (
                     <li key={m} className="py-2.5 flex items-center justify-between gap-3">
-                      <Link
-                        to={`/p/${toNpub(m)}`}
-                        className="text-ink hover:text-primary truncate"
-                        title={m}
-                      >
-                        {toNpub(m)}
-                      </Link>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <PublisherBadge pubkey={m} relation={getSocialRelation(m)} compact />
+                        <span className="hidden sm:inline text-[10px] text-ink-faint truncate">
+                          {truncHex(toNpub(m), 12, 6)}
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => removeMute(m)}
