@@ -193,4 +193,26 @@ describe("browser RelayPool.subscribe (live streaming)", () => {
     expect(JSON.parse(sent[sent.length - 1])).toEqual(["CLOSE", sub.subId]);
     pool.close();
   });
+
+  it("waits for healthy relays to connect even if another relay fails immediately", async () => {
+    const pool = new RelayPool(["wss://dead.relay", "wss://good.relay"], {
+      timeoutMs: 2000,
+      socketFactory: (url) => {
+        const sock: RelaySocket = {
+          send() {},
+          close() {},
+        };
+        if (url.includes("dead")) {
+          queueMicrotask(() => sock.onerror?.(new Error("ECONNREFUSED")));
+        } else {
+          setTimeout(() => sock.onopen?.({}), 25);
+        }
+        return sock;
+      },
+    });
+
+    await expect(pool.connect()).rejects.toThrow("ECONNREFUSED");
+    expect(pool.connectedRelays).toEqual(["wss://good.relay"]);
+    pool.close();
+  });
 });

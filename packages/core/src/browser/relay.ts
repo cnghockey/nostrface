@@ -109,9 +109,9 @@ export class RelayPool {
     return [...this.sockets.keys()];
   }
 
-  /** Connect to every configured relay. Rejects if any relay fails. */
+  /** Connect to every configured relay. Waits for all relays to settle, then rejects if any failed. */
   async connect(): Promise<void> {
-    await Promise.all(
+    const results = await Promise.allSettled(
       this.relayUrls.map(
         (url) =>
           new Promise<void>((resolve, reject) => {
@@ -140,6 +140,10 @@ export class RelayPool {
           }),
       ),
     );
+    const failed = results.find(
+      (r): r is PromiseRejectedResult => r.status === "rejected",
+    );
+    if (failed) throw failed.reason;
   }
 
   private sendToAll(payload: string): void {
