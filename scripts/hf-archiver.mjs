@@ -1,0 +1,1158 @@
+#!/usr/bin/env node
+/**
+ * NostrFace Zero-Disk Hugging Face Archiver + Trending Auto-Archiver Daemon.
+ *
+ * Streams public Hugging Face models & datasets straight through RAM (O(1) memory,
+ * zero disk writes for weights), computes exact BEP-52 hybrid v1+v2 infohashes,
+ * BEP-47 piece-aligned padding, per-file SHA-256 + Merkle pieces roots, verifies
+ * upstream LFS SHA-256 digests, signs NIP-35 kind:2003 events, and publishes to
+ * NostrFace relays.
+ *
+ * HTTP API (binds 127.0.0.1:7778 by default, proxied via nginx + Cloudflare Worker):
+ *   GET  /health            -> { ok, running, queued, completed, trending }
+ *   GET  /queue             -> { ok, active, queued, history, stats, trending }
+ *   POST /enqueue           -> { url | repo, type?, revision? }
+ *
+ * Modes:
+ *   node scripts/hf-archiver.mjs --self-test
+ *   node scripts/hf-archiver.mjs [--host=127.0.0.1] [--port=7778] [--state=/var/lib/nostrface/archiver-queue.json]
+ */
+
+import http from "node:http";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const CORE_DIR = process.env.CORE_DIR || path.join(REPO_ROOT, "packages/core/dist");
+
+const { MerkleFileHasher } = await import(pathToFileURL(path.join(CORE_DIR, "merkle.js")).href);
+const { BencodeDict, bencode, bencodeRawString } = await import(
+  pathToFileURL(path.join(CORE_DIR, "bencode.js")).href
+);
+const { compareTorrentPaths, padLength, suggestPieceLength, createHybridTorrent } = await import(
+  pathToFileURL(path.join(CORE_DIR, "hybrid.js")).href
+);
+const { DEFAULT_TRACKERS } = await import(pathToFileURL(path.join(CORE_DIR, "trackers.js")).href);
+const {
+  buildModelTags,
+  buildEventTemplate,
+  detectFormats,
+  parseModelEvent,
+} = await import(pathToFileURL(path.join(CORE_DIR, "nip35.js")).href);
+const { RelayPool } = await import(pathToFileURL(path.join(CORE_DIR, "relay.js")).href);
+
+// Resolve nostr-tools from packages/core (works cleanly under pnpm strict node_modules)
+const coreRequire = createRequire(path.join(REPO_ROOT, "packages/core/package.json"));
+const { finalizeEvent, nip19 } = coreRequire("nostr-tools");
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+function argVal(prefix, fallback = "") {
+  const hit = process.argv.find((a) => a.startsWith(prefix + "="));
+  return hit ? hit.slice(prefix.length + 1) : fallback;
+}
+
+const HOST = argVal("--host", process.env.ARCHIVER_HOST || "127.0.0.1");
+const PORT = Number(argVal("--port", process.env.ARCHIVER_PORT || "7778"));
+const STATE_PATH = argVal(
+  "--state",
+  process.env.ARCHIVER_STATE || "/var/lib/nostrface/archiver-queue.json",
+);
+const SNAPSHOT_URL =
+  process.env.ARCHIVER_SNAPSHOT_URL || "http://127.0.0.1:7777/snapshot.json";
+const PUBLISH_RELAYS = (
+  process.env.ARCHIVER_RELAYS || "ws://127.0.0.1:7777,wss://relay2.nostrface.co"
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const FILE_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.ARCHIVER_CONCURRENCY || "2")));
+const RANGE_PREFETCH = Math.max(1, Math.min(6, Number(process.env.ARCHIVER_PREFETCH || "3")));
+const RANGE_CHUNK_BYTES = Math.max(1, Number(process.env.ARCHIVER_CHUNK_MB || "4")) * 1024 * 1024;
+
+const MAX_USER_REPO_BYTES = Number(process.env.ARCHIVER_MAX_BYTES || String(1024 ** 4)); // 1 TiB
+const MAX_TRENDING_REPO_BYTES = Number(
+  process.env.ARCHIVER_TRENDING_MAX_BYTES || String(200 * 1024 ** 3),
+); // 200 GiB
+const MAX_FILES_PER_REPO = Number(process.env.ARCHIVER_MAX_FILES || "5000");
+const MAX_QUEUED_JOBS = Number(process.env.ARCHIVER_MAX_QUEUE || "60");
+const MAX_HISTORY_JOBS = 100;
+
+const TRENDING_ENABLED = (process.env.ARCHIVER_TRENDING ?? "1") !== "0";
+const TRENDING_INTERVAL_MS = Number(process.env.ARCHIVER_TRENDING_INTERVAL_MS || String(30 * 60_000));
+const TRENDING_BATCH_LIMIT = Number(process.env.ARCHIVER_TRENDING_BATCH || "3");
+
+const RATE_WINDOW_MS = 10 * 60_000;
+const RATE_MAX_PER_IP = 8;
+
+const USER_AGENT = "nostrface-archiver/1.0 (+https://nostrface.co/archive)";
+
+// ---------------------------------------------------------------------------
+// Key loading (never log secrets)
+// ---------------------------------------------------------------------------
+function loadSecretKey() {
+  const raw = (
+    process.env.ARCHIVER_NSEC ||
+    process.env.NF_NSEC ||
+    process.env.OW_SCRAPE_NSEC ||
+    process.env.OW_NSEC ||
+    ""
+  ).trim();
+  if (!raw) return null;
+  if (raw.startsWith("nsec1")) {
+    const decoded = nip19.decode(raw);
+    if (decoded.type === "nsec") return decoded.data;
+  }
+  if (/^[0-9a-f]{64}$/i.test(raw)) {
+    return Buffer.from(raw, "hex");
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Zero-disk BEP-52 hybrid + BEP-47 streaming hasher
+// ---------------------------------------------------------------------------
+async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
+  const merkle = new MerkleFileHasher(pieceLength);
+  const sha = createHash("sha256");
+  const v1Pieces = [];
+  let v1 = createHash("sha1");
+  let v1Fill = 0;
+
+  const feedV1 = (chunk) => {
+    let off = 0;
+    while (off < chunk.byteLength) {
+      const n = Math.min(pieceLength - v1Fill, chunk.byteLength - off);
+      v1.update(chunk.subarray(off, off + n));
+      v1Fill += n;
+      off += n;
+      if (v1Fill === pieceLength) {
+        v1Pieces.push(v1.digest());
+        v1 = createHash("sha1");
+        v1Fill = 0;
+      }
+    }
+  };
+
+  for await (const raw of iterable) {
+    const chunk = raw instanceof Uint8Array ? raw : Buffer.from(raw);
+    if (chunk.byteLength === 0) continue;
+    merkle.update(chunk);
+    sha.update(chunk);
+    feedV1(chunk);
+    if (onBytes) onBytes(chunk.byteLength);
+  }
+
+  const d = merkle.digest();
+  const pad = padLast ? padLength(d.length, pieceLength) : 0;
+  if (pad > 0) {
+    const zeroChunk = Buffer.alloc(Math.min(pieceLength, 1 << 20));
+    for (let left = pad; left > 0; left -= zeroChunk.length) {
+      feedV1(left >= zeroChunk.length ? zeroChunk : zeroChunk.subarray(0, left));
+    }
+  }
+  if (v1Fill > 0) {
+    v1Pieces.push(v1.digest());
+  }
+
+  return {
+    length: d.length,
+    sha256: sha.digest("hex"),
+    piecesRoot: d.piecesRoot ? d.piecesRoot.toString("hex") : null,
+    v1PiecesHex: Buffer.concat(v1Pieces).toString("hex"),
+    pad,
+  };
+}
+
+function assembleInfoHashes({ name, pieceLength, fileResults }) {
+  const fileTree = new BencodeDict();
+  const v1PiecesList = [];
+  const isSingleFile = fileResults.length === 1;
+  const v1Files = [];
+
+  for (const r of fileResults) {
+    v1PiecesList.push(Buffer.from(r.v1PiecesHex, "hex"));
+
+    const leaf = new BencodeDict();
+    leaf.set("length", r.length);
+    if (r.piecesRoot) {
+      leaf.set("pieces root", bencodeRawString(Buffer.from(r.piecesRoot, "hex")));
+    }
+    let node = fileTree;
+    for (const part of r.path.split("/")) {
+      let child = node.get(part);
+      if (!(child instanceof BencodeDict)) {
+        child = new BencodeDict();
+        node.set(part, child);
+      }
+      node = child;
+    }
+    node.set("", leaf);
+
+    if (!isSingleFile) {
+      const vf = new BencodeDict();
+      vf.set("length", r.length);
+      vf.set("path", r.path.split("/"));
+      v1Files.push(vf);
+      if (r.pad > 0) {
+        const pf = new BencodeDict();
+        pf.set("attr", "p");
+        pf.set("length", r.pad);
+        pf.set("path", [".pad", String(r.pad)]);
+        v1Files.push(pf);
+      }
+    }
+  }
+
+  const info = new BencodeDict();
+  info.set("file tree", fileTree);
+  if (isSingleFile) {
+    info.set("length", fileResults[0].length);
+  } else {
+    info.set("files", v1Files);
+  }
+  info.set("meta version", 2);
+  info.set("name", name);
+  info.set("piece length", pieceLength);
+  info.set("pieces", bencodeRawString(Buffer.concat(v1PiecesList)));
+
+  const infoBytes = bencode(info);
+  const infoHashV1 = createHash("sha1").update(infoBytes).digest("hex");
+  const infoHashV2 = createHash("sha256").update(infoBytes).digest("hex");
+  return { infoHashV1, infoHashV2, infoBytes };
+}
+
+async function runSelfTest() {
+  const mk = (len, seed) => {
+    const b = Buffer.alloc(len);
+    for (let i = 0; i < len; i++) b[i] = (i * 17 + seed * 31) & 0xff;
+    return b;
+  };
+  const pieceLength = 32768;
+
+  // 1. Multi-file parity
+  const multi = [
+    { path: "README.md", bytes: mk(1234, 1) },
+    { path: "assets/plot.png", bytes: mk(70000, 2) },
+    { path: "encoding/sub/tok.py", bytes: mk(32768, 3) },
+    { path: "model-00001.safetensors", bytes: mk(99999, 4) },
+  ];
+  const expectedMulti = await createHybridTorrent({
+    name: "Test-Multi",
+    pieceLength,
+    files: multi.map((f) => ({ path: f.path, source: f.bytes, length: f.bytes.length })),
+    sha256: true,
+    padLastFile: true,
+  });
+  const sorted = [...multi].sort((a, b) => compareTorrentPaths(a.path, b.path));
+  const streamedMulti = [];
+  for (const f of sorted) {
+    async function* chunks() {
+      for (let off = 0; off < f.bytes.length; off += 4096) {
+        yield f.bytes.subarray(off, off + 4096);
+      }
+    }
+    streamedMulti.push({ path: f.path, ...(await hashSingleFileStream(chunks(), pieceLength, true)) });
+  }
+  const actualMulti = assembleInfoHashes({
+    name: "Test-Multi",
+    pieceLength,
+    fileResults: streamedMulti,
+  });
+  if (
+    actualMulti.infoHashV1 !== expectedMulti.infoHashV1 ||
+    actualMulti.infoHashV2 !== expectedMulti.infoHashV2 ||
+    !actualMulti.infoBytes.equals(expectedMulti.infoBytes)
+  ) {
+    throw new Error("SELF-TEST FAIL (multi-file infoBytes mismatch)");
+  }
+
+  // 2. Single-file parity (no trailing pad on single-file BEP-52)
+  const singleBytes = mk(80000, 7);
+  const expectedSingle = await createHybridTorrent({
+    name: "weights.gguf",
+    pieceLength,
+    files: [{ path: "weights.gguf", source: singleBytes, length: singleBytes.length }],
+    sha256: true,
+    padLastFile: true,
+  });
+  async function* singleChunks() {
+    for (let off = 0; off < singleBytes.length; off += 8192) {
+      yield singleBytes.subarray(off, off + 8192);
+    }
+  }
+  const streamedSingle = [
+    { path: "weights.gguf", ...(await hashSingleFileStream(singleChunks(), pieceLength, false)) },
+  ];
+  const actualSingle = assembleInfoHashes({
+    name: "weights.gguf",
+    pieceLength,
+    fileResults: streamedSingle,
+  });
+  if (
+    actualSingle.infoHashV1 !== expectedSingle.infoHashV1 ||
+    actualSingle.infoHashV2 !== expectedSingle.infoHashV2 ||
+    !actualSingle.infoBytes.equals(expectedSingle.infoBytes)
+  ) {
+    throw new Error("SELF-TEST FAIL (single-file infoBytes mismatch)");
+  }
+
+  console.log(
+    JSON.stringify({
+      selfTest: "PASS",
+      multi: { v1: actualMulti.infoHashV1, v2: actualMulti.infoHashV2 },
+      single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Hugging Face URL parsing & metadata inspection
+// ---------------------------------------------------------------------------
+const SAFE_SEG = /^[A-Za-z0-9._-]+$/;
+const SAFE_REV = /^[A-Za-z0-9._/-]+$/;
+
+export function parseHfInput(rawInput, explicitType, explicitRevision) {
+  const s = String(rawInput || "").trim();
+  if (!s) throw new Error("Repository URL or org/repo is required");
+
+  let type = explicitType === "dataset" ? "dataset" : "model";
+  let repoId = "";
+  let revision = String(explicitRevision || "").trim() || "main";
+
+  if (/^https?:\/\//i.test(s)) {
+    let u;
+    try {
+      u = new URL(s);
+    } catch {
+      throw new Error("Invalid URL");
+    }
+    const host = u.hostname.toLowerCase();
+    if (host !== "huggingface.co" && host !== "www.huggingface.co" && host !== "hf.co") {
+      throw new Error("Only huggingface.co / hf.co URLs are supported");
+    }
+    const segs = u.pathname.split("/").filter(Boolean);
+    let idx = 0;
+    if (segs[0] === "datasets") {
+      type = "dataset";
+      idx = 1;
+    } else if (segs[0] === "models") {
+      type = "model";
+      idx = 1;
+    } else if (segs[0] === "spaces") {
+      throw new Error("Hugging Face Spaces are not supported; submit a model or dataset");
+    }
+    if (segs.length < idx + 2) {
+      throw new Error("Expected https://huggingface.co/<org>/<repo>");
+    }
+    repoId = `${segs[idx]}/${segs[idx + 1]}`;
+    if (segs[idx + 2] === "tree" && segs[idx + 3] && !explicitRevision) {
+      revision = segs[idx + 3];
+    }
+  } else {
+    let clean = s.replace(/^\/+|\/+$/g, "");
+    if (clean.startsWith("datasets/")) {
+      type = "dataset";
+      clean = clean.slice("datasets/".length);
+    } else if (clean.startsWith("models/")) {
+      type = "model";
+      clean = clean.slice("models/".length);
+    }
+    const parts = clean.split("/").filter(Boolean);
+    if (parts.length !== 2) {
+      throw new Error("Expected <org>/<repo> or a huggingface.co URL");
+    }
+    repoId = `${parts[0]}/${parts[1]}`;
+  }
+
+  const [org, repo] = repoId.split("/");
+  if (!org || !repo || !SAFE_SEG.test(org) || !SAFE_SEG.test(repo)) {
+    throw new Error(`Invalid repository name: ${repoId}`);
+  }
+  if (!SAFE_REV.test(revision) || revision.includes("..")) {
+    throw new Error(`Invalid revision: ${revision}`);
+  }
+  return { repoId, type, revision };
+}
+
+function hfHeaders() {
+  const h = { "User-Agent": USER_AGENT };
+  const tok = process.env.HF_TOKEN || process.env.HUGGING_FACE_HUB_TOKEN || "";
+  if (tok) h.Authorization = `Bearer ${tok}`;
+  return h;
+}
+
+async function fetchHfRepoMeta(repoId, type, revision) {
+  const kindPath = type === "dataset" ? "datasets" : "models";
+  const revQuery = revision && revision !== "main" ? `/revision/${encodeURIComponent(revision)}` : "";
+  const url = `https://huggingface.co/api/${kindPath}/${repoId}${revQuery}`;
+  const res = await fetch(url, { headers: hfHeaders(), signal: AbortSignal.timeout(20_000) });
+  if (res.status === 404) throw new Error(`Repository not found on Hugging Face: ${repoId}`);
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(`Repository is private or gated on Hugging Face: ${repoId}`);
+  }
+  if (!res.ok) throw new Error(`Hugging Face API HTTP ${res.status} for ${repoId}`);
+  const meta = await res.json();
+  if (meta.private || meta.gated) {
+    throw new Error(`Repository ${repoId} is gated/private; only public weights can be archived`);
+  }
+  if (!meta.sha || !/^[0-9a-f]{40}$/i.test(meta.sha)) {
+    throw new Error(`Could not resolve commit SHA for ${repoId}@${revision}`);
+  }
+  return meta;
+}
+
+async function fetchHfTreeFiles(repoId, type, commitSha) {
+  const kindPath = type === "dataset" ? "datasets" : "models";
+  const all = [];
+  let url = `https://huggingface.co/api/${kindPath}/${repoId}/tree/${commitSha}?recursive=true&limit=1000`;
+  while (url) {
+    const res = await fetch(url, { headers: hfHeaders(), signal: AbortSignal.timeout(25_000) });
+    if (!res.ok) throw new Error(`Hugging Face tree API HTTP ${res.status}`);
+    const page = await res.json();
+    for (const item of page) {
+      if (item.type === "file") {
+        all.push({
+          path: item.path,
+          size: Number(item.size || 0),
+          lfsSha256: item.lfs?.oid ? String(item.lfs.oid).toLowerCase() : null,
+        });
+      }
+    }
+    if (all.length > MAX_FILES_PER_REPO) {
+      throw new Error(`Repository exceeds max file limit (${MAX_FILES_PER_REPO} files)`);
+    }
+    const link = res.headers.get("link") || "";
+    const m = link.match(/<([^>]+)>;\s*rel="next"/);
+    url = m ? m[1] : null;
+  }
+  if (all.length === 0) throw new Error("Repository has no files to archive");
+  all.sort((a, b) => compareTorrentPaths(a.path, b.path));
+  return all;
+}
+
+function detectQuantization(repoId, files) {
+  const hay = `${repoId} ${files.map((f) => f.path).join(" ")}`;
+  const patterns = [
+    /\b(NVFP4|MXFP4|FP4|FP8|BF16|FP16|INT4|INT8|W4A16|W8A8|AWQ|GPTQ|EXL2)\b/i,
+    /\b(Q[2-8]_[0-9A-Z_]+)\b/i,
+  ];
+  for (const re of patterns) {
+    const m = hay.match(re);
+    if (m) return m[1].toUpperCase();
+  }
+  return undefined;
+}
+
+function detectParams(repoId, meta) {
+  const total = meta?.safetensors?.total;
+  if (typeof total === "number" && total > 0) {
+    if (total >= 1e9) {
+      const b = total / 1e9;
+      return b >= 10 ? `${Math.round(b)}B` : `${b.toFixed(1).replace(/\.0$/, "")}B`;
+    }
+    if (total >= 1e6) return `${Math.round(total / 1e6)}M`;
+  }
+  const m = repoId.match(/(?:^|[-_/])(\d+(?:\.\d+)?[BM])(?=$|[-_/])/i);
+  return m ? m[1].toUpperCase() : undefined;
+}
+
+function detectLicense(meta) {
+  const cardLic = meta?.cardData?.license;
+  if (typeof cardLic === "string" && cardLic.trim() && cardLic !== "other") {
+    return cardLic.trim();
+  }
+  const tags = Array.isArray(meta?.tags) ? meta.tags : [];
+  for (const t of tags) {
+    if (typeof t === "string" && t.startsWith("license:")) {
+      const val = t.slice("license:".length).trim();
+      if (val && val !== "other") return val;
+    }
+  }
+  return undefined;
+}
+
+function detectArchitecture(meta) {
+  const mt = meta?.config?.model_type;
+  if (typeof mt === "string" && mt.trim()) return mt.trim();
+  const arch = Array.isArray(meta?.config?.architectures) ? meta.config.architectures[0] : "";
+  if (typeof arch === "string" && arch.trim()) return arch.trim();
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Relay catalog lookup (avoid duplicating exact repo@sha)
+// ---------------------------------------------------------------------------
+async function findExistingArchive(repoId, type, commitSha) {
+  try {
+    const res = await fetch(SNAPSHOT_URL, { signal: AbortSignal.timeout(5_000) });
+    if (!res.ok) return null;
+    const snap = await res.json();
+    const events = Array.isArray(snap?.models) ? snap.models : [];
+    const targetId = repoId.toLowerCase();
+    const targetSha = (commitSha || "").toLowerCase();
+    for (const raw of events) {
+      const parsed = parseModelEvent(raw);
+      if (!parsed) continue;
+      if (parsed.modelId.toLowerCase() !== targetId) continue;
+      if (parsed.type !== type) continue;
+      if (!targetSha || (parsed.revision || "").toLowerCase() === targetSha) {
+        return {
+          infoHash: parsed.infoHashHex,
+          infoHashV2: parsed.infoHashV2 || null,
+          revision: parsed.revision || null,
+          eventId: parsed.eventId,
+          url: type === "dataset" ? `/datasets/${parsed.modelId}` : `/${parsed.modelId}`,
+        };
+      }
+    }
+  } catch {
+    // snapshot unreachable; continue
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Streaming HTTP fetchers (zero disk, bounded RAM)
+// ---------------------------------------------------------------------------
+async function fetchRangeChunkWithRetries(url, start, end, maxRetries = 8) {
+  const wantLen = end - start + 1;
+  let lastErr;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { ...hfHeaders(), Range: `bytes=${start}-${end}` },
+        redirect: "follow",
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.byteLength !== wantLen) {
+        throw new Error(`short range: got ${buf.byteLength}, want ${wantLen}`);
+      }
+      return buf;
+    } catch (err) {
+      lastErr = err;
+      await new Promise((r) => setTimeout(r, Math.min(15_000, 1200 * attempt)));
+    }
+  }
+  throw lastErr;
+}
+
+async function streamFileZeroDisk(url, totalSize, expectedSha256, pieceLength, padLast, onBytes) {
+  if (totalSize > 32 * 1024 * 1024) {
+    const totalChunks = Math.ceil(totalSize / RANGE_CHUNK_BYTES);
+    async function* orderedChunks() {
+      const inflight = new Map();
+      let launchIdx = 0;
+      const launch = () => {
+        while (launchIdx < totalChunks && inflight.size < RANGE_PREFETCH) {
+          const ci = launchIdx++;
+          const start = ci * RANGE_CHUNK_BYTES;
+          const end = Math.min(totalSize - 1, start + RANGE_CHUNK_BYTES - 1);
+          inflight.set(ci, fetchRangeChunkWithRetries(url, start, end));
+        }
+      };
+      launch();
+      for (let ci = 0; ci < totalChunks; ci++) {
+        const buf = await inflight.get(ci);
+        inflight.delete(ci);
+        launch();
+        yield buf;
+      }
+    }
+    const r = await hashSingleFileStream(orderedChunks(), pieceLength, padLast, onBytes);
+    if (r.length !== totalSize) throw new Error(`length mismatch: ${r.length} != ${totalSize}`);
+    if (expectedSha256 && r.sha256 !== expectedSha256) {
+      throw new Error(`upstream SHA-256 mismatch: ${r.sha256} != ${expectedSha256}`);
+    }
+    return r;
+  }
+
+  // Small file (<= 32 MiB): single streamed GET with retries
+  let lastErr;
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    let streamedThisAttempt = 0;
+    try {
+      const res = await fetch(url, {
+        headers: hfHeaders(),
+        redirect: "follow",
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const r = await hashSingleFileStream(res.body, pieceLength, padLast, (n) => {
+        streamedThisAttempt += n;
+        if (onBytes) onBytes(n);
+      });
+      if (r.length !== totalSize) throw new Error(`length mismatch: ${r.length} != ${totalSize}`);
+      if (expectedSha256 && r.sha256 !== expectedSha256) {
+        throw new Error(`upstream SHA-256 mismatch: ${r.sha256} != ${expectedSha256}`);
+      }
+      return r;
+    } catch (err) {
+      if (streamedThisAttempt > 0 && onBytes) onBytes(-streamedThisAttempt);
+      lastErr = err;
+      await new Promise((r) => setTimeout(r, Math.min(15_000, 1500 * attempt)));
+    }
+  }
+  throw lastErr;
+}
+
+// ---------------------------------------------------------------------------
+// Queue state & persistence
+// ---------------------------------------------------------------------------
+const state = {
+  jobs: [], // queued + running + recent completed/failed
+  trending: {
+    enabled: TRENDING_ENABLED,
+    lastRunAt: null,
+    lastEnqueued: 0,
+    lastError: null,
+    intervalMs: TRENDING_INTERVAL_MS,
+  },
+};
+
+function loadState() {
+  try {
+    if (!existsSync(STATE_PATH)) return;
+    const raw = JSON.parse(readFileSync(STATE_PATH, "utf8"));
+    if (Array.isArray(raw?.jobs)) {
+      // Any job that was mid-flight before a restart moves back to queued.
+      state.jobs = raw.jobs.map((j) =>
+        j.status === "running"
+          ? { ...j, status: "queued", bytesDone: 0, filesDone: 0, currentFile: null, mbPerSec: 0 }
+          : j,
+      );
+    }
+    if (raw?.trending) {
+      state.trending = { ...state.trending, ...raw.trending, enabled: TRENDING_ENABLED };
+    }
+  } catch (err) {
+    console.error(`[archiver] failed to load state: ${err.message}`);
+  }
+}
+
+function saveState() {
+  try {
+    mkdirSync(path.dirname(STATE_PATH), { recursive: true });
+    // Trim old terminal jobs while preserving all queued/running jobs
+    const active = state.jobs.filter((j) => j.status === "queued" || j.status === "running");
+    const done = state.jobs
+      .filter((j) => j.status !== "queued" && j.status !== "running")
+      .slice(0, MAX_HISTORY_JOBS);
+    state.jobs = [...active, ...done];
+    const tmp = `${STATE_PATH}.tmp.${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2));
+    renameSync(tmp, STATE_PATH);
+  } catch (err) {
+    console.error(`[archiver] failed to save state: ${err.message}`);
+  }
+}
+
+// Per-IP rate limiter
+const ipBuckets = new Map();
+function checkRateLimit(ip) {
+  if (!ip || ip === "127.0.0.1" || ip === "::1") return true;
+  const now = Date.now();
+  const prev = (ipBuckets.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (prev.length >= RATE_MAX_PER_IP) return false;
+  prev.push(now);
+  ipBuckets.set(ip, prev);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Enqueue & Worker Loop
+// ---------------------------------------------------------------------------
+let workerActive = false;
+
+async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes = MAX_USER_REPO_BYTES }) {
+  const meta = await fetchHfRepoMeta(repoId, type, revision);
+  const commitSha = meta.sha;
+
+  // Check if already archived at this exact commit SHA
+  const existingArchive = await findExistingArchive(repoId, type, commitSha);
+  if (existingArchive) {
+    return { status: "already_archived", existing: existingArchive };
+  }
+
+  // Check if already in active queue
+  const dup = state.jobs.find(
+    (j) =>
+      (j.status === "queued" || j.status === "running") &&
+      j.repoId.toLowerCase() === repoId.toLowerCase() &&
+      j.type === type &&
+      j.commitSha === commitSha,
+  );
+  if (dup) {
+    return { status: dup.status, job: dup };
+  }
+
+  const queuedCount = state.jobs.filter((j) => j.status === "queued").length;
+  if (queuedCount >= MAX_QUEUED_JOBS) {
+    throw new Error(`Archiver queue is full (${MAX_QUEUED_JOBS} pending jobs); try again shortly`);
+  }
+
+  const files = await fetchHfTreeFiles(repoId, type, commitSha);
+  const totalBytes = files.reduce((s, f) => s + f.size, 0);
+  if (totalBytes > maxBytes) {
+    const gib = (totalBytes / 1024 ** 3).toFixed(1);
+    const capGib = (maxBytes / 1024 ** 3).toFixed(0);
+    throw new Error(`Repository is ${gib} GiB (exceeds ${capGib} GiB limit)`);
+  }
+
+  const job = {
+    id: randomBytes(6).toString("hex"),
+    repoId,
+    type,
+    revision: revision || "main",
+    commitSha,
+    source, // "user" | "trending"
+    priority: source === "user" ? 10 : 1,
+    status: "queued",
+    filesTotal: files.length,
+    filesDone: 0,
+    bytesTotal: totalBytes,
+    bytesDone: 0,
+    currentFile: null,
+    mbPerSec: 0,
+    createdAt: Math.floor(Date.now() / 1000),
+    startedAt: null,
+    completedAt: null,
+    infoHash: null,
+    infoHashV2: null,
+    eventId: null,
+    url: type === "dataset" ? `/datasets/${repoId}` : `/${repoId}`,
+    error: null,
+  };
+
+  state.jobs.unshift(job);
+  saveState();
+  void kickWorker();
+  return { status: "queued", job };
+}
+
+function pickNextQueuedJob() {
+  const queued = state.jobs.filter((j) => j.status === "queued");
+  if (queued.length === 0) return null;
+  // Higher priority first (user > trending), then FIFO (oldest createdAt first)
+  queued.sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
+  return queued[0];
+}
+
+async function processJob(job, sk) {
+  job.status = "running";
+  job.startedAt = Math.floor(Date.now() / 1000);
+  job.bytesDone = 0;
+  job.filesDone = 0;
+  job.error = null;
+  saveState();
+
+  const t0 = Date.now();
+  const { repoId, type, commitSha } = job;
+  console.error(`[archiver] START ${job.id} ${type}:${repoId}@${commitSha.slice(0, 12)} (${job.source})`);
+
+  // Re-check catalog in case it arrived while waiting in queue
+  const existing = await findExistingArchive(repoId, type, commitSha);
+  if (existing) {
+    job.status = "completed";
+    job.completedAt = Math.floor(Date.now() / 1000);
+    job.filesDone = job.filesTotal;
+    job.bytesDone = job.bytesTotal;
+    job.infoHash = existing.infoHash;
+    job.infoHashV2 = existing.infoHashV2;
+    job.eventId = existing.eventId;
+    job.currentFile = null;
+    saveState();
+    return;
+  }
+
+  const meta = await fetchHfRepoMeta(repoId, type, commitSha);
+  const files = await fetchHfTreeFiles(repoId, type, commitSha);
+  const totalBytes = files.reduce((s, f) => s + f.size, 0);
+  job.filesTotal = files.length;
+  job.bytesTotal = totalBytes;
+
+  const pieceLength = suggestPieceLength(totalBytes);
+  const name = repoId.split("/").pop();
+  const isSingleFile = files.length === 1;
+  const hfPathPrefix = type === "dataset" ? `datasets/${repoId}` : repoId;
+
+  const results = new Array(files.length);
+  let nextIdx = 0;
+  let lastProgressSave = Date.now();
+
+  const onBytes = (n) => {
+    job.bytesDone = Math.max(0, job.bytesDone + n);
+    const dt = Math.max(0.1, (Date.now() - t0) / 1000);
+    job.mbPerSec = Number((job.bytesDone / (1024 * 1024) / dt).toFixed(2));
+    if (Date.now() - lastProgressSave > 5000) {
+      lastProgressSave = Date.now();
+      saveState();
+    }
+  };
+
+  const worker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= files.length) return;
+      const f = files[idx];
+      job.currentFile = f.path;
+      const encPath = f.path.split("/").map(encodeURIComponent).join("/");
+      const url = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/${encPath}`;
+      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, !isSingleFile, onBytes);
+      results[idx] = { path: f.path, ...r };
+      job.filesDone += 1;
+    }
+  };
+
+  await Promise.all(Array.from({ length: FILE_CONCURRENCY }, () => worker()));
+
+  const { infoHashV1, infoHashV2 } = assembleInfoHashes({
+    name,
+    pieceLength,
+    fileResults: results,
+  });
+
+  const bep19WebSeed = `https://nostrface.co/ws/${type}/${repoId}/${commitSha}/`;
+  const flatHfWebSeed = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/`;
+
+  const input = {
+    type,
+    modelId: repoId,
+    title: repoId,
+    infoHashHex: infoHashV1,
+    infoHashV2,
+    totalSize: totalBytes,
+    pieceLength,
+    revision: commitSha,
+    upstream: `https://huggingface.co/${hfPathPrefix}`,
+    license: detectLicense(meta),
+    architecture: detectArchitecture(meta),
+    quantization: detectQuantization(repoId, files),
+    params: detectParams(repoId, meta),
+    formats: detectFormats(files.map((f) => f.path)),
+    description:
+      typeof meta?.cardData?.summary === "string" && meta.cardData.summary.trim()
+        ? meta.cardData.summary.trim().slice(0, 500)
+        : `Archived from Hugging Face (${repoId} @ ${commitSha.slice(0, 12)}) via NostrFace zero-disk RAM stream-archiver.`,
+    trackers: DEFAULT_TRACKERS,
+    webSeeds: [bep19WebSeed, flatHfWebSeed],
+    webSeedEntries: [
+      { url: bep19WebSeed, flat: false },
+      { url: flatHfWebSeed, flat: true },
+    ],
+    files: results.map((r) => ({
+      name: r.path,
+      size: r.length,
+      sha256: r.sha256,
+      ...(r.piecesRoot ? { piecesRoot: r.piecesRoot } : {}),
+    })),
+  };
+
+  const tags = buildModelTags(input);
+  const template = buildEventTemplate(input, tags);
+  const signed = finalizeEvent(template, sk);
+
+  // Publish to all configured relays (best-effort parallel; require >= 1 OK)
+  const acceptedBy = [];
+  for (const relayUrl of PUBLISH_RELAYS) {
+    const pool = new RelayPool([relayUrl], 8000);
+    try {
+      await pool.connect();
+      const pub = await pool.publish(signed);
+      if (pub.accepted) acceptedBy.push(relayUrl);
+    } catch (err) {
+      console.error(`[archiver] relay publish warn (${relayUrl}): ${err.message}`);
+    } finally {
+      pool.close();
+    }
+  }
+  if (acceptedBy.length === 0) {
+    throw new Error("Signed event was not accepted by any relay");
+  }
+
+  job.status = "completed";
+  job.completedAt = Math.floor(Date.now() / 1000);
+  job.currentFile = null;
+  job.infoHash = infoHashV1;
+  job.infoHashV2 = infoHashV2;
+  job.eventId = signed.id;
+  job.acceptedBy = acceptedBy;
+  saveState();
+
+  const dt = Math.max(0.1, (Date.now() - t0) / 1000);
+  console.error(
+    `[archiver] DONE ${job.id} ${repoId} (${(totalBytes / 1024 ** 3).toFixed(2)} GiB in ${dt.toFixed(1)}s) -> ${infoHashV1}`,
+  );
+}
+
+async function kickWorker() {
+  if (workerActive) return;
+  const sk = loadSecretKey();
+  if (!sk) {
+    console.error("[archiver] ERROR: no signing key (ARCHIVER_NSEC / NF_NSEC / OW_SCRAPE_NSEC)");
+    return;
+  }
+  workerActive = true;
+  try {
+    while (true) {
+      const next = pickNextQueuedJob();
+      if (!next) break;
+      try {
+        await processJob(next, sk);
+      } catch (err) {
+        next.status = "failed";
+        next.completedAt = Math.floor(Date.now() / 1000);
+        next.currentFile = null;
+        next.error = err?.message || String(err);
+        saveState();
+        console.error(`[archiver] FAIL ${next.id} ${next.repoId}: ${next.error}`);
+      }
+    }
+  } finally {
+    workerActive = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trending Hugging Face Auto-Archiver
+// ---------------------------------------------------------------------------
+async function runTrendingPoll() {
+  if (!TRENDING_ENABLED) return;
+  state.trending.lastRunAt = Math.floor(Date.now() / 1000);
+  state.trending.lastError = null;
+  let enqueued = 0;
+
+  try {
+    // Only top up when trending queue isn't already busy
+    const pendingTrending = state.jobs.filter(
+      (j) => (j.status === "queued" || j.status === "running") && j.source === "trending",
+    ).length;
+    if (pendingTrending >= TRENDING_BATCH_LIMIT) {
+      state.trending.lastEnqueued = 0;
+      saveState();
+      return;
+    }
+
+    const candidates = [];
+    for (const [type, endpoint] of [
+      ["model", "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=25"],
+      ["dataset", "https://huggingface.co/api/datasets?sort=trendingScore&direction=-1&limit=10"],
+    ]) {
+      try {
+        const res = await fetch(endpoint, {
+          headers: hfHeaders(),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) continue;
+        const rows = await res.json();
+        for (const row of rows) {
+          if (!row?.id || row.private || row.gated) continue;
+          candidates.push({ repoId: row.id, type });
+        }
+      } catch {
+        // ignore transient HF list error
+      }
+    }
+
+    for (const c of candidates) {
+      if (enqueued + pendingTrending >= TRENDING_BATCH_LIMIT) break;
+      // Skip repos we already failed recently (within 24h)
+      const recentFail = state.jobs.find(
+        (j) =>
+          j.status === "failed" &&
+          j.repoId.toLowerCase() === c.repoId.toLowerCase() &&
+          j.type === c.type &&
+          Date.now() / 1000 - (j.completedAt || 0) < 24 * 3600,
+      );
+      if (recentFail) continue;
+
+      try {
+        const out = await enqueueRepo({
+          repoId: c.repoId,
+          type: c.type,
+          revision: "main",
+          source: "trending",
+          maxBytes: MAX_TRENDING_REPO_BYTES,
+        });
+        if (out.status === "queued") {
+          enqueued++;
+          console.error(`[trending] enqueued ${c.type}:${c.repoId}`);
+        }
+      } catch {
+        // skip oversized/gated/empty repos silently during trending scan
+      }
+    }
+    state.trending.lastEnqueued = enqueued;
+  } catch (err) {
+    state.trending.lastError = err?.message || String(err);
+  }
+  saveState();
+}
+
+// ---------------------------------------------------------------------------
+// HTTP Server
+// ---------------------------------------------------------------------------
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 16 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function clientIp(req) {
+  const cf = req.headers["cf-connecting-ip"];
+  if (typeof cf === "string" && cf.trim()) return cf.trim();
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) return xff.split(",")[0].trim();
+  return req.socket?.remoteAddress || "";
+}
+
+function buildQueueResponse() {
+  const running = state.jobs.filter((j) => j.status === "running");
+  const queued = state.jobs
+    .filter((j) => j.status === "queued")
+    .sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
+  const history = state.jobs
+    .filter((j) => j.status === "completed" || j.status === "failed")
+    .sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))
+    .slice(0, 50);
+
+  return {
+    ok: true,
+    active: running[0] || null,
+    queued,
+    history,
+    stats: {
+      running: running.length,
+      queued: queued.length,
+      completed: state.jobs.filter((j) => j.status === "completed").length,
+      failed: state.jobs.filter((j) => j.status === "failed").length,
+      maxQueue: MAX_QUEUED_JOBS,
+      maxUserBytes: MAX_USER_REPO_BYTES,
+      maxTrendingBytes: MAX_TRENDING_REPO_BYTES,
+    },
+    trending: state.trending,
+  };
+}
+
+function startServer() {
+  loadState();
+  const sk = loadSecretKey();
+  if (!sk) {
+    console.error("[archiver] FATAL: missing ARCHIVER_NSEC / NF_NSEC / OW_SCRAPE_NSEC");
+    process.exit(1);
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url || "/", `http://${HOST}:${PORT}`);
+    const pathname = u.pathname.replace(/^\/archive/, "") || "/";
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET" && (pathname === "/health" || pathname === "/")) {
+      const q = buildQueueResponse();
+      sendJson(res, 200, { ok: true, stats: q.stats, trending: q.trending });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/queue") {
+      sendJson(res, 200, buildQueueResponse());
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/enqueue") {
+      const ip = clientIp(req);
+      if (!checkRateLimit(ip)) {
+        sendJson(res, 429, {
+          ok: false,
+          error: "Rate limit exceeded (max 8 submissions per 10 minutes). Please wait a moment.",
+        });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const raw = body.url || body.repo || body.modelId || "";
+        const parsed = parseHfInput(raw, body.type, body.revision);
+        const result = await enqueueRepo({
+          repoId: parsed.repoId,
+          type: parsed.type,
+          revision: parsed.revision,
+          source: "user",
+          maxBytes: MAX_USER_REPO_BYTES,
+        });
+        sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+      return;
+    }
+
+    sendJson(res, 404, { ok: false, error: "not_found" });
+  });
+
+  server.listen(PORT, HOST, () => {
+    console.error(
+      `[archiver] listening on http://${HOST}:${PORT} (relays=${PUBLISH_RELAYS.join(",")}, trending=${TRENDING_ENABLED})`,
+    );
+    void kickWorker();
+    if (TRENDING_ENABLED) {
+      // First trending poll 90s after boot so manual submissions take priority first
+      setTimeout(() => {
+        void runTrendingPoll();
+        setInterval(() => void runTrendingPoll(), TRENDING_INTERVAL_MS);
+      }, 90_000);
+    }
+  });
+}
+
+if (process.argv.includes("--self-test")) {
+  await runSelfTest();
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  startServer();
+}

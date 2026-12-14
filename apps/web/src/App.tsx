@@ -8,6 +8,7 @@ import Home from "./pages/Home";
 import Discover from "./pages/Discover";
 import Search from "./pages/Search";
 import ModelDetail from "./pages/ModelDetail";
+import Archive from "./pages/Archive";
 import Publish from "./pages/Publish";
 import Settings from "./pages/Settings";
 import Swarm from "./pages/Swarm";
@@ -50,6 +51,7 @@ export default function App() {
               </Suspense>
             }
           />
+          <Route path="/archive" element={<Archive />} />
           <Route path="/publish" element={<Publish />} />
           <Route path="/cli" element={<Cli />} />
           <Route path="/settings" element={<Settings />} />

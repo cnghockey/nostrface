@@ -754,6 +754,57 @@ export default {
       return resp;
     }
 
+    if (pathname === "/api/archive/queue" || pathname === "/api/archive/health" || pathname === "/api/archive/enqueue") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+          },
+        });
+      }
+      const sub = pathname.slice("/api/archive".length);
+      const upstreamUrl = `https://relay.nostrface.co/archive${sub}`;
+      const fwdHeaders: Record<string, string> = {
+        "User-Agent": "nostrface-web/1.0",
+      };
+      const cfIp = request.headers.get("CF-Connecting-IP");
+      if (cfIp) fwdHeaders["CF-Connecting-IP"] = cfIp;
+      const ct = request.headers.get("Content-Type");
+      if (ct) fwdHeaders["Content-Type"] = ct;
+
+      try {
+        const upstream = await fetch(upstreamUrl, {
+          method: request.method,
+          headers: fwdHeaders,
+          body: request.method === "POST" ? await request.text() : undefined,
+        });
+        const body = await upstream.text();
+        return new Response(body, {
+          status: upstream.status,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "no-store",
+          },
+        });
+      } catch {
+        return new Response(
+          JSON.stringify({ ok: false, error: "Archiver worker temporarily unreachable" }),
+          {
+            status: 502,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+    }
+
     if (pathname === "/api/stats.json" || pathname === "/api/catalog.json") {
       const upstreamPath = pathname === "/api/stats.json" ? "/stats.json" : "/snapshot.json";
       return serveCachedRelayJson(
@@ -998,6 +1049,7 @@ export default {
       "/search",
       "/swarm",
       "/swarm/3d",
+      "/archive",
       "/publish",
       "/cli",
       "/settings",
@@ -1072,6 +1124,11 @@ export default {
     } else if (cleanPath === "/swarm") {
       pageTitle = "Swarm Health & Seeding — NostrFace";
       fallbackHtml = renderSwarmSsr(stats, ssrOpts);
+    } else if (cleanPath === "/archive") {
+      pageTitle = "Archive a Hugging Face Repository — NostrFace";
+      pageDesc =
+        "Paste any public Hugging Face model or dataset URL. Workers stream-hash every file in RAM (zero disk), verify upstream SHA-256 digests, and publish signed BEP-52 kind:2003 Nostr events.";
+      fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/cli") {
       pageTitle = "nf CLI & Self-Hosted Relay — NostrFace";
       fallbackHtml = renderCliSsr(ssrOpts);
