@@ -1013,32 +1013,49 @@ export default {
 
     // Support Hugging Face / OpenFace style URLs:
     //   /datasets/<org>/<repo>, /models/<org>/<repo>, and /<org>/<repo>
-    if (!matchedModel && stats) {
+    let pendingRepo: { repoId: string; type: "model" | "dataset" } | null = null;
+    if (!matchedModel) {
       let targetType: "model" | "dataset" | null = null;
-      let targetId: string | null = null;
+      let targetIdRaw: string | null = null;
+      const SAFE_HF_SEG = /^[A-Za-z0-9._-]+$/;
+      const STATIC_EXT = /\.(?:js|css|png|jpg|jpeg|webp|gif|svg|ico|xml|json|txt|sh|woff2?|map|html)$/i;
       try {
         const typedMatch = cleanPath.match(/^\/(datasets|models)\/([^/]+)\/([^/]+)$/i);
         if (typedMatch) {
-          targetType = typedMatch[1].toLowerCase() === "datasets" ? "dataset" : "model";
-          targetId = `${decodeURIComponent(typedMatch[2])}/${decodeURIComponent(typedMatch[3])}`.toLowerCase();
+          const o = decodeURIComponent(typedMatch[2]);
+          const r = decodeURIComponent(typedMatch[3]);
+          if (SAFE_HF_SEG.test(o) && SAFE_HF_SEG.test(r) && !STATIC_EXT.test(r)) {
+            targetType = typedMatch[1].toLowerCase() === "datasets" ? "dataset" : "model";
+            targetIdRaw = `${o}/${r}`;
+          }
         } else {
           const directMatch = cleanPath.match(/^\/([^/]+)\/([^/]+)$/);
           if (directMatch && !RESERVED_FIRST_SEGS.has(directMatch[1].toLowerCase())) {
-            targetId = `${decodeURIComponent(directMatch[1])}/${decodeURIComponent(directMatch[2])}`.toLowerCase();
+            const o = decodeURIComponent(directMatch[1]);
+            const r = decodeURIComponent(directMatch[2]);
+            if (SAFE_HF_SEG.test(o) && SAFE_HF_SEG.test(r) && !STATIC_EXT.test(r)) {
+              targetIdRaw = `${o}/${r}`;
+            }
           }
         }
       } catch {
-        targetId = null;
+        targetIdRaw = null;
       }
-      if (targetId) {
-        const hits = stats.archives.filter(
-          (a) =>
-            a.modelId.toLowerCase() === targetId &&
-            (!targetType || a.type === targetType),
-        );
-        if (hits.length > 0) {
-          hits.sort((a, b) => b.createdAt - a.createdAt);
-          matchedModel = hits[0];
+      if (targetIdRaw) {
+        const targetId = targetIdRaw.toLowerCase();
+        if (stats) {
+          const hits = stats.archives.filter(
+            (a) =>
+              a.modelId.toLowerCase() === targetId &&
+              (!targetType || a.type === targetType),
+          );
+          if (hits.length > 0) {
+            hits.sort((a, b) => b.createdAt - a.createdAt);
+            matchedModel = hits[0];
+          }
+        }
+        if (!matchedModel) {
+          pendingRepo = { repoId: targetIdRaw, type: targetType ?? "model" };
         }
       }
     }
@@ -1061,13 +1078,14 @@ export default {
 
     const profileMatch = cleanPath.match(/^\/p\/([^/]+)$/i);
 
-    // If this path isn't a known route, /model/:hash, /p/:id, or a matched HF org/repo archive,
+    // If this path isn't a known route, /model/:hash, /p/:id, or a valid HF org/repo path,
     // check env.ASSETS first (in case it's a root static file), else return 404.
     const isKnownSpaRoute =
       KNOWN_STATIC_ROUTES.has(cleanPath) ||
       Boolean(modelMatch) ||
       Boolean(profileMatch) ||
-      Boolean(matchedModel);
+      Boolean(matchedModel) ||
+      Boolean(pendingRepo);
     if (!isKnownSpaRoute) {
       const directAsset = await env.ASSETS.fetch(request);
       if (directAsset.status !== 404) return directAsset;
@@ -1124,6 +1142,10 @@ export default {
     } else if (cleanPath === "/swarm") {
       pageTitle = "Swarm Health & Seeding — NostrFace";
       fallbackHtml = renderSwarmSsr(stats, ssrOpts);
+    } else if (pendingRepo) {
+      pageTitle = `${pendingRepo.repoId} — Archive on NostrFace`;
+      pageDesc = `View live archival progress or archive ${pendingRepo.repoId} on NostrFace — zero-disk SHA-256 verification, BEP-52 hybrid torrent, signed Nostr kind:2003 event.`;
+      fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/archive") {
       pageTitle = "Archive a Hugging Face Repository — NostrFace";
       pageDesc =

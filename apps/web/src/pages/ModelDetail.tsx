@@ -66,6 +66,7 @@ import {
   isPreviewableFile,
   resolvePreviewUrl,
 } from "../components/FilePreview";
+import ArchivePendingCard from "../components/ArchivePendingCard";
 import { resolveHealth } from "../lib/health";
 import { displayWebSeedsFor } from "../lib/webseed";
 import {
@@ -291,6 +292,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   };
 
   if (!resolved) {
+    if (targetModelId && status !== "connecting" && status !== "error") {
+      return (
+        <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-10">
+          <ArchivePendingCard modelId={targetModelId} routeType={routeType} />
+        </main>
+      );
+    }
     return (
       <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-10 space-y-4">
         <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
