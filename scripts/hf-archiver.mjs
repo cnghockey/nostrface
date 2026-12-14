@@ -491,35 +491,71 @@ function detectArchitecture(meta) {
 }
 
 // ---------------------------------------------------------------------------
-// Relay catalog lookup (avoid duplicating exact repo@sha)
+// Relay catalog lookup (in-memory 60s cached index -> O(1) instant dedup!)
 // ---------------------------------------------------------------------------
-async function findExistingArchive(repoId, type, commitSha) {
-  try {
-    const res = await fetch(SNAPSHOT_URL, { signal: AbortSignal.timeout(5_000) });
-    if (!res.ok) return null;
-    const snap = await res.json();
-    const events = Array.isArray(snap?.models) ? snap.models : [];
-    const targetId = repoId.toLowerCase();
-    const targetSha = (commitSha || "").toLowerCase();
-    for (const raw of events) {
-      const parsed = parseModelEvent(raw);
-      if (!parsed) continue;
-      if (parsed.modelId.toLowerCase() !== targetId) continue;
-      if (parsed.type !== type) continue;
-      if (!targetSha || (parsed.revision || "").toLowerCase() === targetSha) {
-        return {
+const catalogCache = {
+  fetchedAt: 0,
+  byKey: new Map(), // `${type}:${repoId.toLowerCase()}:${sha}` & `${type}:${repoId.toLowerCase()}`
+  inflight: null,
+};
+
+function recordArchivedInCache(repoId, type, commitSha, info) {
+  const base = `${type}:${repoId.toLowerCase()}`;
+  catalogCache.byKey.set(base, info);
+  if (commitSha) {
+    catalogCache.byKey.set(`${base}:${commitSha.toLowerCase()}`, info);
+  }
+}
+
+async function refreshCatalogCache(force = false) {
+  const now = Date.now();
+  if (!force && catalogCache.fetchedAt > 0 && now - catalogCache.fetchedAt < 60_000) {
+    return;
+  }
+  if (catalogCache.inflight) return catalogCache.inflight;
+  catalogCache.inflight = (async () => {
+    try {
+      const res = await fetch(SNAPSHOT_URL, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) return;
+      const snap = await res.json();
+      const events = Array.isArray(snap?.models) ? snap.models : [];
+      const nextMap = new Map();
+      for (const raw of events) {
+        const parsed = parseModelEvent(raw);
+        if (!parsed) continue;
+        const info = {
           infoHash: parsed.infoHashHex,
           infoHashV2: parsed.infoHashV2 || null,
           revision: parsed.revision || null,
           eventId: parsed.eventId,
-          url: type === "dataset" ? `/datasets/${parsed.modelId}` : `/${parsed.modelId}`,
+          url: parsed.type === "dataset" ? `/datasets/${parsed.modelId}` : `/${parsed.modelId}`,
         };
+        const base = `${parsed.type}:${parsed.modelId.toLowerCase()}`;
+        if (!nextMap.has(base)) nextMap.set(base, info);
+        if (parsed.revision) {
+          nextMap.set(`${base}:${parsed.revision.toLowerCase()}`, info);
+        }
       }
+      catalogCache.byKey = nextMap;
+      catalogCache.fetchedAt = Date.now();
+    } catch {
+      // keep previous cache if snapshot temporarily unreachable
+    } finally {
+      catalogCache.inflight = null;
     }
-  } catch {
-    // snapshot unreachable; continue
+  })();
+  return catalogCache.inflight;
+}
+
+async function findExistingArchive(repoId, type, commitSha) {
+  await refreshCatalogCache();
+  const base = `${type}:${repoId.toLowerCase()}`;
+  if (commitSha) {
+    const exact = catalogCache.byKey.get(`${base}:${commitSha.toLowerCase()}`);
+    if (exact) return exact;
+    return null;
   }
-  return null;
+  return catalogCache.byKey.get(base) || null;
 }
 
 // ---------------------------------------------------------------------------
@@ -896,6 +932,13 @@ async function processJob(job, sk, lane) {
   job.infoHashV2 = infoHashV2;
   job.eventId = signed.id;
   job.acceptedBy = acceptedBy;
+  recordArchivedInCache(repoId, type, commitSha, {
+    infoHash: infoHashV1,
+    infoHashV2,
+    revision: commitSha,
+    eventId: signed.id,
+    url: job.url,
+  });
   saveState();
 
   const dt = Math.max(0.1, (Date.now() - t0) / 1000);
@@ -1174,6 +1217,8 @@ function startServer() {
     console.error(
       `[archiver] listening on http://${HOST}:${PORT} (relays=${PUBLISH_RELAYS.join(",")}, trending=${TRENDING_ENABLED})`,
     );
+    void refreshCatalogCache(true);
+    setInterval(() => void refreshCatalogCache(true), 60_000);
     void kickWorker();
     if (TRENDING_ENABLED) {
       // First trending poll 90s after boot so manual submissions take priority first

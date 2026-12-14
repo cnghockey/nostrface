@@ -131,7 +131,10 @@ export default function Archive() {
     const trimmed = urlInput.trim();
     if (!trimmed) return;
     setSubmitting(true);
-    setFeedback(null);
+    setFeedback({
+      tone: "info",
+      message: `Checking Hugging Face metadata & catalog for ${trimmed}…`,
+    });
     try {
       const res = await fetch("/api/archive/enqueue", {
         method: "POST",
@@ -222,12 +225,12 @@ export default function Archive() {
                 className={`${inputClass} flex-1 min-w-0`}
                 disabled={submitting}
               />
-              <div className="flex gap-2 shrink-0">
+              <div className="flex flex-wrap sm:flex-nowrap gap-2 shrink-0">
                 <select
                   value={repoType}
                   onChange={(e) => setRepoType(e.target.value as "model" | "dataset")}
                   aria-label="Repository type"
-                  className={`${inputClass} w-28`}
+                  className={`${inputClass} flex-1 sm:flex-none sm:w-28`}
                   disabled={submitting}
                 >
                   <option value="model">Model</option>
@@ -239,16 +242,26 @@ export default function Archive() {
                   onChange={(e) => setRevision(e.target.value)}
                   placeholder="main"
                   aria-label="Git revision"
-                  className={`${inputClass} w-24`}
+                  className={`${inputClass} flex-1 sm:flex-none sm:w-24`}
                   disabled={submitting}
                 />
-                <Button type="submit" variant="primary" disabled={submitting || !urlInput.trim()}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="w-full sm:w-auto whitespace-nowrap shrink-0"
+                  disabled={submitting || !urlInput.trim()}
+                >
                   {submitting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                      Checking…
+                    </>
                   ) : (
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <>
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Enqueue
+                    </>
                   )}
-                  Enqueue
                 </Button>
               </div>
             </div>
