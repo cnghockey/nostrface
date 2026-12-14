@@ -5,7 +5,7 @@
  * and full environment variable reference.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { nip19 } from "nostr-tools";
 import { loadOrCreateLocalKey } from "@nostrface/core";
 import {
@@ -45,11 +45,23 @@ function toHexPubkey(raw: string): string | null {
   return null;
 }
 
+const CLI_TABS = new Set<CliTab>(["install", "pull", "publish", "verify", "relay", "agents"]);
+function cliTabFromHash(hash: string): CliTab {
+  const clean = hash.replace(/^#/, "").trim().toLowerCase();
+  return CLI_TABS.has(clean as CliTab) ? (clean as CliTab) : "install";
+}
+
 export default function Cli() {
   const location = useLocation();
-  const [tab, setTab] = useState<CliTab>(() =>
-    location.hash === "#verify" ? "verify" : "install",
-  );
+  const navigate = useNavigate();
+  const [tab, setTabState] = useState<CliTab>(() => cliTabFromHash(location.hash));
+  const setTab = (next: CliTab) => {
+    setTabState(next);
+    const nextHash = next === "install" ? "" : `#${next}`;
+    if (location.hash !== nextHash) {
+      navigate({ pathname: location.pathname, search: location.search, hash: nextHash }, { replace: true });
+    }
+  };
   const [handleInput, setHandleInput] = useState("yourlab");
   const [keyInput, setKeyInput] = useState(() => {
     try {
@@ -62,7 +74,7 @@ export default function Cli() {
   const [copiedJson, setCopiedJson] = useState(false);
 
   useEffect(() => {
-    if (location.hash === "#verify") setTab("verify");
+    setTabState(cliTabFromHash(location.hash));
   }, [location.hash]);
 
   const cleanHandle = useMemo(

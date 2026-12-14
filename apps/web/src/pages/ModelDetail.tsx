@@ -5,7 +5,7 @@
  * accessible tabs (Files | Comments | Seeding | Reports & Event), plus README + comments.
  */
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Activity,
   Check,
@@ -80,17 +80,38 @@ import {
 type DetailTab = "card" | "files" | "slices" | "comments" | "seeding" | "reports";
 type DownloadTab = "cli" | "bittorrent" | "webseeds";
 
+const DETAIL_TABS = new Set<DetailTab>(["card", "files", "slices", "comments", "seeding", "reports"]);
+function detailTabFromHash(hash: string): DetailTab {
+  const clean = hash.replace(/^#/, "").trim().toLowerCase();
+  if (clean === "overview") return "card";
+  if (clean === "swarm") return "slices";
+  if (DETAIL_TABS.has(clean as DetailTab)) return clean as DetailTab;
+  return "card";
+}
+
 function resolveFromCache(infoHash: string): ParsedModelEvent | null {
   return infoHash ? getCachedModel(infoHash) ?? null : null;
 }
 
 export default function ModelDetail({ routeType }: { routeType?: "model" | "dataset" } = {}) {
   const { infohash = "", org = "", repo = "" } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const targetModelId = org && repo ? `${org}/${repo}` : "";
   const routeKey = infohash ? `h:${infohash.toLowerCase()}` : `d:${routeType ?? "any"}:${targetModelId.toLowerCase()}`;
 
   const [copied, setCopied] = useState<string | null>(null);
-  const [tab, setTab] = useState<DetailTab>("card");
+  const [tab, setTabState] = useState<DetailTab>(() => detailTabFromHash(location.hash));
+  const setTab = (next: DetailTab) => {
+    setTabState(next);
+    const nextHash = next === "card" ? "" : `#${next}`;
+    if (location.hash !== nextHash) {
+      navigate({ pathname: location.pathname, search: location.search, hash: nextHash }, { replace: true });
+    }
+  };
+  useEffect(() => {
+    setTabState(detailTabFromHash(location.hash));
+  }, [location.hash]);
   const [downloadTab, setDownloadTab] = useState<DownloadTab>("cli");
   const [autoSeed, setAutoSeed] = useState(true);
   const [resolved, setResolved] = useState<ParsedModelEvent | null>(() =>
@@ -125,11 +146,14 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
   useEffect(() => {
     setResolved(resolveFromCache(effectiveHash));
+  }, [effectiveHash]);
+
+  useEffect(() => {
     setPreviewFile(null);
     setExpandedSliceId(null);
-    setTab("card");
+    setTabState(detailTabFromHash(location.hash));
     window.scrollTo({ top: 0, behavior: "instant" });
-  }, [routeKey, effectiveHash]);
+  }, [routeKey]);
 
   const feedFilter: { tagFilter: Record<string, string[]> } | undefined = resolved
     ? undefined
@@ -960,15 +984,15 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   </div>
 
                   {/* Slice table */}
-                  <div className="table-wrapper">
-                    <table className="w-full text-left border-collapse min-w-[540px]">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-edge font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                          <th scope="col" className="py-2 pr-3">Slice</th>
-                          <th scope="col" className="py-2 px-3">Files</th>
-                          <th scope="col" className="py-2 px-3">Size</th>
-                          <th scope="col" className="py-2 px-3">Seeders</th>
-                          <th scope="col" className="py-2 pl-3 text-right">Seed Slice</th>
+                          <th scope="col" className="py-2 pr-2 sm:pr-3">Slice</th>
+                          <th scope="col" className="hidden sm:table-cell py-2 px-3">Files</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3">Size</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3">Seeders</th>
+                          <th scope="col" className="py-2 pl-2 sm:pl-3 text-right">Seed</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-edge/70 font-mono text-xs">
@@ -986,7 +1010,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                               <tr
                                 className={`hover:bg-panel-elevated/50 ${expanded ? "bg-panel-elevated/40" : ""}`}
                               >
-                                <th scope="row" className="py-2.5 pr-3 font-semibold text-ink">
+                                <th scope="row" className="py-2.5 pr-2 sm:pr-3 font-semibold text-ink whitespace-nowrap">
                                   <button
                                     type="button"
                                     onClick={() => setExpandedSliceId(expanded ? null : row.slice.id)}
@@ -996,13 +1020,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                                     {row.slice.id}
                                   </button>
                                 </th>
-                                <td className="py-2.5 px-3 text-ink-dim tabular-nums">
+                                <td className="hidden sm:table-cell py-2.5 px-3 text-ink-dim tabular-nums whitespace-nowrap">
                                   {row.slice.files.length} file{row.slice.files.length === 1 ? "" : "s"}
                                 </td>
-                                <td className="py-2.5 px-3 text-ink-dim tabular-nums">
+                                <td className="py-2.5 px-2 sm:px-3 text-ink-dim tabular-nums whitespace-nowrap">
                                   {humanSize(row.slice.totalSize)}
                                 </td>
-                                <td className={`py-2.5 px-3 tabular-nums ${seederTone}`}>
+                                <td className={`py-2.5 px-2 sm:px-3 tabular-nums whitespace-nowrap ${seederTone}`}>
                                   {row.totalSeeders} seeder{row.totalSeeders === 1 ? "" : "s"}
                                   {row.partialSeeders > 0 && (
                                     <span className="text-ink-faint ml-1">
@@ -1010,7 +1034,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                                     </span>
                                   )}
                                 </td>
-                                <td className="py-2.5 pl-3 text-right">
+                                <td className="py-2.5 pl-2 sm:pl-3 text-right whitespace-nowrap">
                                   <button
                                     type="button"
                                     onClick={() => copy(`slice:${row.slice.id}`, sliceCmd)}
@@ -1020,12 +1044,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                                     {copied === `slice:${row.slice.id}` ? (
                                       <>
                                         <Check className="w-3 h-3 text-ok" aria-hidden="true" />
-                                        Copied
+                                        <span className="hidden sm:inline">Copied</span>
                                       </>
                                     ) : (
                                       <>
                                         <Copy className="w-3 h-3" aria-hidden="true" />
-                                        Copy CLI
+                                        <span className="hidden sm:inline">Copy CLI</span>
+                                        <span className="sm:hidden">Copy</span>
                                       </>
                                     )}
                                   </button>
@@ -1033,20 +1058,39 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                               </tr>
                               {expanded && (
                                 <tr className="bg-panel-subtle/70">
-                                  <td colSpan={5} className="px-4 py-2.5 space-y-1.5">
-                                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                                      <span className="text-[10px] uppercase tracking-widest text-ink-faint">
-                                        Files in {row.slice.id} (BEP-47 piece-aligned)
-                                      </span>
-                                      <code className="text-[11px] text-primary">{sliceCmd}</code>
+                                  <td colSpan={5} className="px-3 sm:px-4 py-2.5 space-y-2">
+                                    <div className="text-[10px] uppercase tracking-widest text-ink-faint">
+                                      {row.slice.files.length} file{row.slice.files.length === 1 ? "" : "s"} in {row.slice.id} (BEP-47 piece-aligned)
                                     </div>
-                                    <ul className="space-y-1 pt-1">
+                                    <div className="flex items-center justify-between gap-2 rounded border border-edge bg-panel px-2.5 py-1.5">
+                                      <code className="text-[11px] text-primary break-all min-w-0">
+                                        {sliceCmd}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        onClick={() => copy(`slice:${row.slice.id}`, sliceCmd)}
+                                        className="shrink-0 inline-flex items-center gap-1 rounded border border-edge-strong bg-panel-subtle px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
+                                      >
+                                        {copied === `slice:${row.slice.id}` ? (
+                                          <>
+                                            <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                                            Copied
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-3 h-3" aria-hidden="true" />
+                                            Copy
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
+                                    <ul className="space-y-1 pt-0.5">
                                       {row.slice.files.map((f) => (
                                         <li
                                           key={f.name}
                                           className="flex items-center justify-between gap-3 text-[11px]"
                                         >
-                                          <span className="text-ink-dim break-all">{f.name}</span>
+                                          <span className="text-ink-dim break-all min-w-0">{f.name}</span>
                                           <span className="text-ink-faint tabular-nums shrink-0">
                                             {humanSize(f.size)}
                                           </span>
