@@ -159,6 +159,37 @@
       "infoHashV1": "3b824c30005390faf85db7b03182c78b5da9850c",
       "infoHashV2": "7e424a0a466b9e7059deef488514af37f2c0be3a62c5f6e835b7b07e34cb69d4",
       "torrentSha256": "3b7759ef7ee3c11907188f212b381e2eb356bb737f55e04a21b5f9f8b5b4cdcf"
+    },
+    {
+      "name": "multi-duplicate-files",
+      "pieceLength": 16384,
+      "single": false,
+      "dir": "dupes",
+      "files": [
+        {
+          "path": "a.bin",
+          "size": 40000,
+          "seed": 18
+        },
+        {
+          "path": "b.bin",
+          "size": 40000,
+          "seed": 18
+        },
+        {
+          "path": "c.bin",
+          "size": 40000,
+          "seed": 18
+        },
+        {
+          "path": "d.txt",
+          "size": 100,
+          "seed": 19
+        }
+      ],
+      "infoHashV1": "e1d31bd501665de1fdc6a3037a7853958516b1dd",
+      "infoHashV2": "df1889d7cd3f89a75d62faafec7ba5c10983cde78ffdccb6c057af6b6c6692f5",
+      "torrentSha256": "f828e5787ced0bf92ce7e40c9d311da6510cdb15be30a93d10b05aad708c7644"
     }
   ]
 }

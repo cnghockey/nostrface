@@ -95,6 +95,19 @@ CASES = [
             {"path": "zz.bin", "size": 16_385, "seed": 16},
         ],
     },
+    {
+        # Identical files over one piece share a pieces root: one piece layer.
+        "name": "multi-duplicate-files",
+        "pieceLength": 16 * KIB,
+        "single": False,
+        "dir": "dupes",
+        "files": [
+            {"path": "a.bin", "size": 40_000, "seed": 18},
+            {"path": "b.bin", "size": 40_000, "seed": 18},
+            {"path": "c.bin", "size": 40_000, "seed": 18},
+            {"path": "d.txt", "size": 100, "seed": 19},
+        ],
+    },
 ]
 
 
