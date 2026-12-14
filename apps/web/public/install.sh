@@ -60,10 +60,12 @@ install_rust() {
   if curl -fsSL "${base}/SHA256SUMS" -o "${TMP_DIR}/SHA256SUMS" 2>/dev/null; then
     verify_sha256 "${TMP_DIR}/${asset}" "${TMP_DIR}/SHA256SUMS" "$asset"
   fi
-  mkdir -p "$BIN_DIR"
-  tar -xzf "${TMP_DIR}/${asset}" -C "$TMP_DIR" nf
-  chmod +x "${TMP_DIR}/nf"
-  mv -f "${TMP_DIR}/nf" "${BIN_DIR}/nf"
+  mkdir -p "$BIN_DIR" "${TMP_DIR}/extract"
+  tar -xzf "${TMP_DIR}/${asset}" -C "${TMP_DIR}/extract"
+  nf_bin="$(find "${TMP_DIR}/extract" -maxdepth 2 -type f -name nf | head -n 1 || true)"
+  [ -n "$nf_bin" ] && [ -f "$nf_bin" ] || return 1
+  chmod +x "$nf_bin"
+  mv -f "$nf_bin" "${BIN_DIR}/nf"
   say "Installed: ${BIN_DIR}/nf (nf-rs ${tag}, zero runtime)"
   return 0
 }
