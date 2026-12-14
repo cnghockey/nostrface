@@ -30,8 +30,6 @@ import {
   downloadCommandFor,
   humanSize,
   relativeTime,
-  toNpub,
-  truncPubkey,
 } from "../lib/format";
 import {
   Button,
@@ -43,7 +41,7 @@ import {
 import CatalogStatsStrip, { computeCatalogKpi } from "../components/CatalogStatsStrip";
 import ModelCard from "../components/ModelCard";
 import ArchiveTable from "../components/ArchiveTable";
-import SocialDistanceBadge from "../components/SocialDistanceBadge";
+import PublisherBadge from "../components/PublisherBadge";
 import Pager from "../components/Pager";
 
 type WotScope = "all" | "network" | "follows";
@@ -590,14 +588,8 @@ export default function Discover() {
                 {recentRail.items.map(({ m, social }) => (
                   <li key={m.event.id} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-primary truncate">
-                        {social && <SocialDistanceBadge relation={social} size={13} />}
-                        <Link
-                          to={`/p/${toNpub(m.event.pubkey)}`}
-                          className="hover:underline truncate"
-                        >
-                          {truncPubkey(m.event.pubkey)}
-                        </Link>
+                      <div className="flex items-center gap-1.5 font-mono text-[10px] min-w-0">
+                        <PublisherBadge pubkey={m.event.pubkey} relation={social} compact />
                         <span className="text-ink-faint shrink-0">
                           · {relativeTime(m.event.created_at)}
                         </span>

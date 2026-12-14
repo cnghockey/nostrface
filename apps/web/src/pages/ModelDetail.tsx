@@ -66,8 +66,10 @@ import {
   Segmented,
   Tabs,
 } from "../components/ui";
-import { HealthBadge, TrustBadge, TypeBadge } from "../components/HealthBadge";
+import { HealthBadge, TypeBadge } from "../components/HealthBadge";
+import PublisherBadge from "../components/PublisherBadge";
 import SocialDistanceBadge from "../components/SocialDistanceBadge";
+import { useProfileName } from "../lib/profiles";
 import {
   CodeFileViewer,
   ModelCardViewer,
@@ -83,7 +85,6 @@ import {
   relativeTime,
   toNpub,
   truncHex,
-  truncPubkey,
 } from "../lib/format";
 
 type DetailTab = "card" | "files" | "slices" | "comments" | "seeding" | "reports";
@@ -179,6 +180,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const { comments } = useComments(resolved?.event.id ?? "");
   const { statuses } = useSeedingStatus(resolved?.infoHashHex ?? "");
   const { index: healthIndex } = useSwarmHealth();
+  const cachedPublisherName = useProfileName(resolved?.event.pubkey);
 
   const [lightning, setLightning] = useState<PublisherLightning | null>(null);
   useEffect(() => {
@@ -313,6 +315,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
       ? `${m.upstream.replace(/\/+$/, "")}/tree/${m.revision}`
       : null;
   const publisherNpub = toNpub(m.event.pubkey);
+  const publisherName = lightning?.displayName || lightning?.name || cachedPublisherName;
   const [orgPart, namePart] = m.modelId.includes("/")
     ? m.modelId.split("/", 2)
     : ["", m.modelId];
@@ -356,11 +359,18 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               {m.title}
             </h1>
             <TypeBadge type={m.type} />
-            <TrustBadge
-              hashesPublished={hashesPublished}
-              followed={followed}
-              relation={publisherRelation}
-            />
+            {publisherRelation?.isOvermuted && (
+              <Badge tone="danger">
+                <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+                overmuted
+              </Badge>
+            )}
+            {!hashesPublished && (
+              <Badge tone="unverified">
+                <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+                no sha-256
+              </Badge>
+            )}
             {trust?.signatureValid ? (
               <Badge tone="verified">
                 <ShieldCheck className="w-3 h-3" aria-hidden="true" />
@@ -376,12 +386,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
           <div className="flex items-center gap-2.5 flex-wrap font-mono text-xs">
             <span className="text-ink-faint">Publisher:</span>
-            {(lightning?.displayName || lightning?.name) && (
+            {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={16} />}
+            {publisherName && (
               <Link
                 to={`/p/${publisherNpub}`}
                 className="inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-ink hover:text-primary transition-colors"
               >
-                {lightning.picture &&
+                {lightning?.picture &&
                   /^https:\/\/nostrface\.co\//.test(lightning.picture) && (
                     <img
                       src={lightning.picture}
@@ -389,7 +400,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                       className="w-4 h-4 rounded-[3px] border border-edge"
                     />
                   )}
-                <span>{lightning.displayName || lightning.name}</span>
+                <span>{publisherName}</span>
               </Link>
             )}
             {lightning?.nip05Verified && lightning.nip05Display && (
@@ -413,7 +424,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 <Copy className="w-3 h-3 text-ink-faint" aria-hidden="true" />
               )}
             </button>
-            {!(lightning?.displayName || lightning?.name) && (
+            {!publisherName && (
               <Link
                 to={`/p/${publisherNpub}`}
                 className="text-primary hover:underline"
@@ -421,7 +432,6 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 Profile →
               </Link>
             )}
-            {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={16} />}
             <span
               className={
                 publisherRelation?.isOvermuted || publisherRelation?.isMuted
@@ -1183,14 +1193,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                               className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1.5"
                             >
                               <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                                <Link
-                                  to={`/p/${toNpub(c.event.pubkey)}`}
-                                  className="inline-flex items-center gap-1.5 text-primary hover:underline"
-                                  title={`${toNpub(c.event.pubkey)} · ${cRel.description}`}
-                                >
-                                  <SocialDistanceBadge relation={cRel} size={13} />
-                                  <span>{truncPubkey(c.event.pubkey)}</span>
-                                </Link>
+                                <PublisherBadge pubkey={c.event.pubkey} relation={cRel} compact />
                                 <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
                               </div>
                               <p className="text-sm text-ink whitespace-pre-wrap">{c.content}</p>
@@ -1231,14 +1234,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                       >
                         <span className="inline-flex items-center gap-2 flex-wrap">
                           <span className="text-ok font-semibold">▲ SEEDING</span>
-                          <Link
-                            to={`/p/${toNpub(s.event.pubkey)}`}
-                            className="inline-flex items-center gap-1.5 text-ink-dim hover:text-primary transition-colors"
-                            title={`${toNpub(s.event.pubkey)} · ${sRel.description}`}
-                          >
-                            <SocialDistanceBadge relation={sRel} size={13} />
-                            <span>{truncPubkey(s.event.pubkey)}</span>
-                          </Link>
+                          <PublisherBadge pubkey={s.event.pubkey} relation={sRel} compact />
                           {s.slices && s.slices.length > 0 ? (
                             s.slices.map((sid) => (
                               <Badge key={sid} tone="info">
@@ -1369,11 +1365,19 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 </div>
 
                 <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[10px] text-ink-dim">
-                  <span>
-                    Source:{" "}
-                    <span className={health.source === "trusted" ? "text-ok" : "text-warn"}>
-                      {health.reporter ? truncPubkey(health.reporter) : "publisher"}
-                    </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Source:</span>
+                    {health.reporter ? (
+                      <PublisherBadge
+                        pubkey={health.reporter}
+                        relation={getSocialRelation(health.reporter)}
+                        compact
+                      />
+                    ) : (
+                      <span className={health.source === "trusted" ? "text-ok" : "text-warn"}>
+                        publisher
+                      </span>
+                    )}
                   </span>
                   {health.scrapedAt && (
                     <span className="text-ink-faint">scraped {relativeTime(health.scrapedAt)}</span>
@@ -1515,15 +1519,9 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                         key={c.event.id}
                         className="rounded border border-edge bg-panel-subtle p-2.5 space-y-1"
                       >
-                        <div className="flex items-center justify-between font-mono text-[10px]">
-                          <Link
-                            to={`/p/${toNpub(c.event.pubkey)}`}
-                            className="inline-flex items-center gap-1.5 text-primary hover:underline"
-                          >
-                            <SocialDistanceBadge relation={cRel} size={12} />
-                            <span>{truncPubkey(c.event.pubkey)}</span>
-                          </Link>
-                          <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
+                        <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                          <PublisherBadge pubkey={c.event.pubkey} relation={cRel} compact />
+                          <span className="text-ink-faint shrink-0">{relativeTime(c.event.created_at)}</span>
                         </div>
                         <p className="text-xs text-ink whitespace-pre-wrap line-clamp-3">{c.content}</p>
                       </li>

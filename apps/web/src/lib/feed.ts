@@ -38,6 +38,7 @@ import { loadRelays } from "./store";
 import { buildHealthIndex, EMPTY_HEALTH_INDEX, type HealthIndex } from "./health";
 import { cacheGet, cacheSet } from "./cache";
 import { observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
+import { getCachedProfileName, rememberProfileName } from "./profiles";
 
 /** Compact edge-cached catalog summary (/api/stats.json, ~200 KB gzipped) for
  *  Discover / Search / Swarm / Profile list views. Single-model detail pages always
@@ -1120,6 +1121,7 @@ export async function fetchPublisherLightning(
       picture: typeof profile.picture === "string" ? profile.picture : null,
     };
     profileCache.set(key, result);
+    rememberProfileName(key, result.displayName || result.name, latest.created_at);
     return result;
   } catch {
     return null;
@@ -1142,8 +1144,13 @@ export async function fetchProfileNames(
       const cached = profileCache.get(pk);
       const label = cached?.displayName || cached?.name;
       if (label) result.set(pk, label);
-    } else if (missing.length < 24) {
-      missing.push(pk);
+    } else {
+      const storedName = getCachedProfileName(pk);
+      if (storedName) {
+        result.set(pk, storedName);
+      } else if (missing.length < 24) {
+        missing.push(pk);
+      }
     }
   }
 
@@ -1176,7 +1183,10 @@ export async function fetchProfileNames(
         const displayName =
           typeof parsed.display_name === "string" ? parsed.display_name.trim() : null;
         const label = displayName || name;
-        if (label) result.set(pk, label);
+        if (label) {
+          result.set(pk, label);
+          rememberProfileName(pk, label, ev.created_at);
+        }
         if (!profileCache.has(pk)) {
           profileCache.set(pk, {
             lud16: typeof parsed.lud16 === "string" ? parsed.lud16 : null,

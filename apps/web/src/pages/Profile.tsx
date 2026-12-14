@@ -37,6 +37,7 @@ import {
   useSocialGraph,
 } from "../lib/socialGraph";
 import { humanSize, toNpub, truncHex, truncPubkey } from "../lib/format";
+import { useProfileName } from "../lib/profiles";
 import { Badge, Button, LoadingLine, Panel } from "../components/ui";
 import ModelCard from "../components/ModelCard";
 import SocialDistanceBadge, { SocialDistanceTag } from "../components/SocialDistanceBadge";
@@ -66,6 +67,7 @@ export default function Profile() {
   const [friendNames, setFriendNames] = useState<Map<string, string>>(new Map());
   const [copied, setCopied] = useState(false);
   const sg = useSocialGraph();
+  const cachedProfileName = useProfileName(pubkey);
 
   // Resolve npub / hex / @nostrface.co NIP-05 handle
   useEffect(() => {
@@ -243,7 +245,8 @@ export default function Profile() {
     );
   }
 
-  const displayTitle = profile?.displayName || profile?.name || truncHex(npub, 16, 8);
+  const displayTitle =
+    profile?.displayName || profile?.name || cachedProfileName || truncHex(npub, 16, 8);
   const safeWebsite =
     profile?.website && /^https?:\/\//i.test(profile.website) ? profile.website : null;
 

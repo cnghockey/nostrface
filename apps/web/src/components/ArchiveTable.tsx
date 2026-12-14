@@ -9,7 +9,7 @@ import { Check, Copy, Magnet } from "lucide-react";
 import type { Row } from "../lib/facets";
 import { magnetFor } from "./ModelCard";
 import { HealthBadge, TrustBadge, TypeBadge } from "./HealthBadge";
-import SocialDistanceBadge from "./SocialDistanceBadge";
+import PublisherBadge from "./PublisherBadge";
 import { downloadCommandFor, humanSize, truncHex } from "../lib/format";
 import type { SocialRelation } from "../lib/socialGraph";
 
@@ -51,7 +51,7 @@ export default function ArchiveTable({
             <th scope="col" className="py-2.5 px-1.5">Format</th>
             <th scope="col" className="py-2.5 px-1.5 text-right">Size</th>
             <th scope="col" className="py-2.5 px-1.5">License</th>
-            <th scope="col" className="py-2.5 px-1.5">Trust</th>
+            <th scope="col" className="py-2.5 px-1.5">Publisher</th>
             <th scope="col" className="py-2.5 px-1.5">Health</th>
             <th scope="col" className="py-2.5 px-1.5 text-right">S / L</th>
             <th scope="col" className="py-2.5 px-1.5">Infohash</th>
@@ -103,14 +103,21 @@ export default function ArchiveTable({
                   {m.license ?? "—"}
                 </td>
                 <td className="py-2.5 px-1.5 whitespace-nowrap">
-                  <span className="inline-flex items-center gap-1.5">
-                    {relation && <SocialDistanceBadge relation={relation} size={14} />}
+                  {m.event.pubkey ? (
+                    <PublisherBadge
+                      pubkey={m.event.pubkey}
+                      relation={relation}
+                      followed={followed}
+                      hashesPublished={hashesPublished}
+                      compact
+                    />
+                  ) : (
                     <TrustBadge
                       hashesPublished={hashesPublished}
                       followed={followed}
                       relation={relation}
                     />
-                  </span>
+                  )}
                 </td>
                 <td className="py-2.5 px-1.5 whitespace-nowrap">
                   <HealthBadge h={health} compact />
