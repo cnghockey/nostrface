@@ -35,6 +35,7 @@ import {
   exportLocalKeyHex,
   hasLocalKey,
   importLocalKey,
+  isImportedLocalKey,
   isNip07Available,
   loadOrCreateLocalKey,
   pubkeyViaNip07,
@@ -357,10 +358,12 @@ export default function Settings() {
     setKeyMessage(null);
     try {
       const hex = importLocalKey(importText);
+      const pubkey = loadOrCreateLocalKey().pubkey;
       setLocalKeyHex(hex);
-      setLocalPubkey(loadOrCreateLocalKey().pubkey);
+      setLocalPubkey(pubkey);
+      if (!nip07Pubkey) setSocialGraphViewer(pubkey, "local");
       setImportText("");
-      setKeyMessage("key imported into localStorage");
+      setKeyMessage("key imported into localStorage — subscribing to your kind:3 follow list");
     } catch (err) {
       setKeyMessage(err instanceof Error ? err.message : String(err));
     }
@@ -369,6 +372,7 @@ export default function Settings() {
     deleteLocalKey();
     setLocalKeyHex(null);
     setLocalPubkey(null);
+    if (!nip07Pubkey) setSocialGraphViewer(null);
     setKeyVisible(false);
     setKeyMessage("local key deleted — a new one will be generated on next publish");
   };
@@ -377,6 +381,7 @@ export default function Settings() {
     const { pubkey } = loadOrCreateLocalKey();
     setLocalKeyHex(exportLocalKeyHex());
     setLocalPubkey(pubkey);
+    if (!nip07Pubkey) setSocialGraphViewer(isImportedLocalKey() ? pubkey : null, "local");
     setKeyMessage("new local key generated");
   };
 
@@ -681,6 +686,9 @@ export default function Settings() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
+                  {graphStats.liveSubscribed && (
+                    <Badge tone="verified">Live kind:3</Badge>
+                  )}
                   <Badge tone={graphStats.loaded ? "verified" : "info"}>
                     {graphStats.loaded ? graphStats.source : "loading…"}
                   </Badge>
@@ -805,7 +813,7 @@ export default function Settings() {
                   </div>
                 </div>
                 <p className="font-mono text-[11px] text-ink-faint">
-                  Distances automatically re-root at your NIP-07 pubkey when connected, or set any Nostr npub above to browse from their trust perspective without signing in.
+                  Automatically looks up and subscribes live to your kind:3 follow list &amp; kind:10000 mute list via NIP-07 or an imported key, or set any Nostr npub above to browse from their trust perspective without signing in.
                 </p>
               </div>
 

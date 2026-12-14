@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { Menu, Moon, Search as SearchIcon, Sun, User, X } from "lucide-react";
-import { isNip07Available, loadOrCreateLocalKey } from "@nostrface/core";
+import { isImportedLocalKey, isNip07Available, loadOrCreateLocalKey } from "@nostrface/core";
 import { loadRelays, probeRelay, RELAYS_CHANGED_EVENT } from "../lib/store";
 import { setSocialGraphViewer } from "../lib/socialGraph";
 import { truncPubkey } from "../lib/format";
@@ -50,19 +50,21 @@ export default function TopNavBar() {
           const pk = await (globalThis as any).nostr.getPublicKey();
           if (!cancelled && pk) {
             setIdentity(pk);
-            setSocialGraphViewer(pk);
+            setSocialGraphViewer(pk, "nip07");
             return;
           }
         } catch {
           /* user rejected */
         }
       }
-      if (!cancelled) setSocialGraphViewer(null);
       try {
         const { pubkey } = loadOrCreateLocalKey();
-        if (!cancelled) setIdentity(pubkey);
+        if (!cancelled) {
+          setIdentity(pubkey);
+          setSocialGraphViewer(isImportedLocalKey() ? pubkey : null, "local");
+        }
       } catch {
-        /* localStorage unavailable */
+        if (!cancelled) setSocialGraphViewer(null);
       }
     };
     resolveIdentity();

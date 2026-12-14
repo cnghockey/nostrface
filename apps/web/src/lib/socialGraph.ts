@@ -26,10 +26,16 @@ import type {
 import type { MobileGraphReceipt } from "nostr-social-graph/mobileGraphSnapshot";
 import socialGraphReceiptJson from "nostr-social-graph/data/socialGraph.json";
 import socialGraphBinUrl from "nostr-social-graph/data/socialGraph.bin?url";
-import { RelayPool, verifySignedEvent } from "@nostrface/core";
+import {
+  RelayPool,
+  verifySignedEvent,
+  type RelaySocketFactory,
+  type RelaySubscription,
+} from "@nostrface/core";
 import {
   FOLLOWS_CHANGED_EVENT,
   MUTES_CHANGED_EVENT,
+  RELAYS_CHANGED_EVENT,
   SOCIAL_GRAPH_SETTINGS_CHANGED_EVENT,
   isOnionOrigin,
   loadFollows,
@@ -126,10 +132,11 @@ export interface SocialGraphStats {
   loaded: boolean;
   loading: boolean;
   syncing: boolean;
+  liveSubscribed: boolean;
   source: SocialGraphSource;
   root: string;
   rootedAtViewer: boolean;
-  rootMode: "public" | "nip07" | "custom";
+  rootMode: "public" | "nip07" | "local" | "custom";
   viewerPubkey: string | null;
   users: number;
   follows: number;
@@ -364,13 +371,31 @@ let bootstrapReplayEvents: Event[] | null = null;
 let bootstrapReplayUnits = 0;
 
 // Identity & root state
-let connectedNip07Pubkey: string | null = null;
+let connectedViewerPubkey: string | null = null;
+let connectedViewerSource: "nip07" | "local" | null = null;
 let requestedRoot = DEFAULT_SOCIAL_GRAPH_ROOT;
-let rootMode: "public" | "nip07" | "custom" = "public";
+let rootMode: "public" | "nip07" | "local" | "custom" = "public";
 let rootActivationPromise: Promise<void> | null = null;
 const fetchedRootSocial = new Set<string>();
 const fetchedProfileSocial = new Set<string>();
 const inFlightProfileSocial = new Set<string>();
+
+// Live persistent subscription for the active user / root's own kind 3 / 10000 / 1984 / 5
+interface LiveRootSubscriptionState {
+  pubkey: string;
+  relaysKey: string;
+  pool: RelayPool | null;
+  sub: RelaySubscription | null;
+  connecting: boolean;
+  connected: boolean;
+  disposed: boolean;
+}
+let liveRootSub: LiveRootSubscriptionState | null = null;
+let liveReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let liveReconnectAttempts = 0;
+let liveBackfillTimer: ReturnType<typeof setTimeout> | null = null;
+const LIVE_RECONNECT_BASE_MS = 5_000;
+const LIVE_RECONNECT_MAX_MS = 60_000;
 
 // Reactive snapshot cache for useSyncExternalStore
 let stateVersion = 0;
@@ -404,27 +429,52 @@ function ensureWindowListeners(): void {
     void reconcileRootAndSync();
     notify();
   };
+  const onRelaysChanged = () => {
+    void ensureLiveRootSubscription();
+  };
+  const onWake = () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (!liveRootSub || (!liveRootSub.connected && !liveRootSub.connecting)) {
+      liveReconnectAttempts = 0;
+      void ensureLiveRootSubscription();
+    }
+  };
 
   window.addEventListener(FOLLOWS_CHANGED_EVENT, onLocalListsChanged);
   window.addEventListener(MUTES_CHANGED_EVENT, onLocalListsChanged);
   window.addEventListener(SOCIAL_GRAPH_SETTINGS_CHANGED_EVENT, onSettingsChanged);
+  window.addEventListener(RELAYS_CHANGED_EVENT, onRelaysChanged);
+  window.addEventListener("online", onWake);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onWake);
+  }
 }
 
-function computeDesiredRoot(): { root: string; mode: "public" | "nip07" | "custom" } {
+function getTrackedOwnPubkey(): string | null {
+  const settings = loadSocialGraphSettings();
+  if (settings.customRoot && isHex64(settings.customRoot)) return settings.customRoot;
+  if (connectedViewerPubkey && isHex64(connectedViewerPubkey)) return connectedViewerPubkey;
+  return null;
+}
+
+function computeDesiredRoot(): { root: string; mode: "public" | "nip07" | "local" | "custom" } {
   const settings = loadSocialGraphSettings();
   if (settings.customRoot && isHex64(settings.customRoot)) {
     return { root: settings.customRoot, mode: "custom" };
   }
-  if (connectedNip07Pubkey && isHex64(connectedNip07Pubkey)) {
-    // Switch to NIP-07 root as soon as we know they follow at least one account
-    // (or have a loaded kind:3 list); otherwise keep public discovery root warm
-    // until their kind:3 fetch finishes.
+  if (connectedViewerPubkey && isHex64(connectedViewerPubkey)) {
+    // Switch to the viewer's own root as soon as we know they follow at least one
+    // account (or have a loaded kind:3 list); otherwise keep public discovery root
+    // warm while the live kind:3 lookup/subscription watches for their follow list.
     if (
       graphInstance &&
-      (graphInstance.getFollowedByUser(connectedNip07Pubkey).size > 0 ||
-        graphInstance.getFollowListCreatedAt(connectedNip07Pubkey) !== undefined)
+      (graphInstance.getFollowedByUser(connectedViewerPubkey).size > 0 ||
+        graphInstance.getFollowListCreatedAt(connectedViewerPubkey) !== undefined)
     ) {
-      return { root: connectedNip07Pubkey, mode: "nip07" };
+      return {
+        root: connectedViewerPubkey,
+        mode: connectedViewerSource === "local" ? "local" : "nip07",
+      };
     }
   }
   return { root: DEFAULT_SOCIAL_GRAPH_ROOT, mode: "public" };
@@ -458,11 +508,12 @@ function buildStats(): SocialGraphStats {
     loaded,
     loading,
     syncing,
+    liveSubscribed: Boolean(liveRootSub?.connected && !liveRootSub.disposed),
     source: graphSource,
     root: activeRoot,
     rootedAtViewer,
     rootMode,
-    viewerPubkey: connectedNip07Pubkey,
+    viewerPubkey: connectedViewerPubkey,
     users: size.users,
     follows: size.follows,
     mutes: size.mutes,
@@ -611,7 +662,7 @@ export function getSocialRelation(rawPubkey: string | null | undefined): SocialR
   const isMuted = isLocalMute || isGraphMute;
   const isSelf =
     Boolean(pubkey) &&
-    ((connectedNip07Pubkey !== null && pubkey === connectedNip07Pubkey) ||
+    ((connectedViewerPubkey !== null && pubkey === connectedViewerPubkey) ||
       (rootedAtViewer && pubkey === activeRoot));
   const isFollowed = !isMuted && (isLocalFollow || isGraphFollow);
 
@@ -943,12 +994,8 @@ export async function warmSocialGraph(): Promise<SocialGraph> {
           startFreshHashtreeUpgrade(graph);
         }
         await startBackgroundCatchup();
-        // If a viewer/custom root is already configured, fetch their live lists.
-        const settings = loadSocialGraphSettings();
-        const target = settings.customRoot ?? connectedNip07Pubkey;
-        if (target && isHex64(target)) {
-          void fetchRootSocialLists(target);
-        }
+        // Start persistent live subscription + initial lookup for the active user / root.
+        void ensureLiveRootSubscription();
         return graph;
       })
       .catch(async (err) => {
@@ -1020,6 +1067,214 @@ export function observeSocialGraphEvent(event: Event | null | undefined): boolea
   return changed;
 }
 
+async function backfillMissingSecondHop(
+  pubkey: string,
+  relays: string[],
+  socketFactory?: RelaySocketFactory,
+): Promise<number> {
+  if (!graphInstance || relays.length === 0) return 0;
+  const direct = [...graphInstance.getFollowedByUser(pubkey)].filter(isHex64);
+  const missingSecondHop = direct
+    .filter((pk) => graphInstance!.getFollowListCreatedAt(pk) === undefined)
+    .slice(0, MAX_SECOND_HOP_FETCH);
+  if (missingSecondHop.length === 0) return 0;
+
+  const pool = new RelayPool(relays, { timeoutMs: 7000, socketFactory });
+  try {
+    try {
+      await pool.connect();
+    } catch {
+      /* partial relay connect ok */
+    }
+    if (pool.connectedRelays.length === 0) return 0;
+    const secondHopEvents = await pool.query({
+      kinds: [3, 10000],
+      authors: missingSecondHop,
+      limit: missingSecondHop.length * 2,
+    });
+    return ingestVerifiedEvents(secondHopEvents);
+  } finally {
+    pool.close();
+  }
+}
+
+function scheduleSecondHopBackfill(
+  pubkey: string,
+  relays: string[],
+  socketFactory?: RelaySocketFactory,
+): void {
+  if (liveBackfillTimer) clearTimeout(liveBackfillTimer);
+  liveBackfillTimer = setTimeout(() => {
+    liveBackfillTimer = null;
+    void backfillMissingSecondHop(pubkey, relays, socketFactory);
+  }, 400);
+}
+
+function stopLiveRootSubscription(): void {
+  if (liveReconnectTimer) {
+    clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = null;
+  }
+  if (liveBackfillTimer) {
+    clearTimeout(liveBackfillTimer);
+    liveBackfillTimer = null;
+  }
+  if (liveRootSub) {
+    liveRootSub.disposed = true;
+    liveRootSub.connecting = false;
+    try {
+      liveRootSub.sub?.close();
+    } catch {
+      /* ignore */
+    }
+    liveRootSub.pool?.close();
+    liveRootSub = null;
+    notify();
+  }
+}
+
+function scheduleLiveReconnect(): void {
+  if (liveReconnectTimer) return;
+  const delay = Math.min(
+    LIVE_RECONNECT_MAX_MS,
+    LIVE_RECONNECT_BASE_MS * Math.pow(2, Math.min(liveReconnectAttempts, 4)),
+  );
+  liveReconnectAttempts += 1;
+  liveReconnectTimer = setTimeout(() => {
+    liveReconnectTimer = null;
+    void ensureLiveRootSubscription();
+  }, delay);
+}
+
+/**
+ * Subscribe persistently to a pubkey's own kind 3 (follows), kind 10000 (mutes),
+ * kind 1984 (reports), and kind 5 (deletions). Receives the latest lists on
+ * start AND streams live updates straight into SocialGraph whenever the user
+ * edits their follow/mute list in any Nostr client.
+ */
+export async function startLiveRootSubscription(
+  rawPubkey: string,
+  options: { relays?: string[]; socketFactory?: RelaySocketFactory } = {},
+): Promise<{ close: () => void; connectedRelays: string[] }> {
+  const pubkey = normalizeHexPubkey(rawPubkey);
+  if (!pubkey) return { close: () => {}, connectedRelays: [] };
+
+  const relays = options.relays ?? readRelaysForSocial();
+  const relaysKey = JSON.stringify(relays);
+
+  if (
+    liveRootSub &&
+    !liveRootSub.disposed &&
+    liveRootSub.pubkey === pubkey &&
+    liveRootSub.relaysKey === relaysKey &&
+    (liveRootSub.connected || liveRootSub.connecting)
+  ) {
+    return {
+      close: () => stopLiveRootSubscription(),
+      connectedRelays: liveRootSub.pool?.connectedRelays ?? [],
+    };
+  }
+
+  stopLiveRootSubscription();
+  if (relays.length === 0) return { close: () => {}, connectedRelays: [] };
+
+  const state: LiveRootSubscriptionState = {
+    pubkey,
+    relaysKey,
+    pool: null,
+    sub: null,
+    connecting: true,
+    connected: false,
+    disposed: false,
+  };
+  liveRootSub = state;
+
+  await warmSocialGraph();
+  if (state.disposed || liveRootSub !== state) {
+    return { close: () => {}, connectedRelays: [] };
+  }
+
+  const pool = new RelayPool(relays, {
+    timeoutMs: 7000,
+    socketFactory: options.socketFactory,
+  });
+  state.pool = pool;
+
+  try {
+    await pool.connect();
+  } catch {
+    /* partial relay connect ok */
+  }
+
+  if (state.disposed || liveRootSub !== state) {
+    pool.close();
+    return { close: () => {}, connectedRelays: [] };
+  }
+
+  state.connecting = false;
+
+  if (pool.connectedRelays.length === 0) {
+    pool.close();
+    state.disposed = true;
+    if (liveRootSub === state) liveRootSub = null;
+    if (!options.socketFactory) scheduleLiveReconnect();
+    notify();
+    return { close: () => {}, connectedRelays: [] };
+  }
+
+  liveReconnectAttempts = 0;
+  state.connected = true;
+  state.sub = pool.subscribe(
+    { kinds: [3, 10000, 1984, 5], authors: [pubkey] },
+    {
+      onEvent: (ev) => {
+        if (state.disposed) return;
+        const applied = ingestVerifiedEvents([ev]);
+        if (applied > 0) {
+          void activateDesiredRoot();
+          if (ev.kind === 3) {
+            scheduleSecondHopBackfill(pubkey, relays, options.socketFactory);
+          }
+        }
+      },
+      onAllEose: () => {
+        if (state.disposed) return;
+        fetchedRootSocial.add(pubkey);
+        void activateDesiredRoot();
+        scheduleSecondHopBackfill(pubkey, relays, options.socketFactory);
+      },
+      onDisconnect: () => {
+        if (state.disposed) return;
+        state.connected = false;
+        notify();
+        if (!options.socketFactory) scheduleLiveReconnect();
+      },
+    },
+  );
+  notify();
+
+  return {
+    close: () => {
+      if (liveRootSub === state) stopLiveRootSubscription();
+      else {
+        state.disposed = true;
+        state.sub?.close();
+        pool.close();
+      }
+    },
+    connectedRelays: pool.connectedRelays,
+  };
+}
+
+async function ensureLiveRootSubscription(): Promise<void> {
+  const pubkey = getTrackedOwnPubkey();
+  if (!pubkey) {
+    stopLiveRootSubscription();
+    return;
+  }
+  await startLiveRootSubscription(pubkey);
+}
+
 /** Fetch a root pubkey's kind:3 + kind:10000 and bounded 2nd-hop kind:3 lists. */
 export async function fetchRootSocialLists(
   rawPubkey: string,
@@ -1051,7 +1306,7 @@ export async function fetchRootSocialLists(
     });
     ingested += ingestVerifiedEvents(rootEvents);
 
-    // Also pull NIP-56 reports & deletions from NostrFace relays if present
+    // Also pull NIP-56 reports & deletions from configured relays if present
     const reports = await pool.query({
       kinds: [1984, 5],
       authors: [pubkey],
@@ -1060,20 +1315,7 @@ export async function fetchRootSocialLists(
     ingested += ingestVerifiedEvents(reports);
 
     // Bounded 2nd-hop backfill for direct follows missing a follow list in the graph
-    if (graphInstance) {
-      const direct = [...graphInstance.getFollowedByUser(pubkey)].filter(isHex64);
-      const missingSecondHop = direct
-        .filter((pk) => graphInstance!.getFollowListCreatedAt(pk) === undefined)
-        .slice(0, MAX_SECOND_HOP_FETCH);
-      if (missingSecondHop.length > 0) {
-        const secondHopEvents = await pool.query({
-          kinds: [3, 10000],
-          authors: missingSecondHop,
-          limit: missingSecondHop.length * 2,
-        });
-        ingested += ingestVerifiedEvents(secondHopEvents);
-      }
-    }
+    ingested += await backfillMissingSecondHop(pubkey, relays);
 
     await activateDesiredRoot();
   } finally {
@@ -1149,16 +1391,23 @@ export async function fetchProfileSocial(rawPubkey: string): Promise<number> {
 // Viewer Identity, Settings & Maintenance Operations
 // ---------------------------------------------------------------------------
 
-/** Report the currently connected NIP-07 pubkey (or null when signed out / local-only). */
-export function setSocialGraphViewer(nip07Pubkey: string | null): void {
-  const normalized = normalizeHexPubkey(nip07Pubkey);
-  if (normalized === connectedNip07Pubkey) return;
-  connectedNip07Pubkey = normalized;
+/**
+ * Report the currently connected Nostr identity (NIP-07 or explicitly imported
+ * local key, or null for anonymous / pristine auto-generated local keys).
+ * Starts a persistent live kind-3/10000/1984/5 subscription immediately.
+ */
+export function setSocialGraphViewer(
+  viewerPubkey: string | null,
+  source: "nip07" | "local" = "nip07",
+): void {
+  const normalized = normalizeHexPubkey(viewerPubkey);
+  const nextSource = normalized ? source : null;
+  if (normalized === connectedViewerPubkey && nextSource === connectedViewerSource) return;
+  connectedViewerPubkey = normalized;
+  connectedViewerSource = nextSource;
   notify();
 
-  if (normalized) {
-    void fetchRootSocialLists(normalized);
-  }
+  void ensureLiveRootSubscription();
   if (graphInstance) {
     void activateDesiredRoot();
   }
@@ -1166,9 +1415,7 @@ export function setSocialGraphViewer(nip07Pubkey: string | null): void {
 
 async function reconcileRootAndSync(): Promise<void> {
   const settings = loadSocialGraphSettings();
-  if (settings.customRoot) {
-    void fetchRootSocialLists(settings.customRoot);
-  }
+  void ensureLiveRootSubscription();
   if (graphInstance) {
     await activateDesiredRoot();
     if (!isOnionOrigin() && settings.relayGraphSync) {
@@ -1223,8 +1470,10 @@ export async function syncSocialGraphNow(): Promise<{
   let appliedEvents = 0;
   try {
     const graph = await warmSocialGraph();
-    const activeRoot = loadSocialGraphSettings().customRoot ?? connectedNip07Pubkey ?? graph.getRoot();
+    const activeRoot =
+      loadSocialGraphSettings().customRoot ?? connectedViewerPubkey ?? graph.getRoot();
     appliedEvents += await fetchRootSocialLists(activeRoot, { force: true });
+    void ensureLiveRootSubscription();
 
     if (!isOnionOrigin() && loadSocialGraphSettings().relayGraphSync) {
       const { syncGraphLists } = await import("nostr-social-graph/publicGraphSync");
@@ -1331,11 +1580,12 @@ export function __setSocialGraphForTest(
   options: {
     source?: SocialGraphSource;
     nip07Pubkey?: string | null;
-    rootMode?: "public" | "nip07" | "custom";
+    rootMode?: "public" | "nip07" | "local" | "custom";
   } = {},
 ): void {
   stopCatchup?.();
   stopCatchup = null;
+  stopLiveRootSubscription();
   bootstrapAbort?.abort();
   bootstrapAbort = null;
   bootstrapReplayEvents = null;
@@ -1348,7 +1598,12 @@ export function __setSocialGraphForTest(
   loading = false;
   syncing = false;
   graphSource = options.source ?? (graph ? "bundled" : "empty");
-  connectedNip07Pubkey = options.nip07Pubkey ?? null;
+  connectedViewerPubkey = options.nip07Pubkey ?? null;
+  connectedViewerSource = options.nip07Pubkey
+    ? options.rootMode === "local"
+      ? "local"
+      : "nip07"
+    : null;
   rootMode = options.rootMode ?? (options.nip07Pubkey ? "nip07" : "public");
   requestedRoot = graph?.getRoot() ?? DEFAULT_SOCIAL_GRAPH_ROOT;
   lastError = null;

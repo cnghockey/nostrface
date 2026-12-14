@@ -13,7 +13,7 @@ import {
   verifyMobileGraphSnapshot,
   type MobileGraphReceipt,
 } from "nostr-social-graph/mobileGraphSnapshot";
-import type { ParsedModelEvent } from "@nostrface/core";
+import type { ParsedModelEvent, RelaySocket } from "@nostrface/core";
 import {
   DEFAULT_SOCIAL_GRAPH_ROOT,
   __setSocialGraphForTest,
@@ -23,6 +23,7 @@ import {
   observeSocialGraphEvent,
   resolveSocialBadgeState,
   shouldHideAuthor,
+  startLiveRootSubscription,
 } from "./socialGraph";
 import { saveFollows, saveMutes, saveSocialGraphSettings } from "./store";
 import {
@@ -298,5 +299,97 @@ describe("facets WoT filtering and social graph sorting", () => {
     // Relevance tie-breaker puts closer social distance ahead of newer unknown publisher
     const allRel = applyFacets(rows, readFacetState(new URLSearchParams("q=llama")));
     expect(allRel.map((r) => r.m.event.pubkey)).toEqual([pkHop1, pkHop2, pkUnknown]);
+  });
+});
+
+describe("live root kind:3 / kind:10000 subscription", () => {
+  it("loads own follow list on start, re-roots graph, backfills 2nd hop, and applies live updates after EOSE", async () => {
+    const skViewer = generateSecretKey();
+    const skAlice = generateSecretKey();
+    const skBob = generateSecretKey();
+    const skCarol = generateSecretKey();
+    const skSpammer = generateSecretKey();
+
+    const pkViewer = getPublicKey(skViewer);
+    const pkAlice = getPublicKey(skAlice);
+    const pkBob = getPublicKey(skBob);
+    const pkCarol = getPublicKey(skCarol);
+    const pkSpammer = getPublicKey(skSpammer);
+
+    // Start rooted at public discovery root with viewer connected via NIP-07
+    // (viewer not yet in graph, so stays on public root until kind:3 arrives)
+    const graph = new SocialGraph(DEFAULT_SOCIAL_GRAPH_ROOT);
+    __setSocialGraphForTest(graph, { nip07Pubkey: pkViewer, rootMode: "public" });
+
+    const initialFollows = sign(skViewer, 3, [["p", pkAlice]], 1_750_000_100);
+    const aliceFollows = sign(skAlice, 3, [["p", pkBob]], 1_750_000_100);
+    const liveFollowUpdate = sign(skViewer, 3, [["p", pkCarol]], 1_750_000_200);
+    const liveMuteUpdate = sign(skViewer, 10000, [["p", pkSpammer]], 1_750_000_250);
+
+    let liveSocket: RelaySocket | null = null;
+    let liveSubId = "";
+
+    const socketFactory = () => {
+      const ws: RelaySocket = {
+        send(raw: string) {
+          const msg = JSON.parse(raw);
+          if (msg[0] !== "REQ") return;
+          const [subId, filter] = [msg[1] as string, msg[2] as { kinds?: number[]; authors?: string[] }];
+          if (filter.authors?.includes(pkViewer)) {
+            liveSocket = ws;
+            liveSubId = subId;
+            queueMicrotask(() => {
+              ws.onmessage?.({ data: JSON.stringify(["EVENT", subId, initialFollows]) });
+              ws.onmessage?.({ data: JSON.stringify(["EOSE", subId]) });
+            });
+          } else if (filter.authors?.includes(pkAlice)) {
+            queueMicrotask(() => {
+              ws.onmessage?.({ data: JSON.stringify(["EVENT", subId, aliceFollows]) });
+              ws.onmessage?.({ data: JSON.stringify(["EOSE", subId]) });
+            });
+          } else {
+            queueMicrotask(() => {
+              ws.onmessage?.({ data: JSON.stringify(["EOSE", subId]) });
+            });
+          }
+        },
+        close() {},
+      };
+      queueMicrotask(() => ws.onopen?.({}));
+      return ws;
+    };
+
+    const handle = await startLiveRootSubscription(pkViewer, {
+      relays: ["wss://mock.social.relay"],
+      socketFactory,
+    });
+    expect(handle.connectedRelays).toEqual(["wss://mock.social.relay"]);
+
+    // Wait for initial kind:3 delivery + re-root + 2nd-hop backfill timer (400ms)
+    await new Promise((r) => setTimeout(r, 550));
+
+    const snap1 = getSocialGraphSnapshot();
+    expect(snap1.stats.liveSubscribed).toBe(true);
+    expect(snap1.stats.root).toBe(pkViewer);
+    expect(snap1.stats.rootMode).toBe("nip07");
+    expect(getSocialRelation(pkAlice).distance).toBe(1);
+    expect(getSocialRelation(pkAlice).badgeState).toBe("following");
+    expect(getSocialRelation(pkBob).distance).toBe(2);
+    expect(getSocialRelation(pkBob).followedByFriends).toEqual([pkAlice]);
+
+    // Now push a LIVE kind:3 replacement + LIVE kind:10000 mute AFTER EOSE
+    expect(liveSocket).not.toBeNull();
+    liveSocket!.onmessage?.({ data: JSON.stringify(["EVENT", liveSubId, liveFollowUpdate]) });
+    liveSocket!.onmessage?.({ data: JSON.stringify(["EVENT", liveSubId, liveMuteUpdate]) });
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(getSocialRelation(pkCarol).distance).toBe(1);
+    expect(getSocialRelation(pkCarol).isGraphFollow).toBe(true);
+    expect(getSocialRelation(pkAlice).distance).toBeNull();
+    expect(getSocialRelation(pkSpammer).isMuted).toBe(true);
+    expect(shouldHideAuthor(pkSpammer)).toBe(true);
+
+    handle.close();
+    expect(getSocialGraphSnapshot().stats.liveSubscribed).toBe(false);
   });
 });

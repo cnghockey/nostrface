@@ -17,6 +17,7 @@ import {
 } from "nostr-tools";
 
 const NSEC_STORAGE_KEY = "openweights:nsec";
+const KEY_ORIGIN_STORAGE_KEY = "openweights:keyOrigin";
 
 /** localStorage is browser-only; access through a guarded reference. */
 function localStorageRef(): any {
@@ -77,6 +78,7 @@ export function loadOrCreateLocalKey(): { secretKey: Uint8Array; pubkey: string 
   }
   const secretKey = generateSecretKey();
   localStorageRef()?.setItem(NSEC_STORAGE_KEY, bytesToHex(secretKey));
+  localStorageRef()?.setItem(KEY_ORIGIN_STORAGE_KEY, "generated");
   return { secretKey, pubkey: getPublicKey(secretKey) };
 }
 
@@ -84,7 +86,16 @@ export function loadOrCreateLocalKey(): { secretKey: Uint8Array; pubkey: string 
 export function importLocalKey(hexOrNsec: string): string {
   const secretKey = hexToBytes(hexOrNsec);
   localStorageRef()?.setItem(NSEC_STORAGE_KEY, bytesToHex(secretKey));
+  localStorageRef()?.setItem(KEY_ORIGIN_STORAGE_KEY, "imported");
   return bytesToHex(secretKey);
+}
+
+/** True when the stored local key was explicitly imported by the user (not auto-generated). */
+export function isImportedLocalKey(): boolean {
+  return (
+    Boolean(localStorageRef()?.getItem(NSEC_STORAGE_KEY)) &&
+    localStorageRef()?.getItem(KEY_ORIGIN_STORAGE_KEY) === "imported"
+  );
 }
 
 /** Export the local key as hex, or null when none is stored / NIP-07 in use. */
@@ -105,6 +116,7 @@ export function hasLocalKey(): boolean {
 
 export function deleteLocalKey(): void {
   localStorageRef()?.removeItem(NSEC_STORAGE_KEY);
+  localStorageRef()?.removeItem(KEY_ORIGIN_STORAGE_KEY);
 }
 
 /**
