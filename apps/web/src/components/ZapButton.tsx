@@ -301,7 +301,7 @@ function ZapDialog({
             )}
             <Button onClick={zap} disabled={!valid || step.kind === "working"} className="w-full">
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              {step.kind === "working" ? step.note : `Zap ${valid ? formatSats(sats) : ""} sats`}
+              {step.kind === "working" ? step.note : valid ? `Zap ${formatSats(sats)} sats` : "Zap"}
             </Button>
           </div>
         )}
