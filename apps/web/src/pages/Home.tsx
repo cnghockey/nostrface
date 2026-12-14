@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Check, Copy, Search as SearchIcon, ShieldCheck } from "lucide-react";
+import { ArrowRight, Check, Clock, Copy, Flame, Layers, Search as SearchIcon, ShieldCheck } from "lucide-react";
 import type { ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
@@ -31,6 +31,30 @@ const INSTALL_CMD = "curl -fsSL https://nostrface.co/install.sh | sh";
 const AUTO_SEED_CMD = "nf pledge";
 const DOCKER_PLEDGE_CMD =
   "docker run -d --name nostrface-seeder -p 51413:51413/tcp -p 51413:51413/udp -v nf-data:/data ghcr.io/nostrface/nf pledge --disk 50G --upload-limit 5M --yes";
+
+const FLAGSHIP_MODEL_ID = "deepseek-ai/deepseek-v4.1-flash-1214";
+const PROMOTED_MODEL_IDS = [
+  "radixark/qwen4-35b-a3b-nvfp4",
+  "unsloth/qwen4-35b-a3b-gguf",
+  "deepseek-ai/deepseek-r1",
+  "mistralai/mistral-7b-v0.1",
+];
+
+function archivePath(m: ParsedModelEvent): string {
+  if (m.modelId && m.modelId.includes("/")) {
+    return m.type === "dataset" ? `/datasets/${m.modelId}` : `/${m.modelId}`;
+  }
+  return `/model/${m.infoHashHex}`;
+}
+
+function relativeAge(createdSec: number): string {
+  const delta = Math.max(0, Math.floor(Date.now() / 1000) - createdSec);
+  if (delta < 60) return "just now";
+  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
+  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
+  const days = Math.floor(delta / 86400);
+  return days < 30 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`;
+}
 
 const COMPARISON_ROWS = [
   {
@@ -90,25 +114,75 @@ export default function Home() {
 
   const kpi = useMemo(() => computeCatalogKpi(catalog), [catalog]);
 
-  // Featured Models: top 3 healthiest models (prefer SHA-256 verified + highest seeders)
+  // Flagship spotlight: DeepSeek-V4.1-Flash-1214 (promoted at top of showcase)
+  const flagshipModel = useMemo(() => {
+    const matches = catalog.filter(
+      (r) => r.m.modelId.toLowerCase() === FLAGSHIP_MODEL_ID,
+    );
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => b.m.event.created_at - a.m.event.created_at);
+    return matches[0];
+  }, [catalog]);
+
+  // Featured Models: blend promoted recent drops + healthiest SHA-256 verified swarms (deduped by modelId)
   const featuredModels = useMemo(() => {
     const onlyModels = catalog.filter((r) => r.m.type === "model");
     const pool = onlyModels.length >= 3 ? onlyModels : catalog;
-    return [...pool]
-      .sort((a, b) => {
-        const aHash = a.m.files.length > 0 && a.m.files.every((f) => Boolean(f.sha256)) ? 1 : 0;
-        const bHash = b.m.files.length > 0 && b.m.files.every((f) => Boolean(f.sha256)) ? 1 : 0;
-        return (
-          b.health.seeders - a.health.seeders ||
-          bHash - aHash ||
-          b.m.event.created_at - a.m.event.created_at
-        );
-      })
-      .slice(0, 3);
-  }, [catalog]);
+    const seenIds = new Set<string>();
+    if (flagshipModel) seenIds.add(flagshipModel.m.modelId.toLowerCase());
+    const out: typeof catalog = [];
 
-  // Signed kind:2003 showcase event (prefer hybrid v1+v2 with active seeders)
+    for (const wanted of PROMOTED_MODEL_IDS) {
+      if (out.length >= 2) break;
+      const hit = pool
+        .filter((r) => r.m.modelId.toLowerCase() === wanted && !seenIds.has(wanted))
+        .sort((a, b) => b.m.event.created_at - a.m.event.created_at)[0];
+      if (hit) {
+        seenIds.add(wanted);
+        out.push(hit);
+      }
+    }
+
+    const sorted = [...pool].sort((a, b) => {
+      const aHash = a.m.files.length > 0 && a.m.files.every((f) => Boolean(f.sha256)) ? 1 : 0;
+      const bHash = b.m.files.length > 0 && b.m.files.every((f) => Boolean(f.sha256)) ? 1 : 0;
+      return (
+        b.health.seeders - a.health.seeders ||
+        bHash - aHash ||
+        b.m.event.created_at - a.m.event.created_at
+      );
+    });
+    for (const row of sorted) {
+      if (out.length >= 3) break;
+      const mid = row.m.modelId.toLowerCase();
+      if (seenIds.has(mid)) continue;
+      seenIds.add(mid);
+      out.push(row);
+    }
+    return out;
+  }, [catalog, flagshipModel]);
+
+  // Latest Archived: 6 newest distinct models/datasets (updates live as archiver + users publish)
+  const latestModels = useMemo(() => {
+    const seenIds = new Set<string>();
+    if (flagshipModel) seenIds.add(flagshipModel.m.modelId.toLowerCase());
+    const sorted = [...catalog].sort(
+      (a, b) => b.m.event.created_at - a.m.event.created_at,
+    );
+    const out: typeof catalog = [];
+    for (const row of sorted) {
+      if (out.length >= 6) break;
+      const mid = row.m.modelId.toLowerCase();
+      if (seenIds.has(mid)) continue;
+      seenIds.add(mid);
+      out.push(row);
+    }
+    return out;
+  }, [catalog, flagshipModel]);
+
+  // Signed kind:2003 showcase event (prefer flagship or hybrid v1+v2 with active seeders)
   const sampleEvent = useMemo(() => {
+    if (flagshipModel) return flagshipModel;
     if (catalog.length === 0) return null;
     const withV2 = catalog.filter((r) => Boolean(r.m.infoHashV2));
     const pool = withV2.length > 0 ? withV2 : catalog;
@@ -116,7 +190,7 @@ export default function Home() {
       (a, b) =>
         b.health.seeders - a.health.seeders || b.m.event.created_at - a.m.event.created_at,
     )[0];
-  }, [catalog]);
+  }, [catalog, flagshipModel]);
 
   // Swarming Now: 4 active swarms (include datasets too, avoid repeating all 3 featured when possible)
   const swarmingRows = useMemo(() => {
@@ -129,16 +203,20 @@ export default function Home() {
     return (others.length >= 4 ? others : sorted).slice(0, 4);
   }, [catalog, featuredModels]);
 
-  // Rotating featured model names for the Hero search input typewriter
+  // Rotating featured & latest model names for the Hero search input typewriter
   const typewriterKey = useMemo(() => {
-    const names = [...featuredModels, ...swarmingRows]
+    const names = [
+      ...(flagshipModel ? [flagshipModel] : []),
+      ...featuredModels,
+      ...latestModels.slice(0, 3),
+    ]
       .map((r) => r.m.modelId)
       .filter(Boolean);
     const unique = [...new Set(names)].slice(0, 6);
     return unique.length > 0
       ? unique.join("\n")
-      : "Qwen/Qwen4-35B-A3B\ndeepseek-ai/DeepSeek-R1\nsearch models, datasets, infohashes...";
-  }, [featuredModels, swarmingRows]);
+      : "deepseek-ai/DeepSeek-V4.1-Flash-1214\nRadixArk/Qwen4-35B-A3B-NVFP4\nsearch models, datasets, infohashes...";
+  }, [flagshipModel, featuredModels, latestModels]);
 
   useEffect(() => {
     if (heroTab !== "search" || queryText.length > 0 || searchFocused) return;
@@ -417,7 +495,7 @@ export default function Home() {
         />
       </div>
 
-      {/* Section 2 — Featured Models (calm 3-card showcase) */}
+      {/* Section 2 — Flagship Drop + Featured Models */}
       <section aria-label="Featured models" className="space-y-6">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div className="space-y-1">
@@ -425,7 +503,7 @@ export default function Home() {
               Featured Models
             </h2>
             <p className="text-sm text-ink-dim">
-              Open weights actively swarming across BitTorrent peers and HTTP WebSeeds.
+              Flagship open weights actively swarming across BitTorrent v1+v2 peers and HTTP WebSeeds.
             </p>
           </div>
           <Link
@@ -436,6 +514,76 @@ export default function Home() {
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
+
+        {/* Promoted Flagship Spotlight (DeepSeek-V4.1-Flash-1214) */}
+        {flagshipModel && (() => {
+          const { m, health } = flagshipModel;
+          const isCopied = copiedId === m.infoHashHex;
+          const path = archivePath(m);
+          return (
+            <Panel className="ow-bar-host p-5 sm:p-6 border-primary/50 bg-gradient-to-br from-panel via-panel to-primary-tint/20 space-y-4">
+              <div className="flex items-start justify-between gap-4 flex-wrap">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] uppercase tracking-widest">
+                    <Badge tone="verified">
+                      <Flame className="w-3 h-3" aria-hidden="true" />
+                      Flagship Drop
+                    </Badge>
+                    <Chip>{m.params ?? "763B"}</Chip>
+                    <Chip>{humanSize(m.totalSize)}</Chip>
+                    <Chip>{m.license ?? "MIT"}</Chip>
+                    <span className="text-ink-faint">BEP-47/52 Slice-Ready</span>
+                  </div>
+                  <Link
+                    to={path}
+                    className="font-display text-xl sm:text-2xl font-bold text-ink hover:text-primary block break-words transition-colors"
+                  >
+                    {m.modelId}
+                  </Link>
+                  <p className="font-mono text-xs text-ink-dim max-w-2xl">
+                    Full {m.files.length}-file SHA-256 verified archive pinned on Nostr relays. Pull the entire model or seed a single ~7 GB piece-aligned slice.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => copyPull(m)}
+                    title={`Copy: ${downloadCommandFor(m, true)}`}
+                  >
+                    {isCopied ? (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {isCopied ? "Copied" : "Copy nf pull"}
+                  </Button>
+                  <Link
+                    to={`${path}#slices`}
+                    className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary transition-colors"
+                  >
+                    <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                    Seed a 7 GB Slice
+                  </Link>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-4 flex-wrap pt-3 border-t border-edge/80">
+                <AsciiHealthBar
+                  seeders={health.seeders}
+                  health={health.health}
+                  unknown={health.source === "none"}
+                  mode="seeders"
+                />
+                <div className="flex items-center gap-4 font-mono text-[11px] text-ink-faint">
+                  <span>{m.files.length} files · SHA-256 verified</span>
+                  <Link to={path} className="text-primary font-semibold hover:underline">
+                    Open archive →
+                  </Link>
+                </div>
+              </div>
+            </Panel>
+          );
+        })()}
 
         {status === "connecting" && featuredModels.length === 0 ? (
           <Panel className="p-6">
@@ -450,6 +598,7 @@ export default function Home() {
             {featuredModels.map(({ m, health }) => {
               const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? "dataset" : "weights");
               const isCopied = copiedId === m.infoHashHex;
+              const path = archivePath(m);
               return (
                 <Panel
                   key={m.event.id}
@@ -464,7 +613,7 @@ export default function Home() {
                     </div>
                     <div className="min-w-0">
                       <Link
-                        to={`/model/${m.infoHashHex}`}
+                        to={path}
                         className="font-display text-base font-bold text-ink hover:text-primary block truncate transition-colors"
                         title={m.title}
                       >
@@ -508,6 +657,96 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      {/* Section 2.5 — Latest Archived (live newest kind:2003 drops from archiver & community) */}
+      {latestModels.length > 0 && (
+        <section aria-label="Latest archived models" className="space-y-6">
+          <div className="flex items-end justify-between gap-4 flex-wrap">
+            <div className="space-y-1">
+              <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
+                Latest Archived
+              </h2>
+              <p className="text-sm text-ink-dim">
+                Freshly indexed models and datasets from our zero-disk archiver and community publishers.
+              </p>
+            </div>
+            <div className="flex items-center gap-4 font-mono text-xs">
+              <Link
+                to="/archive"
+                className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
+              >
+                Archive a HF repo
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+              <Link
+                to="/discover"
+                className="text-ink-dim hover:text-primary transition-colors"
+              >
+                All newest →
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {latestModels.map(({ m, health }) => {
+              const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? "dataset" : "weights");
+              const isCopied = copiedId === m.infoHashHex;
+              const path = archivePath(m);
+              return (
+                <Panel
+                  key={`latest:${m.event.id}`}
+                  className="p-4 flex flex-col justify-between gap-3.5 hover:border-edge-strong transition-colors"
+                >
+                  <div className="space-y-2 min-w-0">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                      <div className="flex items-center gap-1.5">
+                        <Chip>{m.type === "dataset" ? "dataset" : primaryFmt}</Chip>
+                        {m.quantization && <Chip>{m.quantization}</Chip>}
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-ink-faint tabular-nums shrink-0">
+                        <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+                        {relativeAge(m.event.created_at)}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <Link
+                        to={path}
+                        className="font-display text-sm font-bold text-ink hover:text-primary block truncate transition-colors"
+                        title={m.modelId}
+                      >
+                        {m.title}
+                      </Link>
+                      <div className="font-mono text-[11px] text-ink-faint truncate mt-0.5">
+                        {m.modelId}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-edge/70 font-mono text-[11px]">
+                    <span className="text-ink-dim tabular-nums truncate">
+                      {m.totalSize > 0 ? humanSize(m.totalSize) : "—"}
+                      {health.seeders > 0 ? ` · ${health.seeders}S` : " · WebSeed"}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copyPull(m)}
+                      title={`Copy: ${downloadCommandFor(m, true)}`}
+                    >
+                      {isCopied ? (
+                        <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      {isCopied ? "Copied" : "Copy pull"}
+                    </Button>
+                  </div>
+                </Panel>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <hr className="border-edge" />
 

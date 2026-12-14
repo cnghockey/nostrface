@@ -4,6 +4,30 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
+## 2026-12-15 — Zero-Disk Archiver, Trending Auto-Archiver, 12× Parallel CLI & Flagship Homepage
+
+### 1. Public Zero-Disk Hugging Face Archiver + Trending Auto-Archiver (`c51542b`)
+- Launched **`https://nostrface.co/archive`** — paste any public Hugging Face model or dataset URL to stream-hash every file in RAM (zero disk writes), verify upstream LFS SHA-256 digests, build exact BEP-52 hybrid v1+v2 + BEP-47 manifests, sign a `kind:2003` event, and publish live to both `relay.nostrface.co` and `relay2.nostrface.co`.
+- **Trending Auto-Archiver (`nostrface-archiver.service`)**: Autonomously polls Hugging Face trending models & datasets every 30 minutes (up to 200 GiB per trending repo) and queues unindexed drops automatically; user submissions always jump ahead in the queue (`priority: 10` vs `1`), with automatic catalog deduplication and per-IP rate limiting.
+- Live API proxied via Cloudflare Worker: `GET /api/archive/queue`, `POST /api/archive/enqueue`.
+
+### 2. DeepSeek-V4.1-Flash-1214 (763B · 475 GB · MIT) — First on NostrFace
+- Distributed zero-disk RAM stream-hashed all 85 files (475.26 GiB, 46 BEP-47/52 slices `s00`–`s45`) pinned to HF commit `1589ebaad349` (`infoHashV1: 9b144ace304702789a8acc60d65f677100d8de46`, `infoHashV2: 1eb022ab766f3c000722325579816b13735f0efc6e35b64d7f944b18572f1d9d`) with stateless `/ws/` BEP-19 WebSeed.
+- Live at `https://nostrface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214` (beat centralized mirrors to index; anyone can seed a single ~7 GB slice via `nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --slice s00 --seed`).
+
+### 3. `nf-rs` & `nf-go` `v0.1.1` → `v0.1.3` — 12× Speedup, `ALL_PROXY`, & Self-Upgrade
+- **12× Parallel Range WebSeed Downloads**: Both `nf-rs` and `nf-go` fan out large shards (`>= 16 MiB`) across parallel HTTP `Range` chunk workers (`NF_WEBSEED_CONNS`, default `8` × `8 MiB`; verified live on Spark-1 ARM64 jumping from `0.65 MB/s → 7.5–8+ MiB/s`).
+- **Unified Crash-Resumable `.part.chunks` (`NFCH1`) + Legacy `.part` Migration**: Both CLIs share the same `NFCH1` chunk bitmap format and automatically migrate legacy sequential `.part` files without losing a byte.
+- **Fast Multi-Relay Queries (`38s → 4–6s`)**: Parallel relay connect (5s cap, 1.5s grace after first relay) + 1.5s post-first-EOSE grace eliminates secondary-relay stalls.
+- **Full Proxy & Headless Server Support**: `ALL_PROXY=socks5h://` (`ureq` `socks-proxy` in Rust; `netutil` HTTP + WebSocket proxy in Go), live flushed `stderr` progress (`GiB`, `%`, `MB/s`, `ETA`), explicit `[nf] warn:` skip logs, unconditional SHA-256 disk-cache skip (even under `--no-p2p`), and clean Linux tarballs (`install.sh` auto-selects zero-runtime native `nf-rs`/`nf-go`).
+- **Auto-Update Check + `nf upgrade` (`v0.1.3`)**: Added `nf --version`, zero-latency 24h cached update notice on `stderr` backed by edge-cached `https://nostrface.co/api/releases` (zero GitHub API rate-limit burn), and SHA-256-verified in-place `nf upgrade` (`--check`, `--force`, `--version`).
+
+### 4. Homepage & Web UX Refresh (`4e45d4d`, `a7fa038`, `765414f`, `Home.tsx`)
+- **Homepage Flagship + Latest Archived**: Promoted `DeepSeek-V4.1-Flash-1214` flagship spotlight banner (`Seed a 7 GB Slice` CTA), refreshed Featured Models (`Qwen4-35B-A3B` + top verified swarms), and added live **Latest Archived** 6-card grid updating automatically as new models land.
+- **Deep-Linking & Mobile Fixes**: Bidirectional URL hash tabs (`#files`, `#slices`, `#comments`, `#seeding`, `#reports`; `/cli#pull`, `#publish`, etc.), fixed slice CLI command clipping on mobile/desktop, decluttered `/cli`, and fixed `/settings` mobile overflow.
+
+---
+
 ## 2026-12-14 — Sovereign P2P & Interop Sprint
 
 ### 1. Single-Binary Go CLI (`nostrface/nf-go`) — `v0.1.0` Public Release (`b6b8d93` → `0c61423`)
@@ -94,3 +118,25 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
    > Pick your runtime: TypeScript (`nf`), single-binary Go (`nf-go`, 24 MB, `anacrolix/torrent`), or single-binary Rust (`nf-rs`, 15 MB, `librqbit` 9.x).
    > Or run `nf serve` and point `HF_ENDPOINT=http://127.0.0.1:8765` at any `transformers` / `vLLM` / `huggingface-cli` workflow to pull SHA-256-verified weights straight from Nostr + BitTorrent swarms.
    > `github.com/nostrface/nf-rs` · `github.com/nostrface/nf-go`
+
+6. **Public Zero-Disk HF Archiver + Trending Auto-Archiver (≤280 chars)**
+   > Paste any public Hugging Face URL at nostrface.co/archive — our zero-disk worker stream-hashes it in RAM, verifies upstream SHA-256, and publishes a signed BEP-52 kind:2003 event live on Nostr.
+   >
+   > Plus an auto-archiver now tracks HF trending every 30m. No accounts, no takedowns.
+
+7. **DeepSeek-V4.1-Flash-1214 (763B) Slice Seeding (≤280 chars)**
+   > DeepSeek-V4.1-Flash-1214 (763B, 475 GB, MIT) is live on NostrFace — SHA-256 verified across all 85 files & split into 46 piece-aligned BEP-47/52 slices.
+   >
+   > Can't host 475 GB? Seed a single 7 GB slice:
+   > nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --slice s00 --seed
+   >
+   > nostrface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214#slices
+
+8. **nf-rs & nf-go v0.1.3 — 12× Speedup + Self-Upgrade (≤280 chars)**
+   > Shipped nf-rs & nf-go v0.1.3 (single native binaries, zero Node):
+   > • 12× faster parallel Range WebSeeds + resumable chunk bitmaps
+   > • 38s → 4s multi-relay queries
+   > • Full ALL_PROXY=socks5h:// + live ETA progress
+   > • SHA-256-verified `nf upgrade`
+   >
+   > curl -fsSL https://nostrface.co/install.sh | sh
