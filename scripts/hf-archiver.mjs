@@ -33,7 +33,7 @@ const { MerkleFileHasher } = await import(pathToFileURL(path.join(CORE_DIR, "mer
 const { BencodeDict, bencode, bencodeRawString } = await import(
   pathToFileURL(path.join(CORE_DIR, "bencode.js")).href
 );
-const { compareTorrentPaths, padLength, suggestPieceLength, createHybridTorrent } = await import(
+const { compareTorrentPaths, padLength, openFacePieceLength, createHybridTorrent } = await import(
   pathToFileURL(path.join(CORE_DIR, "hybrid.js")).href
 );
 const { DEFAULT_TRACKERS } = await import(pathToFileURL(path.join(CORE_DIR, "trackers.js")).href);
@@ -173,6 +173,11 @@ async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
   };
 }
 
+/** OpenFace names the torrent of `org/repo` at a revision `org--repo@<first 12 of rev>`. */
+function openFaceTorrentName(repoId, commitSha) {
+  return `${repoId.replace("/", "--")}@${commitSha.slice(0, 12)}`;
+}
+
 function assembleInfoHashes({ name, pieceLength, fileResults }) {
   const fileTree = new BencodeDict();
   const v1PiecesList = [];
@@ -239,7 +244,16 @@ async function runSelfTest() {
   };
   const pieceLength = 32768;
 
-  // 1. Multi-file parity
+  // 0. OpenFace layout values, from openface.co/api/v1/repos/model/thinkingmachines/Inkling-2-Mini-Base
+  if (
+    openFaceTorrentName("thinkingmachines/Inkling-2-Mini-Base", "b733a3f3232b24bf3f8015d80ca16705d972d40a") !==
+      "thinkingmachines--Inkling-2-Mini-Base@b733a3f3232b" ||
+    openFacePieceLength(19_555_784_162) !== 8 * 1024 * 1024
+  ) {
+    throw new Error("SELF-TEST FAIL (OpenFace name or piece length)");
+  }
+
+  // 1. Multi-file parity, OpenFace layout: a pad after every file except the last
   const multi = [
     { path: "README.md", bytes: mk(1234, 1) },
     { path: "assets/plot.png", bytes: mk(70000, 2) },
@@ -251,17 +265,18 @@ async function runSelfTest() {
     pieceLength,
     files: multi.map((f) => ({ path: f.path, source: f.bytes, length: f.bytes.length })),
     sha256: true,
-    padLastFile: true,
+    padLastFile: false,
   });
   const sorted = [...multi].sort((a, b) => compareTorrentPaths(a.path, b.path));
   const streamedMulti = [];
-  for (const f of sorted) {
+  for (const [i, f] of sorted.entries()) {
     async function* chunks() {
       for (let off = 0; off < f.bytes.length; off += 4096) {
         yield f.bytes.subarray(off, off + 4096);
       }
     }
-    streamedMulti.push({ path: f.path, ...(await hashSingleFileStream(chunks(), pieceLength, true)) });
+    const padLast = i < sorted.length - 1;
+    streamedMulti.push({ path: f.path, ...(await hashSingleFileStream(chunks(), pieceLength, padLast)) });
   }
   const actualMulti = assembleInfoHashes({
     name: "Test-Multi",
@@ -875,9 +890,9 @@ async function processJob(job, sk, lane) {
   job.filesTotal = files.length;
   job.bytesTotal = totalBytes;
 
-  const pieceLength = suggestPieceLength(totalBytes);
-  const name = repoId.split("/").pop();
-  const isSingleFile = files.length === 1;
+  // OpenFace's layout, so the same repo and revision give the same infohashes as its archive.
+  const pieceLength = openFacePieceLength(totalBytes);
+  const name = openFaceTorrentName(repoId, commitSha);
   const hfPathPrefix = type === "dataset" ? `datasets/${repoId}` : repoId;
 
   const results = new Array(files.length);
@@ -902,7 +917,7 @@ async function processJob(job, sk, lane) {
       job.currentFile = f.path;
       const encPath = f.path.split("/").map(encodeURIComponent).join("/");
       const url = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/${encPath}`;
-      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, !isSingleFile, onBytes);
+      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, idx < files.length - 1, onBytes);
       results[idx] = { path: f.path, ...r };
       job.filesDone += 1;
     }

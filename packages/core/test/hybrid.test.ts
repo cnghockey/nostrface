@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import {
   createHybridTorrent,
   compareTorrentPaths,
+  openFacePieceLength,
   padLength,
   pirateFacePieceLength,
   suggestPieceLength,
@@ -346,6 +347,22 @@ describe("BEP-47 pad-file layout", () => {
     expect(pirateFacePieceLength(3_825_205_248_001)).toBe(128 * MiB);
     expect(pirateFacePieceLength(7_650_410_496_000)).toBe(128 * MiB);
     expect(pirateFacePieceLength(7_650_410_496_001)).toBe(256 * MiB);
+  });
+
+  it("computes the OpenFace piece-length schedule", () => {
+    const KiB = 1024;
+    const MiB = 1024 * KiB;
+    const GiB = 1024 * MiB;
+    expect(openFacePieceLength(0)).toBe(256 * KiB);
+    expect(openFacePieceLength(64 * MiB - 1)).toBe(256 * KiB);
+    expect(openFacePieceLength(64 * MiB)).toBe(1 * MiB);
+    expect(openFacePieceLength(512 * MiB)).toBe(4 * MiB);
+    expect(openFacePieceLength(4 * GiB)).toBe(8 * MiB);
+    expect(openFacePieceLength(32 * GiB - 1)).toBe(8 * MiB);
+    expect(openFacePieceLength(32 * GiB)).toBe(16 * MiB);
+    // thinkingmachines/Inkling-2-Mini-Base @ b733a3f3232b: OpenFace uses 8 MiB, suggestPieceLength() 16 MiB.
+    expect(openFacePieceLength(19_555_784_162)).toBe(8 * MiB);
+    expect(suggestPieceLength(19_555_784_162)).toBe(16 * MiB);
   });
 });
 
