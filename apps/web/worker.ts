@@ -708,6 +708,52 @@ export default {
       });
     }
 
+    if (pathname === "/api/releases" || pathname === "/api/releases.json") {
+      const cache = caches.default;
+      const cacheKey = new Request(`${url.origin}/api/releases`, { method: "GET" });
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+
+      const resolveLatestTag = async (repo: string): Promise<string | null> => {
+        try {
+          const r = await fetch(`https://github.com/${repo}/releases/latest`, {
+            method: "HEAD",
+            redirect: "manual",
+            headers: { "User-Agent": "nostrface-web/1.0" },
+          });
+          const loc = r.headers.get("location") ?? "";
+          const m = loc.match(/\/releases\/tag\/(v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?)$/);
+          return m ? m[1] : null;
+        } catch {
+          return null;
+        }
+      };
+
+      const [rustTag, goTag] = await Promise.all([
+        resolveLatestTag("nostrface/nf-rs"),
+        resolveLatestTag("nostrface/nf-go"),
+      ]);
+      const body = JSON.stringify({
+        ok: Boolean(rustTag || goTag),
+        rust: rustTag,
+        go: goTag,
+        checkedAt: Math.floor(Date.now() / 1000),
+        repos: { rust: "nostrface/nf-rs", go: "nostrface/nf-go" },
+      });
+      const resp = new Response(body, {
+        status: rustTag || goTag ? 200 : 502,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": rustTag || goTag ? "public, max-age=300" : "no-store",
+        },
+      });
+      if (rustTag || goTag) {
+        ctx.waitUntil(cache.put(cacheKey, resp.clone()));
+      }
+      return resp;
+    }
+
     if (pathname === "/api/stats.json" || pathname === "/api/catalog.json") {
       const upstreamPath = pathname === "/api/stats.json" ? "/stats.json" : "/snapshot.json";
       return serveCachedRelayJson(
