@@ -1,47 +1,59 @@
 /**
- * ow info <org/model>: resolve the latest kind-2003 event for a model id
- * from the relay pool, print the parsed event + magnet.
+ * ow info <org/model>: resolve the best trusted kind-2003 event for a model id
+ * from the relay pool (ranked via nostr-social-graph WoT), print the parsed event,
+ * publisher profile name, social relation, and magnet.
  */
 
-import { RelayPool, parseModelEvent } from "@nostrface/core/node";
 import { magnetForEvent } from "./magnet.js";
+import { resolveModelEvent } from "./download.js";
+import {
+  resolveCliProfileNames,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
-import type { ParsedModelEvent } from "@nostrface/core/node";
+export interface InfoOptions {
+  revision?: string;
+  authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
+}
 
 export async function runInfo(
   modelId: string,
   relays: string[],
   write: (s: string) => void = (s) => process.stdout.write(s),
+  opts: InfoOptions = {},
 ): Promise<number> {
   if (relays.length === 0) {
     throw new Error("info: no relays configured (use --relay or --relays)");
   }
-  const pool = new RelayPool(relays, { timeoutMs: 8000 });
-  await pool.connect();
-  let events;
-  try {
-    events = await pool.query({ kinds: [2003], "#d": [modelId] });
-  } finally {
-    pool.close();
-  }
-
-  let latest: ParsedModelEvent | null = null;
-  for (const ev of events) {
-    const parsed = parseModelEvent(ev);
-    if (!parsed) continue;
-    if (parsed.modelId !== modelId) continue;
-    if (!latest || parsed.event.created_at > latest.event.created_at) {
-      latest = parsed;
-    }
-  }
+  const { selected: latest, filteredOut, socialGraph } = await resolveModelEvent({
+    modelId,
+    relays,
+    revision: opts.revision,
+    authors: opts.authors,
+    wot: opts.wot,
+    socialGraph: opts.socialGraph,
+  });
   if (!latest) {
+    const errMsg =
+      filteredOut && filteredOut > 0
+        ? `no trusted kind-2003 event found for ${modelId} (${filteredOut} hidden by social graph WoT; pass --no-wot to include)`
+        : "no kind-2003 event found for " + modelId;
     write(
-      JSON.stringify({ ok: false, error: "no kind-2003 event found for " + modelId }) + "\n",
+      JSON.stringify({ ok: false, error: errMsg, ...(filteredOut ? { filteredOut } : {}) }) + "\n",
     );
     return 1;
   }
 
   const magnet = magnetForEvent(latest);
+  const social = socialGraph ? socialGraph.getRelation(latest.event.pubkey) : undefined;
+  const names = await resolveCliProfileNames([latest.event.pubkey], relays, {
+    cacheDir: socialGraph?.cacheDir ?? opts.wot?.cacheDir,
+    noPublicRelays: opts.wot?.noPublicRelays,
+  }).catch(() => new Map<string, string>());
+  const publisherName = names.get(latest.event.pubkey.toLowerCase()) ?? null;
 
   write(
     JSON.stringify(
@@ -67,6 +79,8 @@ export async function runInfo(
         categories: latest.categories,
         description: latest.description,
         pubkey: latest.event.pubkey,
+        ...(publisherName ? { publisherName } : {}),
+        ...(social ? { social } : {}),
         created_at: latest.event.created_at,
         magnet,
         event: latest.event,

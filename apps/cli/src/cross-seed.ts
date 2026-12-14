@@ -44,6 +44,12 @@ import {
 } from "./engine/index.js";
 import { safeJoin } from "./engine/store.js";
 import { matchTorrent } from "./seed.js";
+import {
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+  type LiveRootSubscriptionHandle,
+} from "./social-graph.js";
 
 export type StoreKind = "huggingface" | "ollama" | "lmstudio" | "modelscope" | "openagents" | "custom";
 
@@ -73,6 +79,8 @@ export interface CrossSeedInput {
   type?: ModelType;
   limit?: number;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   trackers?: string[];
   /** Periodic rescan interval in ms (watch / daemon mode). */
   watchIntervalMs?: number;
@@ -177,17 +185,24 @@ function normalizeAuthorKey(a: string): string {
   return s.toLowerCase();
 }
 
-/** Deduplicate parsed kind-2003 events by infoHashHex (keeping newest), filtered by user criteria. */
+/** Deduplicate parsed kind-2003 events by infoHashHex, filtered by user criteria & WoT. */
 export function filterEligibleEvents(
   events: ParsedModelEvent[],
-  opts: { type?: ModelType; filter?: string; authors?: string[] } = {},
+  opts: {
+    type?: ModelType;
+    filter?: string;
+    authors?: string[];
+    socialGraph?: CliSocialGraph | null;
+  } = {},
 ): ParsedModelEvent[] {
   const authorSet = new Set((opts.authors ?? []).map(normalizeAuthorKey));
+  const sg = authorSet.size > 0 ? null : (opts.socialGraph ?? null);
   const filterLower = opts.filter?.trim().toLowerCase();
 
   const byHash = new Map<string, ParsedModelEvent>();
   for (const ev of events) {
     if (authorSet.size > 0 && !authorSet.has(ev.event.pubkey.toLowerCase())) continue;
+    if (sg && sg.shouldHideAuthor(ev.event.pubkey)) continue;
     if (opts.type && ev.type !== opts.type) continue;
     if (
       filterLower &&
@@ -212,7 +227,12 @@ export function filterEligibleEvents(
 
     const key = ev.infoHashHex.toLowerCase();
     const prev = byHash.get(key);
-    if (!prev || ev.event.created_at > prev.event.created_at) {
+    const preferred =
+      !prev ||
+      (sg
+        ? sg.compareAuthors(ev.event.pubkey, ev.event.created_at, prev.event.pubkey, prev.event.created_at) < 0
+        : ev.event.created_at > prev.event.created_at);
+    if (preferred) {
       byHash.set(key, ev);
     }
   }
@@ -511,6 +531,15 @@ export async function runCrossSeed(
     `cross-seed: scanning ${roots.length} store(s): ${roots.map((r) => `${r.kind}:${r.dir}`).join(", ")}\n`,
   );
 
+  // Load Nostr Social Graph for WoT filtering (skipped when explicit --author list is given)
+  const hasExplicitAuthors = Boolean(input.authors && input.authors.length > 0);
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : hasExplicitAuthors
+        ? null
+        : await loadCliSocialGraph({ relays: input.relays, log: input.log, ...input.wot });
+
   // Persistent in-process caches across watch/daemon rescans so unchanged files are
   // never re-hashed and unchanged mismatched swarms never re-enter a multi-GB verify loop.
   const fileHashCache = new Map<string, string>();
@@ -543,6 +572,7 @@ export async function runCrossSeed(
       type: input.type,
       filter: input.filter,
       authors: input.authors,
+      socialGraph,
     }).filter((e) => !alreadyActive.has(e.infoHashHex.toLowerCase()));
 
     const { byHash, summary } = await scanLocalStoresForHashes(
@@ -752,6 +782,7 @@ export async function runCrossSeed(
       let timer: NodeJS.Timeout | undefined;
       let poll: NodeJS.Timeout | undefined;
       let watchTimer: NodeJS.Timeout | undefined;
+      let liveSub: LiveRootSubscriptionHandle | null = null;
       let scanning = false;
       let rescanQueued = false;
 
@@ -761,6 +792,8 @@ export async function runCrossSeed(
         if (timer) clearTimeout(timer);
         if (poll) clearInterval(poll);
         if (watchTimer) clearInterval(watchTimer);
+        liveSub?.stop();
+        liveSub = null;
         process.off("SIGINT", finish);
         process.off("SIGTERM", finish);
         resolve();
@@ -817,6 +850,19 @@ export async function runCrossSeed(
           const uploaded = sessions.reduce((s, x) => s + x.session.stats().uploaded, 0);
           if (uploaded / totalAll >= policy.ratio!) finish();
         }, 500);
+      }
+      if (
+        input.watchIntervalMs !== undefined &&
+        input.watchIntervalMs > 0 &&
+        socialGraph &&
+        socialGraph.source !== "injected" &&
+        input.relays.length > 0
+      ) {
+        liveSub = socialGraph.startLiveRootSubscription(input.relays, {
+          noPublicRelays: input.wot?.noPublicRelays,
+          persist: true,
+          log: input.log,
+        });
       }
       if (input.watchIntervalMs !== undefined && input.watchIntervalMs > 0) {
         watchTimer = setInterval(() => {

@@ -23,6 +23,13 @@ import { AddressInfo } from "node:net";
 import { RelayPool, parseModelEvent } from "@nostrface/core/node";
 import { magnetForEvent } from "./magnet.js";
 import type { ParsedModelEvent } from "@nostrface/core/node";
+import {
+  filterAndRankModelsBySocialGraph,
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+  type LiveRootSubscriptionHandle,
+} from "./social-graph.js";
 
 /** Newznab category 2000 = models/AI (our mapping for PRD §5.5). */
 export const TORZNAB_CATEGORY = 2000;
@@ -37,6 +44,8 @@ export interface TorznabItem {
   categories: string[];
   license?: string;
   sha256?: string;
+  pubkey?: string;
+  socialDistance?: number | null;
 }
 
 function xmlEscape(s: string): string {
@@ -48,9 +57,13 @@ function xmlEscape(s: string): string {
 }
 
 /** Map a parsed kind-2003 event to a Torznab item. */
-export function eventToTorznabItem(parsed: ParsedModelEvent): TorznabItem {
+export function eventToTorznabItem(
+  parsed: ParsedModelEvent,
+  socialGraph?: CliSocialGraph | null,
+): TorznabItem {
   const size = parsed.totalSize;
   const magnet = magnetForEvent(parsed);
+  const rel = socialGraph ? socialGraph.getRelation(parsed.event.pubkey) : null;
   return {
     title: parsed.title,
     modelId: parsed.modelId,
@@ -61,6 +74,8 @@ export function eventToTorznabItem(parsed: ParsedModelEvent): TorznabItem {
     categories: parsed.categories,
     license: parsed.license,
     sha256: parsed.files.find((f) => f.sha256)?.sha256,
+    pubkey: parsed.event.pubkey,
+    ...(rel ? { socialDistance: rel.distance } : {}),
   };
 }
 
@@ -90,6 +105,10 @@ export function buildSearchXml(items: TorznabItem[]): string {
       `      <attr name=\"modelId\">${xmlEscape(it.modelId)}</attr>`,
       it.license ? `      <attr name=\"license\">${xmlEscape(it.license)}</attr>` : null,
       it.sha256 ? `      <attr name=\"sha256\">${xmlEscape(it.sha256)}</attr>` : null,
+      it.pubkey ? `      <attr name=\"pubkey\">${xmlEscape(it.pubkey)}</attr>` : null,
+      it.socialDistance !== undefined && it.socialDistance !== null
+        ? `      <attr name=\"wotDistance\">${it.socialDistance}</attr>`
+        : null,
     ]
       .filter(Boolean)
       .join("\n");
@@ -137,6 +156,10 @@ export interface TorznabServerOptions {
   json?: boolean;
   /** cache TTL for relay queries, ms (default 3000) */
   cacheTtlMs?: number;
+  /** optional Nostr social graph WoT options */
+  wot?: CliSocialGraphOptions;
+  /** preloaded social graph instance (overrides `wot`) */
+  socialGraph?: CliSocialGraph | null;
   /** override item source for tests */
   loadItems?: () => Promise<ParsedModelEvent[]>;
 }
@@ -167,13 +190,28 @@ async function loadEvents(relays: string[]): Promise<ParsedModelEvent[]> {
 export async function runTorznabServer(opts: TorznabServerOptions): Promise<TorznabHandle> {
   const ttl = opts.cacheTtlMs ?? 3000;
   let cache: { at: number; items: TorznabItem[] } | null = null;
+  const socialGraph =
+    opts.socialGraph !== undefined
+      ? opts.socialGraph
+      : await loadCliSocialGraph({ relays: opts.relays, ...opts.wot });
+  let liveSub: LiveRootSubscriptionHandle | null = null;
+  if (socialGraph && opts.relays.length > 0 && socialGraph.source !== "injected" && !opts.loadItems) {
+    liveSub = socialGraph.startLiveRootSubscription(opts.relays, {
+      noPublicRelays: opts.wot?.noPublicRelays,
+      persist: true,
+      onUpdate: () => {
+        cache = null;
+      },
+    });
+  }
 
   const getItems = async (): Promise<TorznabItem[]> => {
     if (cache && Date.now() - cache.at < ttl) return cache.items;
     const parsed = opts.loadItems
       ? await opts.loadItems()
       : await loadEvents(opts.relays);
-    const items = parsed.map(eventToTorznabItem);
+    const ranked = filterAndRankModelsBySocialGraph(parsed, socialGraph);
+    const items = ranked.map((p) => eventToTorznabItem(p, socialGraph));
     cache = { at: Date.now(), items };
     return items;
   };
@@ -244,6 +282,10 @@ export async function runTorznabServer(opts: TorznabServerOptions): Promise<Torz
   return {
     port: addr.port,
     url: `http://${opts.host ?? "127.0.0.1"}:${addr.port}/api`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => {
+      liveSub?.stop();
+      liveSub = null;
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }

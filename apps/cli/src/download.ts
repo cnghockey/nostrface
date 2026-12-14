@@ -59,6 +59,11 @@ import {
   type SeedSession,
   type TorrentEngine,
 } from "./engine/index.js";
+import {
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
 export interface DownloadFileResult {
   name: string;
@@ -91,6 +96,10 @@ export interface DownloadInput {
   sliceTargetBytes?: number;
   /** trusted publisher pubkeys (hex or npub); empty = any */
   authors?: string[];
+  /** optional Nostr social graph WoT options (root, maxDistance, disabled, ...) */
+  wot?: CliSocialGraphOptions;
+  /** preloaded social graph instance (overrides `wot` when provided) */
+  socialGraph?: CliSocialGraph | null;
   /** use the BitTorrent engine (default true; `--no-p2p` disables) */
   p2p?: boolean;
   /** metadata/peer timeout (default 15 s with web seeds, 120 s without) */
@@ -277,6 +286,7 @@ export interface SelectEventOptions {
   modelId: string;
   revision?: string;
   authors?: string[];
+  socialGraph?: CliSocialGraph | null;
 }
 
 function revisionMatches(eventRev: string | undefined, wanted: string): boolean {
@@ -286,24 +296,47 @@ function revisionMatches(eventRev: string | undefined, wanted: string): boolean 
   return a === b || (b.length >= 7 && a.startsWith(b));
 }
 
-/** Pick the newest parsed event for modelId, honouring revision/authors. */
+/**
+ * Pick the best parsed event for modelId, honouring revision, explicit authors,
+ * and (when no explicit `--author` allowlist is given) Nostr Social Graph WoT:
+ * hides muted/overmuted/out-of-range authors and prefers lower follow distance
+ * before falling back to newest `created_at`.
+ */
 export function selectModelEvent(
   parsed: ParsedModelEvent[],
   opts: SelectEventOptions,
-): { selected: ParsedModelEvent | null; revisions: string[] } {
+): { selected: ParsedModelEvent | null; revisions: string[]; filteredOut?: number } {
   const authors = opts.authors && opts.authors.length > 0
     ? new Set(opts.authors.map(normalizePubkey))
     : null;
-  const candidates = parsed.filter(
-    (p) => p.modelId === opts.modelId && (!authors || authors.has(p.event.pubkey)),
-  );
+  const sg = !authors ? (opts.socialGraph ?? null) : null;
+  let filteredOut = 0;
+  const candidates = parsed.filter((p) => {
+    if (p.modelId !== opts.modelId) return false;
+    if (authors) return authors.has(p.event.pubkey.toLowerCase());
+    if (sg && sg.shouldHideAuthor(p.event.pubkey)) {
+      filteredOut += 1;
+      return false;
+    }
+    return true;
+  });
   const revisions = [...new Set(candidates.map((p) => p.revision).filter((r): r is string => !!r))];
   let selected: ParsedModelEvent | null = null;
   for (const p of candidates) {
     if (opts.revision && !revisionMatches(p.revision, opts.revision)) continue;
-    if (!selected || p.event.created_at > selected.event.created_at) selected = p;
+    if (!selected) {
+      selected = p;
+      continue;
+    }
+    if (sg) {
+      if (sg.compareAuthors(p.event.pubkey, p.event.created_at, selected.event.pubkey, selected.event.created_at) < 0) {
+        selected = p;
+      }
+    } else if (p.event.created_at > selected.event.created_at) {
+      selected = p;
+    }
   }
-  return { selected, revisions };
+  return { selected, revisions, ...(filteredOut > 0 ? { filteredOut } : {}) };
 }
 
 export interface ResolveEventInput {
@@ -311,15 +344,34 @@ export interface ResolveEventInput {
   relays: string[];
   revision?: string;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
+  log?: (s: string) => void;
 }
 
 /** Query relays for kind-2003 events of modelId and pick one (see selectModelEvent). */
 export async function resolveModelEvent(
   input: ResolveEventInput,
-): Promise<{ selected: ParsedModelEvent | null; revisions: string[] }> {
+): Promise<{
+  selected: ParsedModelEvent | null;
+  revisions: string[];
+  filteredOut?: number;
+  socialGraph: CliSocialGraph | null;
+}> {
   if (input.relays.length === 0) {
     throw new Error("no relays configured (use --relay or --relays)");
   }
+  const hasExplicitAuthors = Boolean(input.authors && input.authors.length > 0);
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : hasExplicitAuthors
+        ? null
+        : await loadCliSocialGraph({
+            relays: input.relays,
+            log: input.log,
+            ...input.wot,
+          });
   const pool = new RelayPool(input.relays, { timeoutMs: 8000 });
   await pool.connect();
   let events;
@@ -331,11 +383,13 @@ export async function resolveModelEvent(
   const parsedAll = events
     .map((ev) => parseModelEvent(ev))
     .filter((p): p is ParsedModelEvent => p !== null);
-  return selectModelEvent(parsedAll, {
+  const res = selectModelEvent(parsedAll, {
     modelId: input.modelId,
     revision: input.revision,
     authors: input.authors,
+    socialGraph,
   });
+  return { ...res, socialGraph };
 }
 
 /** Re-hash every event file under dir against its `sha256` tag. */
@@ -456,12 +510,14 @@ export async function runDownload(
   if (input.relays.length === 0) {
     throw new Error("download: no relays configured (use --relay or --relays)");
   }
-  const { selected: parsed, revisions } = await resolveModelEvent(input);
+  const { selected: parsed, revisions, filteredOut, socialGraph } = await resolveModelEvent(input);
   if (!parsed) {
     const why = input.revision
       ? `no kind-2003 event for ${input.modelId} at revision ${input.revision}`
-      : "no kind-2003 event found for " + input.modelId;
-    write(JSON.stringify({ ok: false, error: why, availableRevisions: revisions }) + "\n");
+      : filteredOut && filteredOut > 0
+        ? `no trusted kind-2003 event for ${input.modelId} (${filteredOut} hidden by social graph WoT; pass --no-wot to include)`
+        : "no kind-2003 event found for " + input.modelId;
+    write(JSON.stringify({ ok: false, error: why, availableRevisions: revisions, ...(filteredOut ? { filteredOut } : {}) }) + "\n");
     return 1;
   }
 
@@ -483,6 +539,7 @@ export async function runDownload(
   const targetFiles = chosenSlice ? chosenSlice.files : parsed.files;
 
   const magnet = magnetForEvent(parsed);
+  const social = socialGraph ? socialGraph.getRelation(parsed.event.pubkey) : undefined;
   const common = {
     modelId: input.modelId,
     type: parsed.type,
@@ -490,6 +547,17 @@ export async function runDownload(
     infoHash: parsed.infoHashHex,
     infoHashV2: parsed.infoHashV2,
     magnet,
+    ...(social
+      ? {
+          social: {
+            distance: social.distance,
+            followedByFriends: social.followedByFriends,
+            isFollowed: social.isFollowed,
+            isMuted: social.isMuted,
+            isOvermuted: social.isOvermuted,
+          },
+        }
+      : {}),
     ...(chosenSlice
       ? {
           slice: chosenSlice.id,

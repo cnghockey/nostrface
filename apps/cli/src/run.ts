@@ -27,6 +27,12 @@ import {
   verifyAgainstEvent,
   type DownloadFileResult,
 } from "./download.js";
+import {
+  filterAndRankModelsBySocialGraph,
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 import type { EngineFactory, EngineOptions } from "./engine/index.js";
 import { safeJoin } from "./engine/store.js";
 
@@ -39,6 +45,8 @@ export interface RunInput {
   dir?: string;
   revision?: string;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   runtime?: RuntimeChoice;
   file?: string;
   host?: string;
@@ -281,27 +289,50 @@ export function planRuntime(
 }
 
 /** Resolve by `org/model` or directly by 40/64-char hex infohash. */
-async function resolveRunTarget(input: RunInput): Promise<ParsedModelEvent | null> {
+async function resolveRunTarget(input: RunInput): Promise<{
+  model: ParsedModelEvent | null;
+  socialGraph: CliSocialGraph | null;
+}> {
   const clean = input.target.trim();
+  const hasExplicitAuthors = Boolean(input.authors && input.authors.length > 0);
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : hasExplicitAuthors
+        ? null
+        : await loadCliSocialGraph({
+            relays: input.relays,
+            log: input.log,
+            ...input.wot,
+          });
   if (/^[0-9a-f]{40,64}$/i.test(clean)) {
     const want = clean.toLowerCase();
     const pool = new RelayPool(input.relays, { timeoutMs: 8000 });
     await pool.connect();
     try {
       const events = await pool.query({ kinds: [2003], "#x": [want] });
-      const parsed = events
-        .map((e) => parseModelEvent(e))
-        .filter((p): p is ParsedModelEvent => p !== null);
+      const parsed = filterAndRankModelsBySocialGraph(
+        events
+          .map((e) => parseModelEvent(e))
+          .filter((p): p is ParsedModelEvent => p !== null),
+        socialGraph,
+      );
       if (parsed.length > 0) {
-        return parsed.sort((a, b) => b.event.created_at - a.event.created_at)[0];
+        return { model: parsed[0], socialGraph };
       }
       // Also allow matching v2 infohash
       const fallback = await pool.query({ kinds: [2003], limit: 1000 });
-      const hit = fallback
-        .map((e) => parseModelEvent(e))
-        .filter((p): p is ParsedModelEvent => p !== null)
-        .find((p) => p.infoHashHex.toLowerCase() === want || p.infoHashV2?.toLowerCase() === want);
-      return hit ?? null;
+      const hits = filterAndRankModelsBySocialGraph(
+        fallback
+          .map((e) => parseModelEvent(e))
+          .filter(
+            (p): p is ParsedModelEvent =>
+              p !== null &&
+              (p.infoHashHex.toLowerCase() === want || p.infoHashV2?.toLowerCase() === want),
+          ),
+        socialGraph,
+      );
+      return { model: hits[0] ?? null, socialGraph };
     } finally {
       pool.close();
     }
@@ -311,8 +342,10 @@ async function resolveRunTarget(input: RunInput): Promise<ParsedModelEvent | nul
     relays: input.relays,
     revision: input.revision,
     authors: input.authors,
+    socialGraph,
+    log: input.log,
   });
-  return selected;
+  return { model: selected, socialGraph };
 }
 
 function allFilesVerified(checks: DownloadFileResult[]): boolean {
@@ -348,7 +381,7 @@ export async function runModel(
   input: RunInput,
   write: (s: string) => void = (s) => process.stdout.write(s),
 ): Promise<number> {
-  const ev = await resolveRunTarget(input);
+  const { model: ev, socialGraph } = await resolveRunTarget(input);
   if (!ev) {
     write(
       JSON.stringify(
@@ -451,6 +484,7 @@ export async function runModel(
         relays: input.relays,
         revision: ev.revision ?? input.revision,
         authors: input.authors,
+        socialGraph,
         p2p: !input.noP2p,
         trackers: input.trackers,
         peerTimeoutMs: input.peerTimeoutMs,

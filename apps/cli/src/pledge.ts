@@ -30,6 +30,11 @@ import { createInterface } from "node:readline/promises";
 import { runDownload } from "./download.js";
 import { runCrossSeed, discoverDefaultModelDirs } from "./cross-seed.js";
 import type { EngineFactory, EngineOptions } from "./engine/index.js";
+import {
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -61,6 +66,7 @@ export interface StatsArchiveEntry {
   leechers: number;
   hashesPublished?: boolean;
   revision?: string | null;
+  pubkey?: string;
 }
 
 export interface PledgeInput {
@@ -78,6 +84,8 @@ export interface PledgeInput {
   startup?: boolean; // explicit true/false from --startup / --no-startup
   includeCrossSeed?: boolean;
   uninstall?: boolean;
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   configPath?: string;
   fetchImpl?: typeof fetch;
   engineFactory?: EngineFactory;
@@ -248,15 +256,21 @@ export function pickPledgeModels(
   archives: StatsArchiveEntry[],
   budgetBytes: number,
   alreadySeededIds: Set<string> = new Set(),
-): { picked: StatsArchiveEntry[]; usedBytes: number } {
+  socialGraph: CliSocialGraph | null = null,
+): { picked: StatsArchiveEntry[]; usedBytes: number; filteredOut?: number } {
   if (budgetBytes <= 0) return { picked: [], usedBytes: 0 };
 
   const seen = new Set<string>();
+  let filteredOut = 0;
   const eligible = archives.filter((a) => {
     if (!a.modelId || !a.infoHashHex) return false;
     if (a.hashesPublished === false) return false;
     if (!Number.isFinite(a.totalSize) || a.totalSize < 50 * 1024 * 1024) return false; // skip tiny stubs (<50 MiB)
     if (a.totalSize > budgetBytes) return false;
+    if (socialGraph && a.pubkey && socialGraph.shouldHideAuthor(a.pubkey)) {
+      filteredOut += 1;
+      return false;
+    }
     const key = a.infoHashHex.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
@@ -289,7 +303,7 @@ export function pickPledgeModels(
       usedBytes += a.totalSize;
     }
   }
-  return { picked, usedBytes };
+  return { picked, usedBytes, ...(filteredOut > 0 ? { filteredOut } : {}) };
 }
 
 async function fetchStatsArchives(
@@ -647,7 +661,12 @@ export async function runPledge(
     }
   }
 
-  const plan = pickPledgeModels(archives, remainingBudget, alreadyIds);
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : await loadCliSocialGraph({ relays: cfg.relays, log: input.log, ...input.wot });
+
+  const plan = pickPledgeModels(archives, remainingBudget, alreadyIds, socialGraph);
 
   if (input.dryRun) {
     write(
@@ -710,6 +729,8 @@ export async function runPledge(
       auto: cfg.includeCrossSeed,
       dirs: [cfg.dir],
       relays: cfg.relays,
+      socialGraph,
+      wot: input.wot,
       watchIntervalMs: 30 * 60_000,
       engineOptions,
       engineFactory: input.engineFactory,
@@ -743,6 +764,7 @@ export async function runPledge(
           dir: dest,
           relays: cfg.relays,
           revision: item.revision ?? undefined,
+          socialGraph,
           p2p: false, // use pinned WebSeeds with SHA-256 + Byzantine failover so we don't drain the 1–2 seeders we're rescuing
           log: input.log,
         },

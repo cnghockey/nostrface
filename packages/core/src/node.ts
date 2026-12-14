@@ -12,6 +12,8 @@ export * from "./verify.js";
 export {
   RelayPool,
   type RelayPoolOptions,
+  type RelaySubscription,
+  type RelaySubscriptionHandlers,
   type PublishResult,
 } from "./relay.js";
 export {
