@@ -1025,10 +1025,11 @@ export function useComments(rootEventId: string): UseCommentsResult {
       let opened = 0;
       try {
         await pool.connect();
-        opened = pool.connectedRelays.length;
       } catch {
         /* partial */
       }
+      // connect() throws when any relay fails: count the ones that did open.
+      opened = pool.connectedRelays.length;
       if (cancelled) return;
       if (opened === 0) {
         const cached = cacheGet<ParsedCommentEvent[]>(cacheKey);
@@ -1089,10 +1090,11 @@ export function useSeedingStatus(infoHashHex: string): UseSeedingStatusResult {
       let opened = 0;
       try {
         await pool.connect();
-        opened = pool.connectedRelays.length;
       } catch {
         /* partial */
       }
+      // connect() throws when any relay fails: count the ones that did open.
+      opened = pool.connectedRelays.length;
       if (cancelled) return;
       if (opened === 0) {
         const cached = cacheGet<ParsedSeedingStatus[]>(cacheKey);
