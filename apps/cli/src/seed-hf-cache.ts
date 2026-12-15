@@ -37,6 +37,12 @@ import { loadEngine, type EngineFactory, type EngineOptions, type SeedSession } 
 import { decodeSecretKey } from "./nsec.js";
 import { walkFiles } from "./publish.js";
 import { matchTorrent } from "./seed.js";
+import {
+  filterAndRankModelsBySocialGraph,
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
 export interface HfCachedSnapshot {
   type: ModelType;
@@ -57,6 +63,8 @@ export interface SeedHfCacheInput {
   type?: ModelType;
   limit?: number;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   trackers?: string[];
   noDefaultTrackers?: boolean;
   policy?: SeedPolicy;
@@ -271,6 +279,12 @@ export async function runSeedHfCache(
 
   // Fetch existing kind-2003 events from relays once
   const authorSet = new Set((input.authors ?? []).map(normalizeAuthorKey));
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : authorSet.size > 0
+        ? null
+        : await loadCliSocialGraph({ relays: input.relays, log: input.log, ...input.wot });
   const pool = new RelayPool(input.relays, { timeoutMs: 30_000 });
   let relayEvents: ParsedModelEvent[] = [];
   let connectedRelays = 0;
@@ -283,10 +297,11 @@ export async function runSeedHfCache(
     connectedRelays = pool.connectedRelays.length;
     if (connectedRelays > 0) {
       const raw = await pool.query({ kinds: [2003], limit: 1000 });
-      relayEvents = raw
+      const parsed = raw
         .map((e) => parseModelEvent(e))
         .filter((p): p is ParsedModelEvent => p !== null)
         .filter((p) => authorSet.size === 0 || authorSet.has(p.event.pubkey.toLowerCase()));
+      relayEvents = filterAndRankModelsBySocialGraph(parsed, socialGraph);
     }
   }
 

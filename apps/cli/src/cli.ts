@@ -43,6 +43,7 @@ import { runDownload } from "./download.js";
 import { fetchHfRepo, type HfImport } from "./hf.js";
 import { resolveTrackers, type ModelType } from "@nostrface/core/node";
 import { runComment, runReport, runSeedStatus } from "./social.js";
+import { runWot, type CliSocialGraphOptions } from "./social-graph.js";
 import { runTorznabServer } from "./torznab.js";
 import { runHfProxyServer } from "./hf-proxy.js";
 import { runSeed } from "./seed.js";
@@ -80,9 +81,36 @@ const USAGE = [
   "  nf comment <modelId> --content ... [--relay ws://a | --relays a,b]",
   "  nf seed-status <modelId> [--slice s00]... [--seeding | --no-seeding] [--relay ws://a | --relays a,b]",
   "  nf report <modelId> --type spam|mislabeled|malware|scam|other [--relay ws://a | --relays a,b]",
+  "  nf wot <status|sync|check|follow|unfollow|mute|unmute|root> [npub|hex] [--root npub] [--publish --nsec nsec1...] [--relay ws://a]",
   "  nf torznab --port 9117 --relay ws://a [--json]   (Torznab indexer at /api)",
   "  nf serve|hf-proxy [--port 8765] [--cache-dir <path>] [--no-p2p] [--no-upstream] [--relay ws://...]   (local HF_ENDPOINT proxy)",
+  "",
+  "global WoT flags (pull/run/info/search/seed/cross-seed/pledge/scrape/torznab):",
+  "  --root <npub|hex>  --max-distance <N>  --no-wot  --include-overmuted  --sync-graph  --no-public-relays",
 ].join("\n");
+
+function wotOptions(args: ParsedArgs): CliSocialGraphOptions {
+  const maxDistRaw = flag(args, "max-distance");
+  let maxDistance: number | undefined;
+  if (maxDistRaw !== undefined) {
+    const n = Number(maxDistRaw);
+    if (!Number.isInteger(n) || n < 0) {
+      throw new Error("--max-distance must be a non-negative integer");
+    }
+    maxDistance = n;
+  }
+  return {
+    root: flag(args, "root"),
+    nsec: flag(args, "nsec") ?? envNsec(),
+    maxDistance,
+    includeOvermuted: hasFlag(args, "include-overmuted"),
+    disabled: hasFlag(args, "no-wot"),
+    sync: hasFlag(args, "sync-graph"),
+    noPublicRelays: hasFlag(args, "no-public-relays"),
+    cacheDir: flag(args, "graph-cache"),
+    log: (s) => process.stderr.write(s),
+  };
+}
 
 function trustedAuthors(args: ParsedArgs): string[] {
   return [
@@ -337,6 +365,10 @@ export async function main(argv: string[]): Promise<number> {
         query,
         relays.length > 0 ? relays : envRelays(),
         (s) => process.stdout.write(s),
+        {
+          authors: trustedAuthors(args),
+          wot: wotOptions(args),
+        },
       );
     }
     case "info": {
@@ -347,6 +379,11 @@ export async function main(argv: string[]): Promise<number> {
         modelId,
         relays.length > 0 ? relays : envRelays(),
         (s) => process.stdout.write(s),
+        {
+          revision: flag(args, "revision"),
+          authors: trustedAuthors(args),
+          wot: wotOptions(args),
+        },
       );
     }
     case "verify": {
@@ -369,6 +406,7 @@ export async function main(argv: string[]): Promise<number> {
           revision: flag(args, "revision"),
           slice: flag(args, "slice"),
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           p2p: !hasFlag(args, "no-p2p"),
           peerTimeoutMs: durationFlag(args, "peer-timeout"),
           stallTimeoutMs: durationFlag(args, "stall-timeout"),
@@ -405,6 +443,7 @@ export async function main(argv: string[]): Promise<number> {
           relays: relays.length > 0 ? relays : envRelays(),
           revision: flag(args, "revision"),
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           runtime: rt,
           file: flag(args, "file"),
           host: flag(args, "host"),
@@ -439,6 +478,7 @@ export async function main(argv: string[]): Promise<number> {
           relays: relays.length > 0 ? relays : envRelays(),
           revision: flag(args, "revision"),
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           torrentPath: flag(args, "torrent"),
           name: flag(args, "name"),
           pieceLength,
@@ -476,6 +516,7 @@ export async function main(argv: string[]): Promise<number> {
           type: typeFlag,
           limit,
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           trackers: flagAll(args, "tracker"),
           noDefaultTrackers: hasFlag(args, "no-default-trackers"),
           policy: seedPolicy(args, true),
@@ -526,6 +567,7 @@ export async function main(argv: string[]): Promise<number> {
           startup,
           includeCrossSeed: hasFlag(args, "no-cross-seed") ? false : undefined,
           uninstall: hasFlag(args, "uninstall"),
+          wot: wotOptions(args),
           log: (s) => process.stderr.write(s),
         },
         (s) => process.stdout.write(s),
@@ -560,6 +602,7 @@ export async function main(argv: string[]): Promise<number> {
           type: typeFlag,
           limit,
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           trackers: flagAll(args, "tracker"),
           watchIntervalMs,
           policy: seedPolicy(args, true),
@@ -584,6 +627,7 @@ export async function main(argv: string[]): Promise<number> {
           relays: relays.length > 0 ? relays : envRelays(),
           revision: flag(args, "revision"),
           authors: trustedAuthors(args),
+          wot: wotOptions(args),
           trackers: flagAll(args, "tracker"),
           noDefaultTrackers: hasFlag(args, "no-default-trackers"),
           timeoutMs: durationFlag(args, "timeout"),
@@ -659,7 +703,14 @@ export async function main(argv: string[]): Promise<number> {
       if (!nsec) throw new Error("comment: --nsec nsec1... or NF_NSEC env is required");
       const relays = relayList(args);
       return await runComment(
-        { modelId, relays: relays.length > 0 ? relays : envRelays(), nsec, content: flag(args, "content") ?? "" },
+        {
+          modelId,
+          relays: relays.length > 0 ? relays : envRelays(),
+          nsec,
+          authors: trustedAuthors(args),
+          wot: wotOptions(args),
+          content: flag(args, "content") ?? "",
+        },
         (s) => process.stdout.write(s),
       );
     }
@@ -674,6 +725,8 @@ export async function main(argv: string[]): Promise<number> {
           modelId,
           relays: relays.length > 0 ? relays : envRelays(),
           nsec,
+          authors: trustedAuthors(args),
+          wot: wotOptions(args),
           seeding: flag(args, "seeding") !== "false" && args.flags.get("no-seeding") === undefined,
           slices: flagAll(args, "slice"),
           content: flag(args, "content"),
@@ -692,8 +745,32 @@ export async function main(argv: string[]): Promise<number> {
           modelId,
           relays: relays.length > 0 ? relays : envRelays(),
           nsec,
+          authors: trustedAuthors(args),
+          wot: wotOptions(args),
           type: flag(args, "type") ?? "",
           content: flag(args, "content"),
+        },
+        (s) => process.stdout.write(s),
+      );
+    }
+    case "wot": {
+      const action = args.positional[0] ?? "status";
+      const target = args.positional[1];
+      const relays = relayList(args);
+      const wot = wotOptions(args);
+      return await runWot(
+        {
+          action,
+          target,
+          relays: relays.length > 0 ? relays : envRelays(),
+          root: wot.root,
+          nsec: wot.nsec,
+          maxDistance: wot.maxDistance,
+          includeOvermuted: wot.includeOvermuted,
+          publish: hasFlag(args, "publish"),
+          noPublicRelays: wot.noPublicRelays,
+          cacheDir: wot.cacheDir,
+          log: wot.log,
         },
         (s) => process.stdout.write(s),
       );
@@ -708,7 +785,13 @@ export async function main(argv: string[]): Promise<number> {
       if (effectiveRelays.length === 0) throw new Error("torznab: --relay ws://a or --relays a,b is required");
       const json = args.flags.get("json") !== undefined;
       const host = flag(args, "host") ?? "127.0.0.1";
-      const handle = await runTorznabServer({ port, host, relays: effectiveRelays, json });
+      const handle = await runTorznabServer({
+        port,
+        host,
+        relays: effectiveRelays,
+        json,
+        wot: wotOptions(args),
+      });
       process.stdout.write(
         JSON.stringify({ ok: true, torznab: handle.url, relays: effectiveRelays, json, note: "Ctrl-C to stop" }) + "\n",
       );

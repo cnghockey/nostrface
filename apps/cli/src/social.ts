@@ -11,10 +11,16 @@
 
 import { finalizeEvent, type Event } from "nostr-tools";
 
-import { RelayPool, normalizeSliceId, parseModelEvent } from "@nostrface/core/node";
+import { RelayPool, normalizeSliceId } from "@nostrface/core/node";
 import type { ParsedModelEvent } from "@nostrface/core/node";
 
 import { decodeSecretKey } from "./nsec.js";
+import { resolveModelEvent as resolveDownloadModelEvent } from "./download.js";
+import {
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
 export const COMMENT_KIND = 2004;
 export const SEED_STATUS_KIND = 2005;
@@ -24,6 +30,9 @@ export interface SocialRunInput {
   modelId: string;
   relays: string[];
   nsec: string;
+  authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
 }
 
 export interface SocialRunResult {
@@ -36,32 +45,27 @@ export interface SocialRunResult {
   publish: { accepted: boolean; acceptedBy: string[]; rejectedBy: string[] } | { skipped: true };
 }
 
-/** Resolve the latest kind-2003 event for a model id. */
+/** Resolve the best trusted kind-2003 event for a model id. */
 export async function resolveModelEvent(
   modelId: string,
   relays: string[],
+  opts: {
+    authors?: string[];
+    wot?: CliSocialGraphOptions;
+    socialGraph?: CliSocialGraph | null;
+  } = {},
 ): Promise<ParsedModelEvent> {
-  if (relays.length === 0) {
-    throw new Error("no relays configured (use --relay or --relays)");
-  }
-  const pool = new RelayPool(relays, { timeoutMs: 8000 });
-  await pool.connect();
-  let events;
-  try {
-    events = await pool.query({ kinds: [2003], "#d": [modelId] });
-  } finally {
-    pool.close();
-  }
-  let latest: ParsedModelEvent | null = null;
-  for (const ev of events) {
-    const parsed = parseModelEvent(ev);
-    if (!parsed || parsed.modelId !== modelId) continue;
-    if (!latest || parsed.event.created_at > latest.event.created_at) latest = parsed;
-  }
-  if (!latest) {
+  const { selected } = await resolveDownloadModelEvent({
+    modelId,
+    relays,
+    authors: opts.authors,
+    wot: opts.wot,
+    socialGraph: opts.socialGraph,
+  });
+  if (!selected) {
     throw new Error(`no kind-2003 event found for ${modelId} on the configured relays`);
   }
-  return latest;
+  return selected;
 }
 
 async function publishEvent(
@@ -101,7 +105,7 @@ export async function runComment(
   write: (s: string) => void = (s) => process.stdout.write(s),
 ): Promise<number> {
   if (!input.content.trim()) throw new Error("comment: --content is required");
-  const model = await resolveModelEvent(input.modelId, input.relays);
+  const model = await resolveModelEvent(input.modelId, input.relays, input);
   const secret = decodeSecretKey(input.nsec);
   const event = finalizeEvent(
     {
@@ -127,7 +131,7 @@ export async function runSeedStatus(
   input: SocialRunInput & { content?: string; seeding?: boolean; slices?: string[]; createdAt?: number },
   write: (s: string) => void = (s) => process.stdout.write(s),
 ): Promise<number> {
-  const model = await resolveModelEvent(input.modelId, input.relays);
+  const model = await resolveModelEvent(input.modelId, input.relays, input);
   const secret = decodeSecretKey(input.nsec);
   const seeding = input.seeding !== false;
   const sliceTags: string[][] = [];
@@ -166,7 +170,7 @@ export async function runReport(
   if (!["spam", "scam", "mislabeled", "malware", "other"].includes(type)) {
     throw new Error(`report: --type must be one of spam|scam|mislabeled|malware|other (got "${input.type ?? ""}")`);
   }
-  const model = await resolveModelEvent(input.modelId, input.relays);
+  const model = await resolveModelEvent(input.modelId, input.relays, input);
   const secret = decodeSecretKey(input.nsec);
   const event = finalizeEvent(
     {
@@ -184,6 +188,17 @@ export async function runReport(
     secret,
   );
   const publish = await publishEvent(event, input.relays);
+  try {
+    const sg =
+      input.socialGraph !== undefined
+        ? input.socialGraph
+        : await loadCliSocialGraph({ relays: input.relays, nsec: input.nsec, autoSync: false, ...input.wot });
+    if (sg && sg.observeEvent(event) && sg.source !== "injected") {
+      await sg.save().catch(() => {});
+    }
+  } catch {
+    /* local graph update is best-effort */
+  }
   write(JSON.stringify(baseResult(REPORT_KIND, model, event, publish), null, 2) + "\n");
   return 0;
 }

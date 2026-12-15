@@ -35,6 +35,7 @@ import {
 import { loadEngine, type EngineFactory, type EngineOptions } from "./engine/index.js";
 import { safeJoin } from "./engine/store.js";
 import { infoHashesOf, withIndexedPads, withTorrentName } from "./engine/torrent-file.js";
+import type { CliSocialGraph, CliSocialGraphOptions } from "./social-graph.js";
 
 export interface SeedInput {
   dir: string;
@@ -42,6 +43,8 @@ export interface SeedInput {
   relays: string[];
   revision?: string;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   torrentPath?: string;
   name?: string;
   pieceLength?: number;

@@ -9,9 +9,10 @@ const secretKey = generateSecretKey();
 let server: WebSocketServer;
 let port: number;
 const stored: any[] = [];
+const liveSubs = new Map<WebSocket, Map<string, any>>();
 
 beforeAll(async () => {
-  // Minimal NIP-01 relay: stores verified EVENTs, answers REQ/EOSE, replies OK.
+  // Minimal NIP-01 relay: stores verified EVENTs, answers REQ/EOSE, broadcasts live EVENTs, replies OK.
   server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
   await new Promise<void>((res, rej) => {
     server.once("listening", res);
@@ -19,6 +20,9 @@ beforeAll(async () => {
   });
   port = (server.address() as any).port;
   server.on("connection", (ws) => {
+    const subs = new Map<string, any>();
+    liveSubs.set(ws, subs);
+    ws.on("close", () => liveSubs.delete(ws));
     ws.on("message", (data) => {
       let msg: any;
       try {
@@ -32,17 +36,28 @@ beforeAll(async () => {
         if (verifyEvent(ev)) {
           stored.push(ev);
           ws.send(JSON.stringify(["OK", ev.id, true, ""]));
+          for (const [peer, peerSubs] of liveSubs) {
+            if (peer.readyState !== WebSocket.OPEN) continue;
+            for (const [subId, filter] of peerSubs) {
+              if (!filter.kinds || filter.kinds.includes(ev.kind)) {
+                peer.send(JSON.stringify(["EVENT", subId, ev]));
+              }
+            }
+          }
         } else {
           ws.send(JSON.stringify(["OK", ev.id, false, "invalid: bad signature"]));
         }
       } else if (msg[0] === "REQ" && typeof msg[1] === "string" && msg[2]) {
         const [subId, filter] = [msg[1], msg[2]] as const;
+        subs.set(subId, filter);
         for (const ev of stored) {
           if (filter.kinds?.includes(ev.kind)) {
             ws.send(JSON.stringify(["EVENT", subId, ev]));
           }
         }
         ws.send(JSON.stringify(["EOSE", subId]));
+      } else if (msg[0] === "CLOSE" && typeof msg[1] === "string") {
+        subs.delete(msg[1]);
       }
     });
   });
@@ -107,5 +122,54 @@ describe("RelayPool (ws publish/query)", () => {
   it("connect() rejects when the relay is unreachable", async () => {
     const pool = new RelayPool(["ws://127.0.0.1:1"], { timeoutMs: 1000 });
     await expect(pool.connect()).rejects.toThrow();
+  });
+
+  it("connect() settles all relays so healthy ones remain connected when another fails", async () => {
+    const pool = new RelayPool(["ws://127.0.0.1:1", `ws://127.0.0.1:${port}`], { timeoutMs: 1500 });
+    await expect(pool.connect()).rejects.toThrow();
+    expect(pool.connectedRelays).toEqual([`ws://127.0.0.1:${port}`]);
+    pool.close();
+  });
+
+  it("subscribe() streams live verified events after EOSE until closed", async () => {
+    const subPool = new RelayPool([`ws://127.0.0.1:${port}`], { timeoutMs: 3000 });
+    const pubPool = new RelayPool([`ws://127.0.0.1:${port}`], { timeoutMs: 3000 });
+    await Promise.all([subPool.connect(), pubPool.connect()]);
+
+    const received: string[] = [];
+    let eoseFired = false;
+    const liveHit = new Promise<void>((resolve) => {
+      const sub = subPool.subscribe(
+        { kinds: [3] },
+        {
+          onEvent: (ev) => {
+            received.push(ev.id);
+            if (eoseFired) {
+              sub.close();
+              resolve();
+            }
+          },
+          onAllEose: () => {
+            eoseFired = true;
+            const liveContact = finalizeEvent(
+              {
+                kind: 3,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [["p", "d".repeat(64)]],
+                content: "",
+              } as EventTemplate,
+              secretKey,
+            );
+            void pubPool.publish(liveContact);
+          },
+        },
+      );
+    });
+
+    await liveHit;
+    expect(eoseFired).toBe(true);
+    expect(received.length).toBeGreaterThanOrEqual(1);
+    subPool.close();
+    pubPool.close();
   });
 });

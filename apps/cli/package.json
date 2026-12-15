@@ -15,6 +15,7 @@
   "dependencies": {
     "@nostrface/core": "workspace:*",
     "@nostrface/relay": "workspace:*",
+    "nostr-social-graph": "https://github.com/mmalmi/nostr-social-graph/releases/download/v4.4.2/nostr-social-graph-4.4.2.tgz",
     "nostr-tools": "^2.10.4",
     "webtorrent": "^3.0.21"
   },

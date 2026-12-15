@@ -24,6 +24,12 @@ import {
 
 import { normalizePubkey, resolveModelEvent } from "./download.js";
 import { decodeSecretKey } from "./nsec.js";
+import {
+  filterAndRankModelsBySocialGraph,
+  loadCliSocialGraph,
+  type CliSocialGraph,
+  type CliSocialGraphOptions,
+} from "./social-graph.js";
 
 export interface ScrapeInput {
   modelId?: string;
@@ -31,6 +37,8 @@ export interface ScrapeInput {
   relays: string[];
   revision?: string;
   authors?: string[];
+  wot?: CliSocialGraphOptions;
+  socialGraph?: CliSocialGraph | null;
   trackers?: string[];
   noDefaultTrackers?: boolean;
   timeoutMs?: number;
@@ -38,7 +46,11 @@ export interface ScrapeInput {
   nsec?: string;
 }
 
-async function allModels(relays: string[], authors?: string[]): Promise<ParsedModelEvent[]> {
+async function allModels(
+  relays: string[],
+  authors?: string[],
+  socialGraph?: CliSocialGraph | null,
+): Promise<ParsedModelEvent[]> {
   const pool = new RelayPool(relays, { timeoutMs: 8000 });
   await pool.connect();
   let events;
@@ -48,11 +60,10 @@ async function allModels(relays: string[], authors?: string[]): Promise<ParsedMo
     pool.close();
   }
   const allow = authors && authors.length > 0 ? new Set(authors.map(normalizePubkey)) : null;
-  return latestPerModel(
-    events
-      .map((e) => parseModelEvent(e))
-      .filter((p): p is ParsedModelEvent => p !== null && (!allow || allow.has(p.event.pubkey))),
-  );
+  const parsed = events
+    .map((e) => parseModelEvent(e))
+    .filter((p): p is ParsedModelEvent => p !== null && (!allow || allow.has(p.event.pubkey.toLowerCase())));
+  return latestPerModel(filterAndRankModelsBySocialGraph(parsed, allow ? null : (socialGraph ?? null)));
 }
 
 export async function runScrape(
@@ -63,15 +74,24 @@ export async function runScrape(
   if (input.relays.length === 0) throw new Error("scrape: no relays configured (use --relay or --relays)");
   const sk = input.publish ? decodeSecretKey(input.nsec ?? "") : null;
 
+  const hasExplicitAuthors = Boolean(input.authors && input.authors.length > 0);
+  const socialGraph =
+    input.socialGraph !== undefined
+      ? input.socialGraph
+      : hasExplicitAuthors
+        ? null
+        : await loadCliSocialGraph({ relays: input.relays, ...input.wot });
+
   let models: ParsedModelEvent[];
   if (input.all) {
-    models = await allModels(input.relays, input.authors);
+    models = await allModels(input.relays, input.authors, socialGraph);
   } else {
     const { selected } = await resolveModelEvent({
       modelId: input.modelId!,
       relays: input.relays,
       revision: input.revision,
       authors: input.authors,
+      socialGraph,
     });
     models = selected ? [selected] : [];
   }
