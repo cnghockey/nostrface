@@ -898,110 +898,108 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
         )}
       </Panel>
 
-      {/* Download & Use Card (CLI Pull | BitTorrent | WebSeeds) */}
-      <Panel className="p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-primary" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold tracking-tight text-ink">
-              Download &amp; Use
-            </h2>
-          </div>
-          <Segmented<DownloadTab>
-            ariaLabel="Download method"
-            value={downloadTab}
-            onChange={setDownloadTab}
-            options={[
-              { value: "cli", label: "CLI Pull" },
-              { value: "bittorrent", label: "BitTorrent" },
-              {
-                value: "webseeds",
-                label:
-                  m.webSeedEntries.length > 0
-                    ? `WebSeeds (${m.webSeedEntries.length})`
-                    : "WebSeeds",
-              },
-            ]}
-          />
-        </div>
-
-        {downloadTab === "cli" && (
-          <div className="space-y-3">
-            <div className="rounded border border-edge-strong bg-panel-subtle overflow-hidden">
-              <div className="flex items-center justify-between gap-3 flex-wrap px-4 py-2.5 border-b border-edge bg-panel/60">
-                <span className="font-mono text-xs text-ink-dim">
-                  Verified Multi-Source Pull
-                </span>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <label className="inline-flex items-center gap-2 font-mono text-xs text-ink-dim hover:text-ink cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={autoSeed}
-                      onChange={(e) => setAutoSeed(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-edge-strong accent-primary cursor-pointer"
-                    />
-                    <span>
-                      Auto-seed (<code className="text-ink">--seed</code>)
-                    </span>
-                  </label>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => copy("cli-cmd", downloadCmd)}
-                    aria-label={`Copy command: ${downloadCmd}`}
-                  >
-                    {copied === "cli-cmd" ? (
-                      <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                    {copied === "cli-cmd" ? "Copied" : "Copy"}
-                  </Button>
-                </div>
+      {/* Primary 12-Col Layout: Left (8 cols) Compact Download & Use + Model Card/Tabs · Right (4 cols) Swarm Health & Torrent Sidebar */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-8 min-w-0 space-y-4">
+          {/* Compact Download & Use Card (CLI Pull | BitTorrent | WebSeeds) */}
+          <Panel className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-primary" aria-hidden="true" />
+                <h2 className="font-display text-base font-bold tracking-tight text-ink">
+                  Download &amp; Use
+                </h2>
               </div>
-              <div className="px-4 py-3.5 font-mono text-xs sm:text-sm text-ink overflow-x-auto">
-                <span className="text-primary select-none mr-2">$</span>
-                <code className="whitespace-nowrap">{downloadCmd}</code>
-              </div>
+              <Segmented<DownloadTab>
+                ariaLabel="Download method"
+                value={downloadTab}
+                onChange={setDownloadTab}
+                options={[
+                  { value: "cli", label: "CLI Pull" },
+                  { value: "bittorrent", label: "BitTorrent" },
+                  {
+                    value: "webseeds",
+                    label:
+                      m.webSeedEntries.length > 0
+                        ? `WebSeeds (${m.webSeedEntries.length})`
+                        : "WebSeeds",
+                  },
+                ]}
+              />
             </div>
 
-            {m.type !== "dataset" && (
-              <div className="space-y-1.5">
-                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                  Or verify SHA-256 on disk &amp; launch local inference in one command (llama-server / mlx_lm / vllm / ollama)
+            {downloadTab === "cli" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 rounded border border-edge-strong bg-panel-subtle px-3 py-2">
+                  <div className="flex items-center min-w-0 flex-1 overflow-x-auto font-mono text-xs text-ink">
+                    <span className="text-primary select-none mr-2 shrink-0">$</span>
+                    <code className="whitespace-nowrap">{downloadCmd}</code>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <label
+                      className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-dim hover:text-ink cursor-pointer select-none"
+                      title="Keep seeding after download completes (--seed)"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoSeed}
+                        onChange={(e) => setAutoSeed(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-edge-strong accent-primary cursor-pointer"
+                      />
+                      <span>--seed</span>
+                    </label>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copy("cli-cmd", downloadCmd)}
+                      aria-label={`Copy command: ${downloadCmd}`}
+                    >
+                      {copied === "cli-cmd" ? (
+                        <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {copied === "cli-cmd" ? "Copied" : "Copy"}
+                    </Button>
+                  </div>
                 </div>
-                <CopyCommand command={runCommandFor(m)} />
+
+                {m.type !== "dataset" && (
+                  <CopyCommand command={runCommandFor(m)} />
+                )}
+
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5 font-mono text-[11px] text-ink-faint">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span>
+                      Need <code className="text-ink-dim">nf</code>?
+                    </span>
+                    <Link to="/cli" className="text-primary hover:underline font-semibold">
+                      Install CLI →
+                    </Link>
+                    <span className="text-edge-strong">·</span>
+                    <Link to="/guides/quickstart" className="hover:text-primary hover:underline">
+                      30s Quickstart
+                    </Link>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button variant="secondary" size="sm" onClick={seedThis}>
+                      <Upload className="w-3 h-3" aria-hidden="true" />
+                      I&apos;m seeding
+                    </Button>
+                    {lightning?.lud16 && (
+                      <ZapButton
+                        size="sm"
+                        target={resolved.event}
+                        lud16={lightning.lud16}
+                        endpoint={zap.endpoint}
+                        tally={zap.tally}
+                        onZapped={zap.refreshTally}
+                      />
+                    )}
+                  </div>
+                </div>
               </div>
             )}
-
-            <div className="flex items-center justify-between gap-3 flex-wrap font-mono text-[11px] text-ink-faint">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span>
-                  Need the <code className="text-ink-dim">nf</code> CLI?
-                </span>
-                <Link to="/cli" className="text-primary hover:underline font-semibold">
-                  Install guide &amp; .tar.gz →
-                </Link>
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <Button variant="secondary" size="sm" onClick={seedThis}>
-                  <Upload className="w-3 h-3" aria-hidden="true" />
-                  I&apos;m seeding
-                </Button>
-                {lightning?.lud16 && (
-                  <ZapButton
-                    size="sm"
-                    target={resolved.event}
-                    lud16={lightning.lud16}
-                    endpoint={zap.endpoint}
-                    tally={zap.tally}
-                    onZapped={zap.refreshTally}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        )}
 
         {downloadTab === "bittorrent" && (
           <div className="space-y-3">
@@ -1181,12 +1179,10 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
         {seedingMsg && (
           <div className="font-mono text-[11px] text-ok">{seedingMsg}</div>
         )}
-      </Panel>
+          </Panel>
 
-      {/* Primary 12-Col Layout: Left (8 cols) Model Card / Files / Comments · Right (4 cols) Telemetry Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left main column: Model Card | Files | Comments | Seeding | Reports & Event */}
-        <Panel className="lg:col-span-8 min-w-0 overflow-hidden">
+          {/* Left main tabs panel: Model Card | Files | Comments | Seeding | Reports & Event */}
+          <Panel className="min-w-0 overflow-hidden">
         <div className="px-4 sm:px-5 pt-2">
           <Tabs<DetailTab>
             ariaLabel="Artifact details"
@@ -1719,7 +1715,8 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             </div>
           )}
         </div>
-        </Panel>
+          </Panel>
+        </div>
 
         {/* Right Telemetry Sidebar (4 cols): Swarm Health + Hybrid Torrent + Comments preview */}
         <aside className="lg:col-span-4 space-y-4 min-w-0">
