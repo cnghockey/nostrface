@@ -449,3 +449,21 @@ tr:hover .ow-bar-block {
     animation: none !important;
   }
 }
+
+.lineage-spark { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  svg[data-motion="on"] .lineage-spark {
+    animation: lineage-flow 4s ease-in-out infinite;
+  }
+  svg[data-motion="on"] .lineage-pulse {
+    animation: lineage-glow 3s ease-in-out infinite;
+  }
+}
+@keyframes lineage-flow {
+  0% { stroke-dashoffset: 4; opacity: 0; }
+  20%, 70% { opacity: .9; }
+  90%, 100% { stroke-dashoffset: -96; opacity: 0; }
+}
+@keyframes lineage-glow {
+  50% { r: 29px; opacity: .23; }
+}

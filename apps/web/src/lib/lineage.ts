@@ -425,3 +425,97 @@ export function lineageTree(lineage: ModelLineage) {
   });
   return { branches, current };
 }
+
+// A shared shard can establish similarity, but cannot establish which model
+// descended from which. Only use declared references and unambiguous name hints.
+export function catalogForest(models: ParsedModelEvent[]) {
+  const seen = new Set<string>();
+  const unique = models.filter(m => {
+    const hash = m.infoHashHex.toLowerCase();
+    if (seen.has(hash)) return false;
+    seen.add(hash);
+    return true;
+  });
+  const refs = new Map<string, number>();
+  const stocks = new Map<string, number>();
+  const roles = unique.map(m => classifyLineageRole(m, false));
+  unique.forEach((m, i) => {
+    const id = normalizeModelRef(m.modelId);
+    refs.set(id, refs.has(id) ? -1 : i);
+    const stem = extractFamilyStem(id);
+    if (m.type === "model" && roles[i] === "base" && stem && !m.baseModel) {
+      stocks.set(stem, stocks.has(stem) ? -1 : i);
+    }
+  });
+  const declared = unique.map(m => normalizeModelRef(m.baseModel));
+  const parents = unique.map((m, i) => {
+    const id = normalizeModelRef(m.modelId);
+    const repo = baseRepoOf(id);
+    let parent = -1;
+    if (declared[i]) parent = refs.get(declared[i]) ?? -1;
+    else if (id !== repo && refs.has(repo)) parent = refs.get(repo)!;
+    else if (m.type === "model" && roles[i] !== "base") {
+      parent = stocks.get(extractFamilyStem(id)) ?? -1;
+    }
+    return parent === i ? -1 : parent;
+  });
+  const visited = new Set<number>();
+  for (let i = 0; i < parents.length; i++) {
+    const path = new Set<number>();
+    let j = i;
+    while (j >= 0 && !visited.has(j)) {
+      visited.add(j);
+      path.add(j);
+      j = parents[j];
+    }
+    while (path.has(j)) {
+      const next = parents[j];
+      parents[j] = -1;
+      path.delete(j);
+      j = next;
+    }
+  }
+  const children = unique.map(() => [] as number[]);
+  const roots = new Map<string, number[]>();
+  parents.forEach((parent, i) => {
+    if (parent >= 0) children[parent].push(i);
+    else {
+      const missing = declared[i] && !refs.has(declared[i]);
+      const key = missing ? declared[i] : "#" + i;
+      if (!roots.has(key)) roots.set(key, []);
+      roots.get(key)!.push(i);
+    }
+  });
+
+  const nodes = unique.map((m, i) => ({
+    m, role: roles[i], parent: parents[i], inferred: !declared[i] && parents[i] >= 0,
+    depth: 0, family: -1, offset: 0, leaves: 1,
+  }));
+  const trees = [...roots.values()].map(top => {
+    const id = top[0];
+    const external = declared[id] && !refs.has(declared[id]) ? unique[id].baseModel : null;
+    const ids = [...top];
+    // Breadth-first generations, then reserve a contiguous span for each subtree.
+    for (const i of ids) {
+      nodes[i].family = id;
+      nodes[i].depth = parents[i] < 0 ? (external ? 1 : 0) : nodes[parents[i]].depth + 1;
+      for (const child of children[i]) ids.push(child);
+    }
+    for (let j = ids.length - 1; j >= 0; j--) {
+      const i = ids[j];
+      nodes[i].leaves = children[i].reduce((sum, child) => sum + nodes[child].leaves, 0) || 1;
+    }
+    const width = top.reduce((sum, i) => sum + nodes[i].leaves, 0);
+    function place(siblings: number[], left: number) {
+      for (const i of siblings) {
+        nodes[i].offset = (left + nodes[i].leaves / 2) / width - .5;
+        left += nodes[i].leaves;
+      }
+    }
+    place(top, 0);
+    for (const i of ids) place(children[i], (nodes[i].offset + .5) * width - nodes[i].leaves / 2);
+    return { id, ids, external, width, depth: nodes[ids[ids.length - 1]].depth };
+  });
+  trees.sort((a, b) => b.ids.length - a.ids.length || b.depth - a.depth);
+  return { nodes, trees };
+}

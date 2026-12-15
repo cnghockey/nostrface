@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ParsedModelEvent } from "@nostrface/core";
 import {
   buildModelLineage,
+  catalogForest,
   lineageTree,
   classifyLineageRole,
   extractFamilyStem,
@@ -144,5 +145,59 @@ describe("3D lineage tree", () => {
     expect(branches[branches[current].parent].node).toBeNull();
     const cyclic = lineageTree(buildModelLineage(a, [a, b]));
     expect(cyclic.branches.map(n => n.parent)).toEqual([-1, -1]);
+  });
+});
+
+describe("catalog forest", () => {
+  it("groups across pages and keeps inferred relatives separate from declared parents", () => {
+    const base = mockModel("org/ModelAlpha", "0");
+    const child = mockModel("team/OtherName", "1", { baseModel: base.modelId });
+    const quant = mockModel("team/ModelAlpha-GGUF", "2");
+    const others = Array.from({ length: 40 }, (_, i) =>
+      mockModel("org/model-" + i, (i + 10).toString(16).padStart(40, "0")));
+    const { nodes, trees } = catalogForest([base, ...others, child, quant, base]);
+    expect(nodes).toHaveLength(43);
+    expect(trees[0].ids).toEqual([0, 41, 42]);
+    expect(nodes[41].parent).toBe(0);
+    expect(nodes[42].parent).toBe(0);
+    expect(nodes[42].inferred).toBe(true);
+  });
+
+  it("places derivatives between their stock and quantizations regardless of feed order", () => {
+    const stock = mockModel("org/Stock", "a");
+    const tune = mockModel("user/Tuned", "b", { baseModel: stock.modelId });
+    const gguf = mockModel("user/Tuned-GGUF", "c", { baseModel: tune.modelId });
+    const sibling = mockModel("user/Sibling", "d", { baseModel: stock.modelId });
+    const { trees, nodes } = catalogForest([gguf, tune, stock, sibling]);
+    expect(trees).toHaveLength(1);
+    expect(trees[0].id).toBe(2);
+    expect(nodes.map(n => n.depth)).toEqual([2, 1, 0, 1]);
+    expect(nodes[0].offset).toBe(nodes[1].offset);
+    expect(nodes[3].offset).toBeGreaterThan(nodes[1].offset);
+  });
+
+  it("uses a missing parent as the common root without inventing an archive", () => {
+    const models = ["a", "b"].map(id => mockModel("user/" + id, id, { baseModel: "org/Missing" }));
+    const { trees, nodes } = catalogForest(models);
+    expect(trees).toHaveLength(1);
+    expect(trees[0].external).toBe("org/Missing");
+    expect(nodes.map(n => n.depth)).toEqual([1, 1]);
+  });
+
+  it("breaks cycles and avoids guessing between revisions", () => {
+    const a = mockModel("org/A", "a", { baseModel: "org/B" });
+    const b = mockModel("org/B", "b", { baseModel: "org/A" });
+    expect(catalogForest([a, b]).nodes.map(n => n.parent)).toEqual([-1, -1]);
+    const other = mockModel("org/B", "c");
+    expect(catalogForest([a, b, other]).nodes[0].parent).toBe(-1);
+  });
+
+  it("keeps independent stocks separate even with identical weight files", () => {
+    const files = [{ name: "weights", size: 32 * 1024 ** 2, sha256: "f".repeat(64) }];
+    const { trees, nodes } = catalogForest([
+      mockModel("org/A", "a", { files }), mockModel("org/B", "b", { files }),
+    ]);
+    expect(trees.map(t => t.ids)).toEqual([[0], [1]]);
+    expect(nodes[1].parent).toBe(-1);
   });
 });

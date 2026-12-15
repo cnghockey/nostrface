@@ -23,8 +23,9 @@ import { warmSocialGraph } from "./lib/socialGraph";
 const Swarm3D = lazy(() => import("./pages/Swarm3D"));
 
 export default function App() {
-  const { pathname } = useLocation();
-  const isFullBleed = pathname === "/swarm/3d";
+  const { pathname, search } = useLocation();
+  const isFullBleed = pathname === "/swarm/3d" ||
+    (pathname === "/discover" && new URLSearchParams(search).get("view") === "tree");
 
   useEffect(() => {
     void warmSocialGraph();

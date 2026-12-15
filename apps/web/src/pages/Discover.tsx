@@ -4,13 +4,14 @@
  * Models | Datasets tabs, nostr-social-graph WoT scope, Cards | Table toggle, sort,
  * right rail (Endangered + Recently published), and dense Archive Index table.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
   Copy,
   LayoutGrid,
+  Network,
   Radio,
   Search as SearchIcon,
   ShieldCheck,
@@ -45,7 +46,8 @@ import PublisherBadge from "../components/PublisherBadge";
 import Pager from "../components/Pager";
 
 type WotScope = "all" | "network" | "follows";
-type ViewMode = "cards" | "table";
+type ViewMode = "cards" | "table" | "tree";
+const CatalogTree = lazy(() => import("../components/CatalogTree"));
 
 const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
   { value: "newest", label: "Newest" },
@@ -57,12 +59,13 @@ const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
 ];
 
 export default function Discover() {
-  const feed = useModelFeed();
+  const [params, setParams] = useSearchParams();
+  const previewPublicCatalog = import.meta.env.DEV && params.get("view") === "tree" && params.get("catalog") === "public";
+  const feed = useModelFeed({ previewPublicCatalog });
   const { models, status, connectedRelays, error } = feed;
   const { index } = useSwarmHealth();
   const sg = useSocialGraph();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const type: ModelType = params.get("type") === "dataset" ? "dataset" : "model";
@@ -72,15 +75,17 @@ export default function Discover() {
 
   const [queryText, setQueryText] = useState("");
   const [scope, setScope] = useState<WotScope>("all");
-  const [view, setView] = useState<ViewMode>("cards");
+  const view: ViewMode = params.get("view") === "tree" ? "tree"
+    : params.get("view") === "table" ? "table" : "cards";
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const setNav = (t: ModelType, p: number, s: SortKey = sort) => {
+  const setNav = (t: ModelType, p: number, s: SortKey = sort, v: ViewMode = view) => {
     const next = new URLSearchParams();
+    if (v !== "cards") next.set("view", v);
     if (t !== "model") next.set("type", t);
     if (p > 1) next.set("page", String(p));
     if (s !== "newest") next.set("sort", s);
-    setParams(next, { replace: true });
+    setParams(next, { replace: v !== "tree" });
   };
 
   // Memoize SocialRelation lookups per unique publisher pubkey for this graph revision
@@ -222,6 +227,36 @@ export default function Discover() {
           ? "offline"
           : "connecting";
 
+  if (view === "tree") {
+    return (
+      <main className="flex h-[calc(100dvh-56px)] min-h-[500px] flex-col bg-[#05131b] font-mono text-xs text-slate-200">
+        <div className="flex items-center gap-4 flex-wrap border-b border-white/10 px-4 py-3">
+          <button className="text-emerald-300 hover:underline" onClick={() => setNav(type, pageParam, sort, "cards")}>
+            ← Discover
+          </button>
+          <h1 className="font-semibold tracking-widest uppercase">{type === "model" ? "Model forest" : "Dataset forest"}</h1>
+          <span className="text-slate-400">{sortedOfType.length} archives · {previewPublicCatalog ? "Public preview" : scope === "all" ? "All relays" : scope}</span>
+          {import.meta.env.DEV && <button className="underline" onClick={() => {
+            const next = new URLSearchParams(params);
+            if (previewPublicCatalog) next.delete("catalog");
+            else next.set("catalog", "public");
+            setParams(next);
+          }}>{previewPublicCatalog ? "Use configured relays" : "Preview public catalog"}</button>}
+          {feed.hasMore && <button className="ml-auto underline" disabled={feed.loadingOlder} onClick={() => void feed.loadOlder()}>
+            {feed.loadingOlder ? "Loading…" : "Load older archives"}
+          </button>}
+        </div>
+        {sortedOfType.length ? (
+          <Suspense fallback={<LoadingLine text="Loading 3D forest…" />}>
+            <CatalogTree rows={sortedOfType} />
+          </Suspense>
+        ) : (
+          <div className="m-auto">{error || (status === "connecting" ? "Loading archives…" : "No matching archives")}</div>
+        )}
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-5">
       {/* Hero Terminal Panel */}
@@ -358,7 +393,7 @@ export default function Discover() {
           <Segmented<ViewMode>
             ariaLabel="View mode"
             value={view}
-            onChange={setView}
+            onChange={v => setNav(type, pageParam, sort, v)}
             options={[
               {
                 value: "cards",
@@ -377,6 +412,10 @@ export default function Discover() {
                     Table
                   </>
                 ),
+              },
+              {
+                value: "tree",
+                label: <><Network className="w-3 h-3" aria-hidden="true" />3D Tree</>,
               },
             ]}
           />

@@ -426,6 +426,8 @@ function parseAll(events: Event[]): ParsedModelEvent[] {
 }
 
 export interface UseModelFeedOptions {
+  /** Explicit dev preview of the public list, isolated from relay and event caches. */
+  previewPublicCatalog?: boolean;
   /** narrow the REQ by a tag, e.g. { x: [infohashHex] } */
   tagFilter?: Record<string, string[]>;
   /** REQ limit per page (default FEED_PAGE_LIMIT) */
@@ -486,6 +488,26 @@ export function useModelFeed(
     let cancelled = false;
     setError(null);
     setHasMore(false);
+
+    if (import.meta.env.DEV && options.previewPublicCatalog) {
+      const controller = new AbortController();
+      setStatus("connecting");
+      setModels([]);
+      void fetch("https://nostrface.co/api/stats.json", {
+        signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer",
+      }).then(async res => {
+        if (!res.ok) throw new Error(`Catalog HTTP ${res.status}`);
+        const stats: HttpStats = await res.json();
+        if (controller.signal.aborted) return;
+        setModels(stats.archives.map(summaryToParsedModel));
+        setStatus("open");
+      }).catch(err => {
+        if (controller.signal.aborted) return;
+        setError(`Public catalog unavailable · ${err.message}`);
+        setStatus("error");
+      });
+      return () => controller.abort();
+    }
 
     const relays = loadRelays();
     const useEdge = canUseEdgeApi(relays);
@@ -673,7 +695,7 @@ export function useModelFeed(
       pool.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tagKey, limit]);
+  }, [tagKey, limit, options.previewPublicCatalog]);
 
   const loadOlder = async (): Promise<number> => {
     if (loadingOlder) return 0;

@@ -1,3 +1,4 @@
+import { useTreeOrbit } from "./useTreeOrbit";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { OrthographicCamera, Vector3 } from "three";
@@ -10,21 +11,30 @@ const stars = Array.from({ length: 320 }, (_, i) => (
     cy={Math.abs(Math.cos(i * 13)) * 1300 % 460} r={i % 8 ? .55 : 1} />
 ));
 
+// A sparse equatorial ring keeps the orbit visible even for a single vertical branch.
+const dust = Array.from({ length: 144 }, (_, i) => {
+  const angle = i * Math.PI / 72;
+  const radius = 213 + Math.sin(i * 31) * 7;
+  return new Vector3(radius * Math.cos(angle), 3 * Math.sin(i * 13), radius * Math.sin(angle));
+});
+
 export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
   const { branches, current } = useMemo(() => lineageTree(lineage), [lineage]);
+  const [paused, setPaused] = useState(false);
   const [hash, select] = useState<string | null>(null);
   const selected = branches.findIndex(b => (b.node?.model.infoHashHex ?? "external") === hash);
   const active = selected < 0 ? current : selected;
   const focus = branches[active];
   const viewport = useRef<SVGSVGElement>(null);
   const orbit = useRef<OrbitControls | null>(null);
+  const singleTier = branches.every(b => b.level === 0);
   const camera = useMemo(() => {
     const c = new OrthographicCamera(-300, 300, 230, -230, 1, 3000);
-    c.position.set(0, 230, 900);
+    c.position.set(0, singleTier ? 680 : 280, 900);
     c.lookAt(0, 0, 0);
     c.updateMatrixWorld();
     return c;
-  }, []);
+  }, [singleTier]);
   const [, redraw] = useState(0);
   useEffect(() => {
     const controls = new OrbitControls(camera, viewport.current!);
@@ -41,6 +51,8 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
     return () => controls.dispose();
   }, [camera]);
 
+  useTreeOrbit(orbit, paused, camera);
+
   // Spread each generation around a tilted ellipse. Offset rings so children
   // remain visible behind their parents when orbiting.
   const positions = useMemo(() => {
@@ -50,14 +62,15 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
       const angle = Math.PI * 2 * peers.indexOf(i) / peers.length + b.level * .37;
       const r = peers.length === 1 ? 0 : Math.min(226, 80 + peers.length * 22);
       const y = depth ? (0.5 - b.level / depth) * 260 : 0;
-      return new Vector3(Math.cos(angle) * r, y - (depth ? 0 : Math.sin(angle) * 110),
+      return new Vector3(Math.cos(angle) * r, y,
         Math.sin(angle) * r);
     });
   }, [branches]);
-  const points = positions.map(p => {
+  const project = (p: Vector3) => {
     const v = p.clone().project(camera);
     return { x: 300 + 300 * v.x, y: 230 - 230 * v.y, z: v.z };
-  });
+  };
+  const points = positions.map(project);
   const down = useRef<[number, number, number] | null>(null);
   let root = current;
   while (branches[root].parent >= 0) root = branches[root].parent;
@@ -67,9 +80,12 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
         {Object.entries(colors).map(([role, color]) => (
           <span key={role} style={{ color }}>● {role}</span>
         ))}
-        <button className="ml-auto underline" onClick={() => orbit.current?.reset()}>Reset view</button>
+        <button className="ml-auto underline motion-reduce:hidden" onClick={() => setPaused(!paused)}>
+          {paused ? "Resume motion" : "Pause motion"}
+        </button>
+        <button className="underline" onClick={() => orbit.current?.reset()}>Reset view</button>
       </div>
-      <svg ref={viewport} viewBox="0 0 600 460" className="mx-auto w-full max-w-[680px] cursor-grab active:cursor-grabbing"
+      <svg data-motion={paused ? "off" : "on"} ref={viewport} viewBox="0 0 600 460" className="mx-auto w-full max-w-[680px] cursor-grab active:cursor-grabbing"
         aria-label="Model family tree" onPointerDownCapture={e => {
           const index = (e.target as Element).closest("[data-index]")?.getAttribute("data-index");
           down.current = e.isPrimary && index != null ? [e.clientX, e.clientY, Number(index)] : null;
@@ -89,15 +105,30 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
         </defs>
         <rect width="600" height="460" fill="url(#lineage-halo)" />
         <g fill="#98dfeb" opacity=".45">{stars}</g>
+        <g fill="#79dfd8" pointerEvents="none">
+          {dust.map((p, i) => {
+            const { x, y } = project(p);
+            return <circle key={i} cx={x} cy={y} opacity={i % 9 ? .24 : .65} r={i % 9 ? .75 : 1.6} />;
+          })}
+        </g>
         {branches.map(({ parent }, i) => {
           if (parent < 0 && i === root) return null;
           const from = points[parent < 0 ? current : parent];
           const to = points[i];
           const mid = (from.y + to.y) / 2;
-          return <path key={i} fill="none" stroke={parent < 0 ? "#97b6c8" : "#61ebc0"}
-            strokeWidth={active === i || active === parent ? 2 : 1.2}
-            strokeDasharray={parent < 0 ? "3 6" : undefined}
-            d={`M${from.x},${from.y} C${from.x},${mid} ${to.x},${mid} ${to.x},${to.y}`} />;
+          const d = `M${from.x},${from.y} C${from.x},${mid} ${to.x},${mid} ${to.x},${to.y}`;
+          return (
+            <g key={i} fill="none">
+              <path stroke={parent < 0 ? "#97b6c8" : "#61ebc0"}
+                strokeWidth={active === i || active === parent ? 2 : 1.2}
+                strokeDasharray={parent < 0 ? "3 6" : undefined} d={d} />
+              {parent >= 0 && (
+                <path className="lineage-spark" d={d} pathLength="100" stroke="#ecfff8"
+                  strokeWidth="3" strokeLinecap="round" strokeDasharray="4 96"
+                  style={{ animationDelay: `${-i * .63}s` }} />
+              )}
+            </g>
+          );
         })}
         {points.map((_, i) => i).sort((a, b) => points[b].z - points[a].z).map(i => {
           const { node, id } = branches[i];
@@ -110,7 +141,7 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
               aria-label={id} aria-pressed={active === i} className="cursor-pointer"
               onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } }}>
               <title>{id}</title>
-              <circle r="22" fill={color} opacity=".08" />
+              <circle className={active === i ? "lineage-pulse" : undefined} r="22" fill={color} opacity=".08" />
               <circle r="14" fill={color} opacity=".2" />
               {active === i && <circle r="17" fill="none" stroke="white" />}
               <circle r={current === i ? 10 : 7} fill={color} />
