@@ -2,6 +2,7 @@
 import { ShieldCheck, ShieldAlert, Network, HelpCircle } from "lucide-react";
 import type { ModelType } from "@nostrface/core";
 import type { ModelHealth } from "../lib/health";
+import type { SocialRelation } from "../lib/socialGraph";
 
 const CLASS_STYLES: Record<string, { solid: string; outline: string; dot: string }> = {
   immortal: {
@@ -74,37 +75,80 @@ export function TypeBadge({ type }: { type: ModelType }) {
 export function TrustBadge({
   hashesPublished,
   followed,
+  relation,
 }: {
   hashesPublished: boolean;
-  followed: boolean;
+  followed?: boolean;
+  relation?: SocialRelation | null;
 }) {
-  if (followed && hashesPublished) {
+  const isOvermuted = Boolean(relation?.isOvermuted);
+  const isDirect = Boolean(
+    followed || relation?.isFollowed || (relation?.distance !== null && relation?.distance !== undefined && relation.distance <= 1),
+  );
+  const isSecondHop = !isDirect && relation?.distance === 2;
+
+  if (isOvermuted) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-danger/50 bg-danger-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger whitespace-nowrap"
+        title={relation?.description ?? "Publisher has more mutes than follows in the social graph"}
+      >
+        <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+        overmuted
+      </span>
+    );
+  }
+  if (isDirect && hashesPublished) {
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
-        title="Followed publisher + SHA-256 hashes published for every file"
+        title={`${relation?.description ?? "Followed publisher"} · SHA-256 hashes published for every file`}
       >
         <ShieldCheck className="w-3 h-3" aria-hidden="true" />
         verified
       </span>
     );
   }
-  if (followed) {
+  if (isDirect) {
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-info/50 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap"
-        title="Publisher is in your Web-of-Trust follow list"
+        title={relation?.description ?? "Publisher is in your Web-of-Trust follow list"}
       >
         <Network className="w-3 h-3" aria-hidden="true" />
         web-of-trust
       </span>
     );
   }
+  if (isSecondHop && hashesPublished) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-ok/45 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
+        title={`${relation?.description ?? "2nd degree in social graph"} · SHA-256 hashes published`}
+      >
+        <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+        wot · 2nd
+      </span>
+    );
+  }
+  if (isSecondHop) {
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded border border-info/45 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap"
+        title={relation?.description ?? "2nd degree in social graph"}
+      >
+        <Network className="w-3 h-3" aria-hidden="true" />
+        2nd deg
+      </span>
+    );
+  }
   if (hashesPublished) {
+    const graphNote =
+      relation && relation.distance !== null ? ` · ${relation.description}` : " (publisher not yet followed)";
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-ok/40 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
-        title="SHA-256 hashes published for every file (publisher not yet followed)"
+        title={`SHA-256 hashes published for every file${graphNote}`}
       >
         <ShieldCheck className="w-3 h-3" aria-hidden="true" />
         sha-256

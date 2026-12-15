@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
-import { loadMutes } from "../lib/store";
+import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { humanSize } from "../lib/format";
 
 export const OPEN_COMMAND_PALETTE_EVENT = "nostrface:open-palette";
@@ -132,7 +132,7 @@ export default function CommandPalette() {
 
   const { models } = useModelFeed();
   const { index } = useSwarmHealth();
-  const mutes = useMemo(() => new Set(loadMutes()), [open]);
+  const sg = useSocialGraph();
 
   // Close on route change
   useEffect(() => {
@@ -193,14 +193,15 @@ export default function CommandPalette() {
     const seen = new Set<string>();
     const out = [];
     for (const m of models) {
-      if (mutes.has(m.event.pubkey)) continue;
+      if (shouldHideAuthor(m.event.pubkey)) continue;
       const k = m.infoHashHex.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
       out.push({ m, health: resolveHealth(m, index) });
     }
     return out;
-  }, [open, models, index, mutes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, models, index, sg.version]);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (!open) return [];

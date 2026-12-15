@@ -3,10 +3,11 @@
  * the node version, and the event→magnet mapping used by the web client.
  */
 import { describe, it, expect } from "vitest";
-import { generateSecretKey } from "nostr-tools";
+import { finalizeEvent, generateSecretKey, type Event, type EventTemplate } from "nostr-tools";
 import { bencode as bencodeBrowser, BencodeDict, bytesToHex } from "../src/browser/bencode.js";
 import { bencode as bencodeNode, BencodeDict as BencodeDictNode } from "../src/bencode.js";
 import { sha256Hex, sha1Hex } from "../src/browser/crypto.js";
+import { RelayPool, type RelaySocket } from "../src/browser/relay.js";
 import {
   createInfoDict,
   computeInfoHashAsync,
@@ -130,5 +131,88 @@ describe("event → magnet mapping", () => {
     // bencoded dict starts with 'd' (0x64)
     expect(bytesToHex(metainfo).startsWith("64")).toBe(true);
     expect(createInfoDict({ name: "a.bin", files, pieceLength: 64 }).get("name")).toBe("a.bin");
+  });
+});
+
+describe("browser RelayPool.subscribe (live streaming)", () => {
+  it("streams verified events before and after EOSE, ignores forged sigs, and sends CLOSE", async () => {
+    const sk = generateSecretKey();
+    const sent: string[] = [];
+    let socket!: RelaySocket;
+
+    const pool = new RelayPool(["wss://mock.relay"], {
+      timeoutMs: 2000,
+      socketFactory: () => {
+        socket = {
+          send(data: string) {
+            sent.push(data);
+          },
+          close() {},
+        };
+        queueMicrotask(() => socket.onopen?.({}));
+        return socket;
+      },
+    });
+
+    await pool.connect();
+    const received: Event[] = [];
+    let eoseCount = 0;
+
+    const sub = pool.subscribe(
+      { kinds: [3], authors: ["a".repeat(64)] },
+      {
+        onEvent: (ev) => received.push(ev),
+        onAllEose: () => {
+          eoseCount += 1;
+        },
+      },
+    );
+
+    const req = JSON.parse(sent[0]);
+    expect(req[0]).toBe("REQ");
+    expect(req[1]).toBe(sub.subId);
+
+    const ev1 = finalizeEvent({ kind: 3, created_at: 100, tags: [], content: "" } as EventTemplate, sk);
+    const forged = JSON.parse(JSON.stringify({ ...ev1, content: "tampered" }));
+    const ev2 = finalizeEvent({ kind: 3, created_at: 200, tags: [["p", "b".repeat(64)]], content: "" } as EventTemplate, sk);
+
+    // History event + forged event + EOSE
+    socket.onmessage?.({ data: JSON.stringify(["EVENT", sub.subId, ev1]) });
+    socket.onmessage?.({ data: JSON.stringify(["EVENT", sub.subId, forged]) });
+    socket.onmessage?.({ data: JSON.stringify(["EOSE", sub.subId]) });
+
+    expect(received.map((e) => e.id)).toEqual([ev1.id]);
+    expect(eoseCount).toBe(1);
+
+    // Live update arriving AFTER EOSE must still be delivered (and duplicate ignored)
+    socket.onmessage?.({ data: JSON.stringify(["EVENT", sub.subId, ev1]) });
+    socket.onmessage?.({ data: JSON.stringify(["EVENT", sub.subId, ev2]) });
+    expect(received.map((e) => e.id)).toEqual([ev1.id, ev2.id]);
+
+    sub.close();
+    expect(JSON.parse(sent[sent.length - 1])).toEqual(["CLOSE", sub.subId]);
+    pool.close();
+  });
+
+  it("waits for healthy relays to connect even if another relay fails immediately", async () => {
+    const pool = new RelayPool(["wss://dead.relay", "wss://good.relay"], {
+      timeoutMs: 2000,
+      socketFactory: (url) => {
+        const sock: RelaySocket = {
+          send() {},
+          close() {},
+        };
+        if (url.includes("dead")) {
+          queueMicrotask(() => sock.onerror?.(new Error("ECONNREFUSED")));
+        } else {
+          setTimeout(() => sock.onopen?.({}), 25);
+        }
+        return sock;
+      },
+    });
+
+    await expect(pool.connect()).rejects.toThrow("ECONNREFUSED");
+    expect(pool.connectedRelays).toEqual(["wss://good.relay"]);
+    pool.close();
   });
 });

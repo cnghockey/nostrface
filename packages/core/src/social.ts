@@ -330,8 +330,12 @@ export type TrustLevel = "verified" | "followed" | "low-trust";
 
 export interface TrustAssessmentInput {
   event: Event;
-  /** is the publisher in the local follow list? */
+  /** is the publisher in the local follow list or direct social graph? */
   followed?: boolean;
+  /** social graph follow distance (0 = self, 1 = direct follow, 2 = friend-of-friend, ...) */
+  followDistance?: number | null;
+  /** is the publisher overmuted in the active social graph? */
+  overmuted?: boolean;
   /** do all files carry a published SHA-256 (hash-consistency signal)? */
   hashesPublished?: boolean;
   /** is a downloaded copy byte-verified against published hashes? */
@@ -342,6 +346,8 @@ export interface TrustAssessment {
   level: TrustLevel;
   signatureValid: boolean;
   followed: boolean;
+  followDistance?: number | null;
+  overmuted?: boolean;
   hashesPublished?: boolean;
   downloadVerified?: boolean;
   warnings: string[];
@@ -349,19 +355,23 @@ export interface TrustAssessment {
 
 /**
  * Classify a model event's trust:
- *  - "verified"   signature valid AND publisher followed (or hashes published)
- *  - "followed"   signature valid but publisher not followed
- *  - "low-trust"  invalid signature, missing published hashes, or a
- *                 download that failed verification against the published
- *                 hashes (hash mismatch)
+ *  - "verified"   signature valid AND publisher followed (not overmuted)
+ *  - "followed"   signature valid but publisher not directly followed (not overmuted)
+ *  - "low-trust"  invalid signature, missing published hashes, overmuted
+ *                 (unfollowed) publisher, or a download that failed
+ *                 verification against the published hashes (hash mismatch)
  */
 export function classifyTrust(input: TrustAssessmentInput): TrustAssessment {
   const signatureValid = verifySignedEvent(input.event);
   const followed = Boolean(input.followed);
+  const overmuted = Boolean(input.overmuted) && !followed;
   const warnings: string[] = [];
 
   if (!signatureValid) {
     warnings.push("signature invalid — do not trust this event");
+  }
+  if (overmuted) {
+    warnings.push("publisher has more mutes than follows in your social graph");
   }
   if (input.hashesPublished === false) {
     warnings.push("publisher did not publish SHA-256 hashes for all files");
@@ -371,7 +381,12 @@ export function classifyTrust(input: TrustAssessmentInput): TrustAssessment {
   }
 
   let level: TrustLevel;
-  if (!signatureValid || input.hashesPublished === false || input.downloadVerified === false) {
+  if (
+    !signatureValid ||
+    overmuted ||
+    input.hashesPublished === false ||
+    input.downloadVerified === false
+  ) {
     level = "low-trust";
   } else if (followed) {
     level = "verified";
@@ -382,6 +397,8 @@ export function classifyTrust(input: TrustAssessmentInput): TrustAssessment {
     level,
     signatureValid,
     followed,
+    followDistance: input.followDistance,
+    overmuted,
     hashesPublished: input.hashesPublished,
     downloadVerified: input.downloadVerified,
     warnings,

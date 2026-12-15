@@ -42,7 +42,7 @@ import {
 import { HEALTH_THRESHOLDS, type ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth, type ModelHealth } from "../lib/health";
-import { loadMutes } from "../lib/store";
+import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { downloadCommandFor, humanSize } from "../lib/format";
 import { Badge, Chip, LoadingLine } from "../components/ui";
 import { TypeBadge } from "../components/HealthBadge";
@@ -221,7 +221,7 @@ function supportsWebGL(): boolean {
 export default function Swarm3D() {
   const { models, status } = useModelFeed();
   const { index } = useSwarmHealth();
-  const [mutes] = useState<string[]>(() => loadMutes());
+  const sg = useSocialGraph();
 
   const [query, setQuery] = useState("");
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
@@ -257,11 +257,10 @@ export default function Swarm3D() {
 
   // Deduplicated catalog rows sorted by seeders desc, leechers desc, size desc
   const allRows = useMemo(() => {
-    const muteSet = new Set(mutes);
     const seen = new Set<string>();
     const out: { m: ParsedModelEvent; health: ModelHealth; bucket: Exclude<HealthFilter, "all"> }[] = [];
     for (const m of models) {
-      if (muteSet.has(m.event.pubkey)) continue;
+      if (shouldHideAuthor(m.event.pubkey)) continue;
       const h = m.infoHashHex.toLowerCase();
       if (seen.has(h)) continue;
       seen.add(h);
@@ -275,7 +274,8 @@ export default function Swarm3D() {
         b.m.totalSize - a.m.totalSize,
     );
     return out;
-  }, [models, index, mutes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, index, sg.version]);
 
   const counts = useMemo(() => {
     const c = { immortal: 0, vulnerable: 0, endangered: 0, webseed: 0, bytes: 0, seeders: 0, leechers: 0 };

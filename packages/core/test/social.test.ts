@@ -184,6 +184,30 @@ describe("classifyTrust", () => {
     expect(classifyTrust({ event: good, followed: true, hashesPublished: false }).level).toBe("low-trust");
     expect(classifyTrust({ event: good, followed: true, hashesPublished: true, downloadVerified: false }).level).toBe("low-trust");
   });
+
+  it("low-trust when unfollowed publisher is overmuted, but followed overrides overmute", () => {
+    const overmuted = classifyTrust({
+      event: good,
+      followed: false,
+      followDistance: 1000,
+      overmuted: true,
+      hashesPublished: true,
+    });
+    expect(overmuted.level).toBe("low-trust");
+    expect(overmuted.overmuted).toBe(true);
+    expect(overmuted.warnings.some((w) => /mutes than follows/i.test(w))).toBe(true);
+
+    const followedOverride = classifyTrust({
+      event: good,
+      followed: true,
+      followDistance: 1,
+      overmuted: true,
+      hashesPublished: true,
+    });
+    expect(followedOverride.level).toBe("verified");
+    expect(followedOverride.overmuted).toBe(false);
+    expect(followedOverride.warnings).toHaveLength(0);
+  });
 });
 
 describe("swarmStatsFor", () => {

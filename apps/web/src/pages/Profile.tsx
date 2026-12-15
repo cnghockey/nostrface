@@ -1,23 +1,28 @@
 /**
  * Publisher Profile (`/p/:id`) — Accepts npub1..., 64-hex pubkey, or a verified
  * @nostrface.co NIP-05 handle (e.g. `/p/nostrface`, `/p/indexer`, `/p/qwen`).
- * Displays kind:0 metadata, verified NIP-05 badge, 1-click WoT Follow / Mute,
- * Lightning Zap, aggregate swarm stats, and every kind:2003 archive signed by
- * this publisher.
+ * Displays kind:0 metadata, verified NIP-05 badge, nostr-social-graph distance
+ * badge, known followers ("Followed by N friends"), following/follower counts,
+ * 1-click WoT Follow / Mute, Lightning Zap, aggregate swarm stats, and every
+ * kind:2003 archive signed by this publisher.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { nip19 } from "nostr-tools";
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
+  Network,
   UserCheck,
   UserPlus,
+  Users,
   VolumeX,
   Zap,
 } from "lucide-react";
 import {
+  fetchProfileNames,
   fetchPublisherLightning,
   useModelFeed,
   useSwarmHealth,
@@ -25,14 +30,16 @@ import {
 } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import {
-  loadFollows,
-  loadMutes,
-  saveFollows,
-  saveMutes,
-} from "../lib/store";
-import { humanSize, toNpub, truncHex } from "../lib/format";
+  fetchProfileSocial,
+  getSocialRelation,
+  toggleLocalFollow,
+  toggleLocalMute,
+  useSocialGraph,
+} from "../lib/socialGraph";
+import { humanSize, toNpub, truncHex, truncPubkey } from "../lib/format";
 import { Badge, Button, LoadingLine, Panel } from "../components/ui";
 import ModelCard from "../components/ModelCard";
+import SocialDistanceBadge, { SocialDistanceTag } from "../components/SocialDistanceBadge";
 
 function decodeStaticPubkey(id: string): string | null {
   const clean = id.trim();
@@ -56,9 +63,9 @@ export default function Profile() {
   const [resolvingHandle, setResolvingHandle] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [profile, setProfile] = useState<PublisherLightning | null>(null);
+  const [friendNames, setFriendNames] = useState<Map<string, string>>(new Map());
   const [copied, setCopied] = useState(false);
-  const [follows, setFollows] = useState<string[]>(() => loadFollows());
-  const [mutes, setMutes] = useState<string[]>(() => loadMutes());
+  const sg = useSocialGraph();
 
   // Resolve npub / hex / @nostrface.co NIP-05 handle
   useEffect(() => {
@@ -106,7 +113,7 @@ export default function Profile() {
     };
   }, [id]);
 
-  // Fetch kind:0 profile + NIP-05 verification
+  // Fetch kind:0 profile + NIP-05 verification + live kind:3 social graph data
   useEffect(() => {
     if (!pubkey) {
       setProfile(null);
@@ -116,10 +123,34 @@ export default function Profile() {
     fetchPublisherLightning(pubkey).then((p) => {
       if (!cancelled) setProfile(p);
     });
+    void fetchProfileSocial(pubkey);
     return () => {
       cancelled = true;
     };
   }, [pubkey]);
+
+  const relation = useMemo(
+    () => (pubkey ? getSocialRelation(pubkey) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pubkey, sg.version],
+  );
+
+  // Resolve kind:0 names for known friends following this profile
+  const topFriendKey = relation ? relation.followedByFriends.slice(0, 8).join(",") : "";
+  useEffect(() => {
+    if (!topFriendKey) {
+      setFriendNames(new Map());
+      return;
+    }
+    let cancelled = false;
+    const keys = topFriendKey.split(",").filter(Boolean);
+    fetchProfileNames(keys).then((names) => {
+      if (!cancelled) setFriendNames(names);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [topFriendKey]);
 
   const { models, status } = useModelFeed();
   const { index } = useSwarmHealth();
@@ -155,21 +186,19 @@ export default function Profile() {
     return { modelsCount, datasetsCount, totalBytes, totalSeeders };
   }, [published]);
 
-  const isFollowed = pubkey ? follows.includes(pubkey) : false;
-  const isMuted = pubkey ? mutes.includes(pubkey) : false;
+  const isLocalFollowed = Boolean(relation?.isLocalFollow);
+  const isGraphFollowed = Boolean(relation?.isGraphFollow);
+  const isFollowed = Boolean(relation?.isFollowed);
+  const isMuted = Boolean(relation?.isMuted);
 
-  const toggleFollow = () => {
+  const onToggleFollow = () => {
     if (!pubkey) return;
-    const next = isFollowed ? follows.filter((p) => p !== pubkey) : [...follows, pubkey];
-    saveFollows(next);
-    setFollows(next);
+    toggleLocalFollow(pubkey);
   };
 
-  const toggleMute = () => {
+  const onToggleMute = () => {
     if (!pubkey) return;
-    const next = isMuted ? mutes.filter((p) => p !== pubkey) : [...mutes, pubkey];
-    saveMutes(next);
-    setMutes(next);
+    toggleLocalMute(pubkey);
   };
 
   const npub = pubkey ? toNpub(pubkey) : "";
@@ -241,13 +270,14 @@ export default function Profile() {
                 <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
                   {displayTitle}
                 </h1>
+                {relation && <SocialDistanceBadge relation={relation} size={20} />}
                 {profile?.nip05Verified && profile.nip05Display && (
                   <Badge tone="verified" className="normal-case tracking-normal">
                     <Check className="w-3 h-3" aria-hidden="true" />
                     {profile.nip05Display}
                   </Badge>
                 )}
-                {isFollowed && <Badge tone="wot">WoT Followed</Badge>}
+                {relation && <SocialDistanceTag relation={relation} />}
               </div>
 
               <div className="flex items-center gap-2 flex-wrap font-mono text-xs">
@@ -296,16 +326,25 @@ export default function Profile() {
 
           <div className="flex items-center gap-2 flex-wrap">
             <Button
-              variant={isFollowed ? "secondary" : "primary"}
+              variant={isLocalFollowed || isGraphFollowed ? "secondary" : "primary"}
               size="sm"
-              onClick={toggleFollow}
+              onClick={onToggleFollow}
+              title={
+                isGraphFollowed && !isLocalFollowed
+                  ? "Already followed via your Nostr kind:3 list — click to also pin locally"
+                  : undefined
+              }
             >
-              {isFollowed ? (
+              {isLocalFollowed || isGraphFollowed ? (
                 <UserCheck className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
               ) : (
                 <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              {isFollowed ? "Following (WoT)" : "Follow in WoT"}
+              {isLocalFollowed
+                ? "Following"
+                : isGraphFollowed
+                  ? "Following (Nostr)"
+                  : "Follow"}
             </Button>
             {profile?.lud16 && (
               <a
@@ -327,12 +366,75 @@ export default function Profile() {
               Notes on ROS
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
             </a>
-            <Button variant={isMuted ? "danger" : "ghost"} size="sm" onClick={toggleMute}>
+            <Button variant={isMuted ? "danger" : "ghost"} size="sm" onClick={onToggleMute}>
               <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
               {isMuted ? "Muted" : "Mute"}
             </Button>
           </div>
         </div>
+
+        {/* Overmuted warning banner */}
+        {relation?.isOvermuted && (
+          <div className="rounded border border-warn/50 bg-warn-tint px-3.5 py-2.5 flex items-start gap-2.5 font-mono text-xs text-warn">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              More mutes than follows in the active social graph ({relation.mutedByFriendsCount} mutes by network).
+              Archives from overmuted accounts are hidden in Discover &amp; Search unless you explicitly follow them.
+            </span>
+          </div>
+        )}
+
+        {/* Nostr Social Graph Context Bar */}
+        {relation && (
+          <div className="rounded border border-edge bg-panel-subtle px-4 py-3 space-y-2.5 font-mono text-xs">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2 text-ink">
+                <Network className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span className="font-semibold">{relation.description}</span>
+                <span className="text-ink-faint">
+                  · {relation.rootedAtViewer ? "your social graph" : "public discovery graph"}
+                </span>
+              </div>
+              <div className="flex items-center gap-4 text-[11px] text-ink-dim tabular-nums">
+                <span>
+                  <strong className="text-ink">{relation.followingCount.toLocaleString()}</strong> following
+                </span>
+                <span>
+                  <strong className="text-ink">{relation.followerCount.toLocaleString()}</strong> known followers
+                </span>
+                {relation.mutedByFriendsCount > 0 && (
+                  <span className="text-warn">
+                    <strong>{relation.mutedByFriendsCount}</strong> network mutes
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {relation.followedByFriendsCount > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px] pt-1 border-t border-edge/70">
+                <span className="inline-flex items-center gap-1 text-ink-faint mr-1">
+                  <Users className="w-3 h-3" aria-hidden="true" />
+                  Followed by:
+                </span>
+                {relation.followedByFriends.slice(0, 8).map((friendPk) => (
+                  <Link
+                    key={friendPk}
+                    to={`/p/${toNpub(friendPk)}`}
+                    className="rounded border border-edge bg-panel px-2 py-0.5 text-ink-dim hover:border-primary hover:text-primary transition-colors"
+                    title={toNpub(friendPk)}
+                  >
+                    {friendNames.get(friendPk) ?? truncPubkey(friendPk)}
+                  </Link>
+                ))}
+                {relation.followedByFriendsCount > 8 && (
+                  <span className="text-ink-faint">
+                    +{(relation.followedByFriendsCount - 8).toLocaleString()} more
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Publisher Stats Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-edge font-mono">
@@ -390,6 +492,7 @@ export default function Profile() {
                 m={m}
                 health={health}
                 followed={isFollowed}
+                relation={relation}
               />
             ))}
           </div>

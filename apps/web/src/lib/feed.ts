@@ -34,9 +34,10 @@ import {
   type ReportInput,
   type PublishResult,
 } from "@nostrface/core";
-import { loadFollows, loadRelays } from "./store";
+import { loadRelays } from "./store";
 import { buildHealthIndex, EMPTY_HEALTH_INDEX, type HealthIndex } from "./health";
 import { cacheGet, cacheSet } from "./cache";
+import { observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
 
 /** Compact edge-cached catalog summary (/api/stats.json, ~200 KB gzipped) for
  *  Discover / Search / Swarm / Profile list views. Single-model detail pages always
@@ -723,7 +724,7 @@ export function useSwarmHealth(): UseSwarmHealthResult {
   const [events, setEvents] = useState<Event[]>([]);
   const [statsHealth, setStatsHealth] = useState<HttpStats | null>(null);
   const [status, setStatus] = useState<FeedStatus>("connecting");
-  const [follows] = useState<string[]>(() => loadFollows());
+  const { trustedAuthorities } = useSocialGraph();
 
   useEffect(() => {
     let cancelled = false;
@@ -821,12 +822,12 @@ export function useSwarmHealth(): UseSwarmHealthResult {
 
   const index = useMemo(() => {
     const base = statsHealth
-      ? buildHealthIndexFromStats(statsHealth, follows)
+      ? buildHealthIndexFromStats(statsHealth, trustedAuthorities)
       : EMPTY_HEALTH_INDEX;
     const wsDelta =
-      events.length > 0 ? buildHealthIndex(events, follows) : EMPTY_HEALTH_INDEX;
+      events.length > 0 ? buildHealthIndex(events, trustedAuthorities) : EMPTY_HEALTH_INDEX;
     return mergeHealthIndexes(base, wsDelta);
-  }, [statsHealth, events, follows]);
+  }, [statsHealth, events, trustedAuthorities]);
   return { index, status };
 }
 
@@ -881,7 +882,7 @@ export async function publishSeedingStatus(
   return publishEvent(await signTemplate(template));
 }
 
-/** Publish a signed kind-1984 NIP-56 report. */
+/** Publish a signed kind-1984 NIP-56 report and ingest it into the local social graph. */
 export async function publishReport(input: ReportInput): Promise<PublishResult> {
   const template: EventTemplate = {
     kind: REPORT_EVENT_KIND,
@@ -889,7 +890,9 @@ export async function publishReport(input: ReportInput): Promise<PublishResult> 
     tags: buildReportTags(input),
     content: "",
   };
-  return publishEvent(await signTemplate(template));
+  const signed = await signTemplate(template);
+  observeSocialGraphEvent(signed);
+  return publishEvent(signed);
 }
 
 // ---------------------------------------------------------------------------
@@ -1072,7 +1075,11 @@ export async function fetchPublisherLightning(
   if (profileCache.has(key)) return profileCache.get(key) ?? null;
 
   const relays = loadRelays();
-  const pool = new RelayPool(relays, { timeoutMs: 4000 });
+  const socialRelays =
+    typeof window !== "undefined" && window.location.hostname.endsWith(".onion")
+      ? relays
+      : [...new Set([...relays, "wss://relay.damus.io", "wss://relay.primal.net"])];
+  const pool = new RelayPool(socialRelays, { timeoutMs: 4000 });
   try {
     await pool.connect();
   } catch {
@@ -1117,4 +1124,78 @@ export async function fetchPublisherLightning(
   } catch {
     return null;
   }
+}
+
+/** Batch-resolve display names (kind 0) for up to 24 pubkeys (used for "Followed by" chips). */
+export async function fetchProfileNames(
+  pubkeys: string[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const missing: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of pubkeys) {
+    const pk = raw.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(pk) || seen.has(pk)) continue;
+    seen.add(pk);
+    if (profileCache.has(pk)) {
+      const cached = profileCache.get(pk);
+      const label = cached?.displayName || cached?.name;
+      if (label) result.set(pk, label);
+    } else if (missing.length < 24) {
+      missing.push(pk);
+    }
+  }
+
+  if (missing.length === 0) return result;
+
+  const relays = loadRelays();
+  const socialRelays =
+    typeof window !== "undefined" && window.location.hostname.endsWith(".onion")
+      ? relays
+      : [...new Set([...relays, "wss://relay.damus.io", "wss://relay.primal.net"])];
+  const pool = new RelayPool(socialRelays, { timeoutMs: 4500 });
+  try {
+    try {
+      await pool.connect();
+    } catch {
+      /* partial */
+    }
+    if (pool.connectedRelays.length === 0) return result;
+    const events = await pool.query({ kinds: [0], authors: missing, limit: missing.length * 2 });
+    const latestByAuthor = new Map<string, Event>();
+    for (const ev of events) {
+      const pk = ev.pubkey.toLowerCase();
+      const prev = latestByAuthor.get(pk);
+      if (!prev || ev.created_at > prev.created_at) latestByAuthor.set(pk, ev);
+    }
+    for (const [pk, ev] of latestByAuthor) {
+      try {
+        const parsed = JSON.parse(ev.content);
+        const name = typeof parsed.name === "string" ? parsed.name.trim() : null;
+        const displayName =
+          typeof parsed.display_name === "string" ? parsed.display_name.trim() : null;
+        const label = displayName || name;
+        if (label) result.set(pk, label);
+        if (!profileCache.has(pk)) {
+          profileCache.set(pk, {
+            lud16: typeof parsed.lud16 === "string" ? parsed.lud16 : null,
+            name,
+            displayName,
+            about: typeof parsed.about === "string" ? parsed.about : null,
+            website: typeof parsed.website === "string" ? parsed.website : null,
+            nip05: typeof parsed.nip05 === "string" ? parsed.nip05.trim() : null,
+            nip05Display: null,
+            nip05Verified: false,
+            picture: typeof parsed.picture === "string" ? parsed.picture : null,
+          });
+        }
+      } catch {
+        /* malformed kind:0 JSON */
+      }
+    }
+  } finally {
+    pool.close();
+  }
+  return result;
 }

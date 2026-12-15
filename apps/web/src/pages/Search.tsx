@@ -1,26 +1,33 @@
 /**
  * Search — OpenWeights v2 Terminal Archive.
  * Left sidebar facets with checkboxes + disjunctive counts (collapsible on mobile),
- * terminal search bar, removable active filter chips, Cards | Table toggle, sort,
- * and client-side + relay `until` cursor pagination. All state lives in the URL.
+ * nostr-social-graph WoT distance filter, terminal search bar, removable active
+ * filter chips, Cards | Table toggle, sort, and client-side + relay pagination.
  */
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { LayoutGrid, SlidersHorizontal, Table2, X } from "lucide-react";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
-import { loadFollows, loadMutes } from "../lib/store";
 import { resolveHealth } from "../lib/health";
+import {
+  getSocialRelation,
+  shouldHideAuthor,
+  useSocialGraph,
+  type SocialRelation,
+} from "../lib/socialGraph";
 import {
   FORMAT_FACETS,
   HEALTH_FACETS,
   SIZE_BUCKETS,
   SORTS,
+  WOT_FACETS,
   applyFacets,
   baseRows,
   facetCounts,
   paginate,
   readFacetState,
   textScore,
+  wotCounts,
   writeFacetState,
   type FacetState,
   type FacetType,
@@ -36,6 +43,7 @@ import Pager from "../components/Pager";
 type ViewMode = "table" | "cards";
 
 const SIZE_LABELS = Object.fromEntries(SIZE_BUCKETS.map((b) => [b.value, b.label]));
+const WOT_LABELS = Object.fromEntries(WOT_FACETS.map((w) => [w.value, w.label]));
 
 const HEALTH_TONE: Record<string, string> = {
   immortal: "text-ok",
@@ -50,9 +58,7 @@ export default function Search() {
   const feed = useModelFeed();
   const { models, status, error } = feed;
   const { index } = useSwarmHealth();
-  const [mutes] = useState<string[]>(() => loadMutes());
-  const [follows] = useState<string[]>(() => loadFollows());
-  const followSet = useMemo(() => new Set(follows), [follows]);
+  const sg = useSocialGraph();
   const [view, setView] = useState<ViewMode>("table");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -62,12 +68,31 @@ export default function Search() {
     setParams(writeFacetState(next), { replace: true });
   };
 
+  const relationByPubkey = useMemo(() => {
+    const map = new Map<string, SocialRelation>();
+    for (const m of models) {
+      const pk = m.event.pubkey.toLowerCase();
+      if (!pk || map.has(pk)) continue;
+      map.set(pk, getSocialRelation(pk));
+    }
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, sg.version]);
+
   const rows: Row[] = useMemo(() => {
-    const muteSet = new Set(mutes);
-    return models
-      .filter((m) => !muteSet.has(m.event.pubkey))
-      .map((m) => ({ m, health: resolveHealth(m, index) }));
-  }, [models, mutes, index]);
+    const out: Row[] = [];
+    for (const m of models) {
+      const pk = m.event.pubkey.toLowerCase();
+      if (pk && shouldHideAuthor(pk)) continue;
+      out.push({
+        m,
+        health: resolveHealth(m, index),
+        social: pk ? relationByPubkey.get(pk) : undefined,
+      });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, index, relationByPubkey, sg.version]);
 
   const typeCounts = useMemo(() => {
     const c = { all: 0, model: 0, dataset: 0 };
@@ -78,6 +103,8 @@ export default function Search() {
     }
     return c;
   }, [rows, s.q]);
+
+  const wotFacetCounts = useMemo(() => wotCounts(rows, s), [rows, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const results = useMemo(() => applyFacets(rows, s), [rows, params]); // eslint-disable-line react-hooks/exhaustive-deps
   const { slice, pages, page } = paginate(results, s.per, s.page);
@@ -112,11 +139,21 @@ export default function Search() {
     ...s.quant.map((v) => ({ key: "quant" as const, value: v, label: v })),
   ];
 
-  const hasActiveFilters = activeChips.length > 0 || s.type !== "all";
-  const activeFilterCount = activeChips.length + (s.type !== "all" ? 1 : 0);
+  const hasActiveFilters = activeChips.length > 0 || s.type !== "all" || s.wot !== "all";
+  const activeFilterCount =
+    activeChips.length + (s.type !== "all" ? 1 : 0) + (s.wot !== "all" ? 1 : 0);
 
   const clearAll = () =>
-    update({ type: "all", format: [], size: [], license: [], health: [], arch: [], quant: [] });
+    update({
+      type: "all",
+      wot: "all",
+      format: [],
+      size: [],
+      license: [],
+      health: [],
+      arch: [],
+      quant: [],
+    });
 
   const [advanceFrom, setAdvanceFrom] = useState<number | null>(null);
   useEffect(() => {
@@ -219,6 +256,46 @@ export default function Search() {
                     <span className="text-[11px] text-ink-faint tabular-nums">
                       {count}
                       {feed.hasMore && !s.q.trim() ? "+" : ""}
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+
+            {/* Social Graph (Web-of-Trust follow distance) */}
+            <fieldset className="space-y-1.5 border-b border-edge pb-4">
+              <legend
+                className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint mb-2"
+                title="Filter publishers by follow distance in your Nostr Social Graph"
+              >
+                Social Graph
+              </legend>
+              {WOT_FACETS.map((opt) => {
+                const checked = s.wot === opt.value;
+                const count = wotFacetCounts[opt.value];
+                return (
+                  <label
+                    key={opt.value}
+                    className="flex items-center justify-between gap-2 py-1 px-1.5 rounded hover:bg-panel-elevated/70 cursor-pointer font-mono text-xs"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="radio"
+                        name="wot-scope"
+                        checked={checked}
+                        onChange={() => update({ wot: opt.value })}
+                        className="accent-primary shrink-0"
+                      />
+                      <span
+                        className={`truncate ${count === 0 && !checked ? "opacity-50" : ""} ${
+                          checked ? "text-ink font-semibold" : "text-ink-dim"
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                    </span>
+                    <span className="text-[11px] text-ink-faint tabular-nums shrink-0">
+                      {count}
                     </span>
                   </label>
                 );
@@ -330,6 +407,17 @@ export default function Search() {
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
+              {s.wot !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => update({ wot: "all" })}
+                  className="inline-flex items-center gap-1 rounded border border-info/50 bg-info-tint px-2 py-0.5 font-mono text-[11px] font-semibold text-info hover:bg-info hover:text-on-primary transition-colors cursor-pointer"
+                  title="Remove Social Graph filter"
+                >
+                  {WOT_LABELS[s.wot] ?? s.wot}
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
               {activeChips.map((chip) => (
                 <button
                   key={`${chip.key}:${chip.value}`}
@@ -427,7 +515,7 @@ export default function Search() {
 
           {slice.length > 0 &&
             (view === "table" ? (
-              <ArchiveTable rows={slice} follows={followSet} label="Search results" />
+              <ArchiveTable rows={slice} label="Search results" />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {slice.map((r) => (
@@ -435,7 +523,8 @@ export default function Search() {
                     key={r.m.event.id}
                     m={r.m}
                     health={r.health}
-                    followed={followSet.has(r.m.event.pubkey)}
+                    followed={Boolean(r.social?.isFollowed)}
+                    relation={r.social}
                   />
                 ))}
               </div>

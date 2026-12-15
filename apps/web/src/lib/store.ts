@@ -1,12 +1,13 @@
 /**
- * Persisted client settings (localStorage): relay pool + web-of-trust follow
- * list. All persistence is local-only — no telemetry, no remote state
- * (PRD §5.2 Settings, §8 privacy).
+ * Persisted client settings (localStorage): relay pool, web-of-trust follow
+ * list, mute list, and nostr-social-graph preferences. All persistence is
+ * local-only — no telemetry, no remote state (PRD §5.2 Settings, §8 privacy).
  */
 
 const RELAYS_KEY = "openweights:relays";
 const FOLLOWS_KEY = "openweights:follows";
 const MUTES_KEY = "openweights:mutes";
+const SOCIAL_GRAPH_SETTINGS_KEY = "openweights:socialGraph";
 
 export const ONION_HOSTNAME =
   "nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion";
@@ -15,7 +16,7 @@ export const ONION_RELAY_URL = `ws://${ONION_HOSTNAME}/relay`;
 export const ONION_RELAY2_URL =
   "ws://nfrelayts5ygocgfl3ndw7xehmh2mvpnqab7v4pfvtkssn7dyr4ptcqd.onion";
 
-function isOnionOrigin(): boolean {
+export function isOnionOrigin(): boolean {
   return typeof window !== "undefined" && window.location.hostname.endsWith(".onion");
 }
 
@@ -32,12 +33,52 @@ export const DEFAULT_FOLLOWS = import.meta.env.DEV
   ? []
   : ["abab7fb1838a7aa61cedb1398107651aba219b79c5835eb0c70b58a676d46742"];
 
+export interface SocialGraphSettings {
+  /** Optional custom perspective pubkey (64-hex). Null = auto (NIP-07 or public discovery root). */
+  customRoot: string | null;
+  /** Allow fetching a fresh signed Hashtree social graph snapshot on cold start (clearnet only). */
+  publicGraphSnapshot: boolean;
+  /** Allow bounded NIP-77 catch-up & live kind-3/10000/1984 reads from public social relays (clearnet only). */
+  relayGraphSync: boolean;
+  /** Hide unfollowed authors marked overmuted by the social graph. */
+  hideOvermuted: boolean;
+}
+
+export function defaultSocialGraphSettings(): SocialGraphSettings {
+  const onion = isOnionOrigin();
+  return {
+    customRoot: null,
+    publicGraphSnapshot: !onion,
+    relayGraphSync: !onion,
+    hideOvermuted: true,
+  };
+}
+
 function ls(): Storage | null {
   try {
     return globalThis.localStorage ?? null;
   } catch {
     return null;
   }
+}
+
+function emitWindowEvent(name: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(name));
+  }
+}
+
+function normalizePubkeyList(items: unknown[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== "string") continue;
+    const hex = raw.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hex) || seen.has(hex)) continue;
+    seen.add(hex);
+    out.push(hex);
+  }
+  return out;
 }
 
 export function loadRelays(): string[] {
@@ -55,12 +96,13 @@ export function loadRelays(): string[] {
 }
 
 export const RELAYS_CHANGED_EVENT = "ow:relays-changed";
+export const FOLLOWS_CHANGED_EVENT = "ow:follows-changed";
+export const MUTES_CHANGED_EVENT = "ow:mutes-changed";
+export const SOCIAL_GRAPH_SETTINGS_CHANGED_EVENT = "ow:social-graph-settings-changed";
 
 export function saveRelays(relays: string[]): void {
   ls()?.setItem(RELAYS_KEY, JSON.stringify(relays));
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(RELAYS_CHANGED_EVENT));
-  }
+  emitWindowEvent(RELAYS_CHANGED_EVENT);
 }
 
 export function loadFollows(): string[] {
@@ -68,7 +110,7 @@ export function loadFollows(): string[] {
   if (raw === null || raw === undefined) return [...DEFAULT_FOLLOWS];
   try {
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter((p) => typeof p === "string");
+    if (Array.isArray(parsed)) return normalizePubkeyList(parsed);
   } catch {
     /* corrupted → default */
   }
@@ -76,7 +118,9 @@ export function loadFollows(): string[] {
 }
 
 export function saveFollows(follows: string[]): void {
-  ls()?.setItem(FOLLOWS_KEY, JSON.stringify(follows));
+  const clean = normalizePubkeyList(follows);
+  ls()?.setItem(FOLLOWS_KEY, JSON.stringify(clean));
+  emitWindowEvent(FOLLOWS_CHANGED_EVENT);
 }
 
 export function loadMutes(): string[] {
@@ -84,7 +128,7 @@ export function loadMutes(): string[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter((p) => typeof p === "string");
+    if (Array.isArray(parsed)) return normalizePubkeyList(parsed);
   } catch {
     /* corrupted → empty */
   }
@@ -92,7 +136,65 @@ export function loadMutes(): string[] {
 }
 
 export function saveMutes(mutes: string[]): void {
-  ls()?.setItem(MUTES_KEY, JSON.stringify(mutes));
+  const clean = normalizePubkeyList(mutes);
+  ls()?.setItem(MUTES_KEY, JSON.stringify(clean));
+  emitWindowEvent(MUTES_CHANGED_EVENT);
+}
+
+export function loadSocialGraphSettings(): SocialGraphSettings {
+  const defaults = defaultSocialGraphSettings();
+  const raw = ls()?.getItem(SOCIAL_GRAPH_SETTINGS_KEY);
+  if (!raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw) as Partial<SocialGraphSettings>;
+    const customRoot =
+      typeof parsed.customRoot === "string" && /^[0-9a-f]{64}$/i.test(parsed.customRoot.trim())
+        ? parsed.customRoot.trim().toLowerCase()
+        : null;
+    const onion = isOnionOrigin();
+    return {
+      customRoot,
+      publicGraphSnapshot: onion
+        ? false
+        : typeof parsed.publicGraphSnapshot === "boolean"
+          ? parsed.publicGraphSnapshot
+          : defaults.publicGraphSnapshot,
+      relayGraphSync: onion
+        ? false
+        : typeof parsed.relayGraphSync === "boolean"
+          ? parsed.relayGraphSync
+          : defaults.relayGraphSync,
+      hideOvermuted:
+        typeof parsed.hideOvermuted === "boolean"
+          ? parsed.hideOvermuted
+          : defaults.hideOvermuted,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveSocialGraphSettings(
+  patch: Partial<SocialGraphSettings>,
+): SocialGraphSettings {
+  const current = loadSocialGraphSettings();
+  const onion = isOnionOrigin();
+  const next: SocialGraphSettings = {
+    customRoot:
+      patch.customRoot === undefined
+        ? current.customRoot
+        : patch.customRoot && /^[0-9a-f]{64}$/i.test(patch.customRoot.trim())
+          ? patch.customRoot.trim().toLowerCase()
+          : null,
+    publicGraphSnapshot: onion
+      ? false
+      : patch.publicGraphSnapshot ?? current.publicGraphSnapshot,
+    relayGraphSync: onion ? false : patch.relayGraphSync ?? current.relayGraphSync,
+    hideOvermuted: patch.hideOvermuted ?? current.hideOvermuted,
+  };
+  ls()?.setItem(SOCIAL_GRAPH_SETTINGS_KEY, JSON.stringify(next));
+  emitWindowEvent(SOCIAL_GRAPH_SETTINGS_CHANGED_EVENT);
+  return next;
 }
 
 /** Probe relay WS reachability + round-trip open latency in ms. */

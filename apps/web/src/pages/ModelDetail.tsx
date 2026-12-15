@@ -20,6 +20,8 @@ import {
   ShieldCheck,
   Terminal,
   Upload,
+  UserCheck,
+  UserPlus,
   VolumeX,
 } from "lucide-react";
 import {
@@ -44,7 +46,13 @@ import {
   fetchPublisherLightning,
   type PublisherLightning,
 } from "../lib/feed";
-import { loadFollows, loadMutes, saveMutes } from "../lib/store";
+import {
+  getSocialRelation,
+  shouldHideAuthor,
+  toggleLocalFollow,
+  toggleLocalMute,
+  useSocialGraph,
+} from "../lib/socialGraph";
 import { magnetFor } from "../components/ModelCard";
 import {
   AsciiHealthBar,
@@ -58,6 +66,7 @@ import {
   Tabs,
 } from "../components/ui";
 import { HealthBadge, TrustBadge, TypeBadge } from "../components/HealthBadge";
+import SocialDistanceBadge from "../components/SocialDistanceBadge";
 import {
   CodeFileViewer,
   ModelCardViewer,
@@ -173,8 +182,11 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     if (best) setResolved(best);
   }, [models, resolved, routeType]);
 
-  const follows = loadFollows();
-  const followed = resolved ? follows.includes(resolved.event.pubkey) : false;
+  const sg = useSocialGraph();
+  const [showHiddenComments, setShowHiddenComments] = useState(false);
+
+  const publisherRelation = resolved ? getSocialRelation(resolved.event.pubkey) : null;
+  const followed = Boolean(publisherRelation?.isFollowed);
   const hashesPublished = resolved
     ? resolved.files.length > 0 && resolved.files.every((f) => Boolean(f.sha256))
     : false;
@@ -182,9 +194,12 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     ? classifyTrust({
         event: resolved.event,
         followed,
+        followDistance: publisherRelation?.distance,
+        overmuted: publisherRelation?.isOvermuted,
         hashesPublished,
       })
     : null;
+  void sg.version;
 
   const { comments } = useComments(resolved?.event.id ?? "");
   const { statuses } = useSeedingStatus(resolved?.infoHashHex ?? "");
@@ -273,13 +288,12 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const mutePublisher = () => {
     if (!resolved) return;
     const pk = resolved.event.pubkey;
-    const mutes = loadMutes();
-    if (!mutes.includes(pk)) {
-      saveMutes([...mutes, pk]);
-      setActionMsg(`publisher muted (${mutes.length + 1} total)`);
-    } else {
-      setActionMsg("publisher already muted");
-    }
+    const nowMuted = toggleLocalMute(pk);
+    setActionMsg(nowMuted ? "publisher muted locally" : "publisher unmuted");
+  };
+  const followPublisher = () => {
+    if (!resolved) return;
+    toggleLocalFollow(resolved.event.pubkey);
   };
 
   const copy = async (label: string, value: string) => {
@@ -375,7 +389,11 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               {m.title}
             </h1>
             <TypeBadge type={m.type} />
-            <TrustBadge hashesPublished={hashesPublished} followed={followed} />
+            <TrustBadge
+              hashesPublished={hashesPublished}
+              followed={followed}
+              relation={publisherRelation}
+            />
             {trust?.signatureValid ? (
               <Badge tone="verified">
                 <ShieldCheck className="w-3 h-3" aria-hidden="true" />
@@ -436,9 +454,43 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 Profile →
               </Link>
             )}
-            <span className={followed ? "text-ok" : "text-ink-faint"}>
-              · {followed ? "WoT: Followed publisher" : "Not in follow list"}
+            {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={16} />}
+            <span
+              className={
+                publisherRelation?.isOvermuted || publisherRelation?.isMuted
+                  ? "text-warn"
+                  : publisherRelation?.distance !== null &&
+                      publisherRelation?.distance !== undefined &&
+                      publisherRelation.distance <= 1
+                    ? "text-ok"
+                    : publisherRelation?.distance === 2
+                      ? "text-info"
+                      : "text-ink-faint"
+              }
+            >
+              · {publisherRelation ? publisherRelation.description : "Outside loaded social graph"}
             </span>
+            <button
+              type="button"
+              onClick={followPublisher}
+              className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel-subtle px-2 py-0.5 text-[11px] text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
+              title={
+                publisherRelation?.isLocalFollow
+                  ? "Remove from local Web-of-Trust follows"
+                  : "Follow publisher in Web-of-Trust"
+              }
+            >
+              {publisherRelation?.isLocalFollow || publisherRelation?.isGraphFollow ? (
+                <UserCheck className="w-3 h-3 text-ok" aria-hidden="true" />
+              ) : (
+                <UserPlus className="w-3 h-3" aria-hidden="true" />
+              )}
+              {publisherRelation?.isLocalFollow
+                ? "Following"
+                : publisherRelation?.isGraphFollow
+                  ? "Following (Nostr)"
+                  : "Follow"}
+            </button>
             {trust && trust.warnings.length > 0 && (
               <span className="text-warn">· {trust.warnings.join(" · ")}</span>
             )}
@@ -1147,24 +1199,59 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               {postMsg && <p className="font-mono text-xs text-ok">{postMsg}</p>}
               {comments.length === 0 ? (
                 <p className="font-mono text-xs text-ink-dim">No kind-2004 comments on this artifact yet.</p>
-              ) : (
-                <ul className="space-y-3">
-                  {comments.map((c) => (
-                    <li
-                      key={c.event.id}
-                      className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                        <span className="text-primary" title={toNpub(c.event.pubkey)}>
-                          {truncPubkey(c.event.pubkey)}
+              ) : (() => {
+                const visibleComments = comments.filter((c) => !shouldHideAuthor(c.event.pubkey));
+                const hiddenCount = comments.length - visibleComments.length;
+                const shown = showHiddenComments ? comments : visibleComments;
+                return (
+                  <div className="space-y-3">
+                    {hiddenCount > 0 && (
+                      <div className="flex items-center justify-between gap-2 rounded border border-edge bg-panel-subtle px-3 py-2 font-mono text-[11px] text-ink-dim">
+                        <span>
+                          {hiddenCount} comment{hiddenCount === 1 ? "" : "s"} hidden by mute / overmute filter
                         </span>
-                        <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowHiddenComments((v) => !v)}
+                          className="text-primary hover:underline cursor-pointer"
+                        >
+                          {showHiddenComments ? "Hide" : "Show"}
+                        </button>
                       </div>
-                      <p className="text-sm text-ink whitespace-pre-wrap">{c.content}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                    )}
+                    {shown.length === 0 ? (
+                      <p className="font-mono text-xs text-ink-dim">
+                        All comments on this artifact are currently filtered by your social graph mute settings.
+                      </p>
+                    ) : (
+                      <ul className="space-y-3">
+                        {shown.map((c) => {
+                          const cRel = getSocialRelation(c.event.pubkey);
+                          return (
+                            <li
+                              key={c.event.id}
+                              className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                                <Link
+                                  to={`/p/${toNpub(c.event.pubkey)}`}
+                                  className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                                  title={`${toNpub(c.event.pubkey)} · ${cRel.description}`}
+                                >
+                                  <SocialDistanceBadge relation={cRel} size={13} />
+                                  <span>{truncPubkey(c.event.pubkey)}</span>
+                                </Link>
+                                <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
+                              </div>
+                              <p className="text-sm text-ink whitespace-pre-wrap">{c.content}</p>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1185,29 +1272,37 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 </p>
               ) : (
                 <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5">
-                  {statuses.map((s) => (
-                    <li
-                      key={s.event.id}
-                      className="py-2.5 flex items-center justify-between gap-2 font-mono text-xs"
-                    >
-                      <span className="inline-flex items-center gap-2 flex-wrap">
-                        <span className="text-ok font-semibold">▲ SEEDING</span>
-                        <span className="text-ink-dim" title={toNpub(s.event.pubkey)}>
-                          {truncPubkey(s.event.pubkey)}
+                  {statuses.map((s) => {
+                    const sRel = getSocialRelation(s.event.pubkey);
+                    return (
+                      <li
+                        key={s.event.id}
+                        className="py-2.5 flex items-center justify-between gap-2 font-mono text-xs"
+                      >
+                        <span className="inline-flex items-center gap-2 flex-wrap">
+                          <span className="text-ok font-semibold">▲ SEEDING</span>
+                          <Link
+                            to={`/p/${toNpub(s.event.pubkey)}`}
+                            className="inline-flex items-center gap-1.5 text-ink-dim hover:text-primary transition-colors"
+                            title={`${toNpub(s.event.pubkey)} · ${sRel.description}`}
+                          >
+                            <SocialDistanceBadge relation={sRel} size={13} />
+                            <span>{truncPubkey(s.event.pubkey)}</span>
+                          </Link>
+                          {s.slices && s.slices.length > 0 ? (
+                            s.slices.map((sid) => (
+                              <Badge key={sid} tone="info">
+                                {sid}
+                              </Badge>
+                            ))
+                          ) : (
+                            <Badge tone="verified">FULL</Badge>
+                          )}
                         </span>
-                        {s.slices && s.slices.length > 0 ? (
-                          s.slices.map((sid) => (
-                            <Badge key={sid} tone="info">
-                              {sid}
-                            </Badge>
-                          ))
-                        ) : (
-                          <Badge tone="verified">FULL</Badge>
-                        )}
-                      </span>
-                      <span className="text-ink-faint">{relativeTime(s.event.created_at)}</span>
-                    </li>
-                  ))}
+                        <span className="text-ink-faint">{relativeTime(s.event.created_at)}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -1228,7 +1323,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   ))}
                   <Button variant="danger" size="sm" onClick={mutePublisher}>
                     <VolumeX className="w-3 h-3" aria-hidden="true" />
-                    Mute publisher
+                    {publisherRelation?.isMuted ? "Unmute publisher" : "Mute publisher"}
                   </Button>
                 </div>
                 {actionMsg && <p className="font-mono text-xs text-primary">{actionMsg}</p>}
@@ -1454,24 +1549,36 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 OPEN →
               </button>
             </div>
-            {comments.length === 0 ? (
+            {comments.filter((c) => !shouldHideAuthor(c.event.pubkey)).length === 0 ? (
               <p className="font-mono text-[11px] text-ink-faint">
                 No comments yet — post a signed review in the Comments tab.
               </p>
             ) : (
               <ul className="space-y-2">
-                {comments.slice(0, 3).map((c) => (
-                  <li
-                    key={c.event.id}
-                    className="rounded border border-edge bg-panel-subtle p-2.5 space-y-1"
-                  >
-                    <div className="flex items-center justify-between font-mono text-[10px]">
-                      <span className="text-primary">{truncPubkey(c.event.pubkey)}</span>
-                      <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
-                    </div>
-                    <p className="text-xs text-ink whitespace-pre-wrap line-clamp-3">{c.content}</p>
-                  </li>
-                ))}
+                {comments
+                  .filter((c) => !shouldHideAuthor(c.event.pubkey))
+                  .slice(0, 3)
+                  .map((c) => {
+                    const cRel = getSocialRelation(c.event.pubkey);
+                    return (
+                      <li
+                        key={c.event.id}
+                        className="rounded border border-edge bg-panel-subtle p-2.5 space-y-1"
+                      >
+                        <div className="flex items-center justify-between font-mono text-[10px]">
+                          <Link
+                            to={`/p/${toNpub(c.event.pubkey)}`}
+                            className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                          >
+                            <SocialDistanceBadge relation={cRel} size={12} />
+                            <span>{truncPubkey(c.event.pubkey)}</span>
+                          </Link>
+                          <span className="text-ink-faint">{relativeTime(c.event.created_at)}</span>
+                        </div>
+                        <p className="text-xs text-ink whitespace-pre-wrap line-clamp-3">{c.content}</p>
+                      </li>
+                    );
+                  })}
               </ul>
             )}
           </Panel>
