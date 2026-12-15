@@ -124,16 +124,22 @@ function loadSecretKey() {
 }
 
 // ---------------------------------------------------------------------------
-// Canonical Packing v1 helpers (OpenFace / BEP-52 hybrid bit-identical spec)
+// Packing Standard v1.1 helpers (converged PirateFace + OpenFace + NostrFace
+// BEP-52 hybrid bit-identical spec: pirateface_cli/docs/PACKING_SPEC.md v1.1)
 // ---------------------------------------------------------------------------
 export function canonicalPieceLength(totalBytes) {
-  const MiB = 1024 * 1024;
-  const GiB = 1024 * MiB;
-  if (totalBytes <= 64 * MiB) return 256 * 1024;
-  if (totalBytes <= 512 * MiB) return 1 * MiB;
-  if (totalBytes <= 4 * GiB) return 4 * MiB;
-  if (totalBytes <= 32 * GiB) return 8 * MiB;
-  return 16 * MiB;
+  const MIN_EXP = 18; // 256 KiB
+  const MAX_EXP = 26; // 64 MiB
+  const TARGET_PIECES = 2000;
+  const MAX_PIECES = 57_000;
+  let exp = MIN_EXP;
+  while (exp < MAX_EXP && totalBytes / 2 ** exp > TARGET_PIECES) {
+    exp += 1;
+  }
+  while (totalBytes / 2 ** exp > MAX_PIECES && exp < MAX_EXP + 2) {
+    exp += 1;
+  }
+  return 2 ** exp;
 }
 
 export function sanitizeSubsetLabel(subset) {
@@ -162,25 +168,21 @@ export function archiveModelId(repoId, subpath) {
   return cleanSub ? `${repoId}--${cleanSub}` : repoId;
 }
 
+// Packing Standard v1.1 unified file exclusion rule (drops all dotfiles/dotdirs
+// including .gitattributes & .git/, __pycache__/, id_rsa, private keys, temp files).
+const V11_EXCLUDE_RE = /(^|\/)(\.|__pycache__\/|id_rsa)|\.(pem|key|incomplete|lock|part)$/;
+
 export function shouldExcludePath(normPath) {
   const clean = String(normPath || "").replace(/^\/+/, "");
-  if (
-    clean === ".git" || clean.startsWith(".git/") ||
-    clean === ".huggingface" || clean.startsWith(".huggingface/") ||
-    clean === ".no_exist" || clean.startsWith(".no_exist/")
-  ) {
-    return true;
-  }
+  if (!clean) return true;
+  if (V11_EXCLUDE_RE.test(clean)) return true;
   const idx = clean.lastIndexOf("/");
   const base = idx >= 0 ? clean.slice(idx + 1) : clean;
-  if (base === ".DS_Store" || base === "Thumbs.db" || base === "openface.manifest.v1.json") {
+  if (base === "Thumbs.db" || base === "openface.manifest.v1.json") {
     return true;
   }
   return (
     base.endsWith(".tmp") ||
-    base.endsWith(".part") ||
-    base.endsWith(".incomplete") ||
-    base.endsWith(".lock") ||
     base.endsWith(".metadata") ||
     base.endsWith(".openface.torrent")
   );
@@ -339,13 +341,21 @@ async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
   };
 }
 
-function assembleInfoHashes({ name, pieceLength, fileResults, forceMultiFile = true }) {
+function assembleInfoHashes({
+  name,
+  pieceLength,
+  fileResults,
+  forceMultiFile = true,
+  indexedPad = true,
+}) {
   const fileTree = new BencodeDict();
   const v1PiecesList = [];
   const isSingleFile = !forceMultiFile && fileResults.length === 1;
   const v1Files = [];
 
-  for (const r of fileResults) {
+  for (let i = 0; i < fileResults.length; i++) {
+    const r = fileResults[i];
+    const fileIdx1 = i + 1;
     v1PiecesList.push(Buffer.from(r.v1PiecesHex, "hex"));
 
     const leaf = new BencodeDict();
@@ -373,7 +383,7 @@ function assembleInfoHashes({ name, pieceLength, fileResults, forceMultiFile = t
         const pf = new BencodeDict();
         pf.set("attr", "p");
         pf.set("length", r.pad);
-        pf.set("path", [".pad", String(r.pad)]);
+        pf.set("path", indexedPad ? [".pad", `${fileIdx1}-${r.pad}`] : [".pad", String(r.pad)]);
         v1Files.push(pf);
       }
     }
@@ -486,6 +496,7 @@ async function runSelfTest() {
       pieceLength: pl,
       fileResults: streamed,
       forceMultiFile: true,
+      indexedPad: false,
     });
     if (actual.infoHashV1 !== vec.expectedV1 || actual.infoHashV2 !== vec.expectedV2) {
       throw new Error(
@@ -495,6 +506,67 @@ async function runSelfTest() {
     vectorSummary[vec.id] = { v1: actual.infoHashV1, v2: actual.infoHashV2 };
     lastStreamed = streamed;
     lastActual = actual;
+  }
+
+  // 1b. Official Packing Standard v1.1 conformance test vector
+  //     (pirateface/pirateface_cli#417 + openface-ai/openface#12)
+  const v11Files = [
+    { path: "a.txt", bytes: Buffer.from("hello") },
+    { path: "a/b", bytes: Buffer.alloc(16385, 0x78) }, // "x" * 16385
+  ].sort((a, b) => compareTorrentPaths(a.path, b.path));
+  const v11Total = v11Files.reduce((s, f) => s + f.bytes.length, 0);
+  const v11Pl = canonicalPieceLength(v11Total);
+  if (v11Pl !== 262144) throw new Error(`SELF-TEST FAIL (v1.1 pieceLength ${v11Pl} != 262144)`);
+  const v11Streamed = [];
+  for (const f of v11Files) {
+    async function* chunks() {
+      yield f.bytes;
+    }
+    v11Streamed.push({
+      path: f.path,
+      ...(await hashSingleFileStream(chunks(), v11Pl, v11Files.length > 1)),
+    });
+  }
+  const v11Actual = assembleInfoHashes({
+    name: canonicalRepoName("unsloth/Qwen4-35B-A3B-GGUF", "3ef64303abd0e81681d257437fc35d1ab0d49519"),
+    pieceLength: v11Pl,
+    fileResults: v11Streamed,
+    forceMultiFile: true,
+    indexedPad: true,
+  });
+  if (
+    v11Actual.infoBytes.length !== 477 ||
+    v11Actual.infoHashV1 !== "74315edc8eadb7c1473b4d10134190175f932a36" ||
+    v11Actual.infoHashV2 !== "d0ec013e7d72f63c5e181f81e1d0defffdb2a0343fb1d72621c678af412d0815"
+  ) {
+    throw new Error(
+      `SELF-TEST FAIL (v1.1 vector: len=${v11Actual.infoBytes.length} v1=${v11Actual.infoHashV1} v2=${v11Actual.infoHashV2})`,
+    );
+  }
+  // Verify v1.1 piece length curve boundaries and dotfile/secret exclusions
+  const pieceChecks = [
+    [524_288_000, 262_144],
+    [524_288_001, 524_288],
+    [67_108_864_000, 33_554_432],
+    [510 * 1024 ** 3, 67_108_864],
+    [4000 * 1024 ** 3, 134_217_728],
+    [8000 * 1024 ** 3, 268_435_456],
+  ];
+  for (const [bytes, want] of pieceChecks) {
+    if (canonicalPieceLength(bytes) !== want) {
+      throw new Error(`SELF-TEST FAIL (v1.1 pieceLength(${bytes})=${canonicalPieceLength(bytes)} != ${want})`);
+    }
+  }
+  if (
+    !shouldExcludePath(".gitattributes") ||
+    !shouldExcludePath("sub/.env") ||
+    !shouldExcludePath("a/__pycache__/x.pyc") ||
+    !shouldExcludePath("keys/id_rsa") ||
+    !shouldExcludePath("tls/server.pem") ||
+    shouldExcludePath("config.json") ||
+    shouldExcludePath("model-00001-of-00048.safetensors")
+  ) {
+    throw new Error("SELF-TEST FAIL (v1.1 shouldExcludePath mismatch)");
   }
 
   // 2. Single-file canonical multi-file parity with createHybridTorrent({ forceMultiFile: true, padLastFile: false })
@@ -627,7 +699,13 @@ async function runSelfTest() {
   console.log(
     JSON.stringify({
       selfTest: "PASS",
-      canonicalVectors: vectorSummary,
+      packingStandard: "v1.1",
+      v11Vector: {
+        bytes: v11Actual.infoBytes.length,
+        v1: v11Actual.infoHashV1,
+        v2: v11Actual.infoHashV2,
+      },
+      canonicalVectorsV10: vectorSummary,
       single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
       hashCache: "PASS",
       subset: "PASS",
@@ -1197,18 +1275,16 @@ async function processJob(job, sk, lane) {
   job.filesTotal = files.length;
   job.bytesTotal = totalBytes;
 
-  // Canonical Packing v1 (bit-identical infohash_v1 + infohash_v2 with OpenFace Spec v1):
+  // Packing Standard v1.1 (bit-identical btih + btmh across PirateFace + OpenFace + NostrFace):
   //   - name: <org>--<repo>[--<subset>]@<commit_12>
-  //   - piece length: canonicalPieceLength(totalBytes)
-  //   - BEP-47 .pad only on non-empty files with a later non-empty file (no trailing pad)
+  //   - piece length: target-2000 power-of-2 curve (256 KiB .. 256 MiB, max 57k pieces)
+  //   - BEP-47 indexed `.pad/<n>-<pad>` on every real file (including last) when files.length > 1
+  //   - unified dotfile/secret excludes (drops .gitattributes, dotfiles, __pycache__, keys)
   //   - always multi-file layout (`info.files` + `file tree`)
   const pieceLength = canonicalPieceLength(totalBytes);
   const name = canonicalSubsetName(hfRepoId, subpath, commitSha);
   const hfPathPrefix = type === "dataset" ? `datasets/${hfRepoId}` : hfRepoId;
-  let lastNonEmptyIdx = -1;
-  for (let i = 0; i < files.length; i++) {
-    if (files[i].size > 0) lastNonEmptyIdx = i;
-  }
+  const padAllFiles = files.length > 1;
 
   const results = new Array(files.length);
   let nextIdx = 0;
@@ -1234,7 +1310,7 @@ async function processJob(job, sk, lane) {
       if (idx >= files.length) return;
       const f = files[idx];
       job.currentFile = f.path;
-      const padToBoundary = idx < lastNonEmptyIdx;
+      const padToBoundary = padAllFiles;
 
       // Fast path: content-addressed LFS SHA-256 hash cache (0 bytes downloaded!)
       const cached = readHashCache(f.lfsSha256, f.size, pieceLength, padToBoundary);
@@ -1269,6 +1345,7 @@ async function processJob(job, sk, lane) {
     pieceLength,
     fileResults: results,
     forceMultiFile: true,
+    indexedPad: true,
   });
 
   const bep19WebSeed = `https://nostrface.co/ws/${type}/${hfRepoId}/${commitSha}/`;
