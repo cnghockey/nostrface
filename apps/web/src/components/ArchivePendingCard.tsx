@@ -33,6 +33,7 @@ interface QueueJob {
   filesDone: number;
   bytesTotal: number;
   bytesDone: number;
+  cachedBytes?: number;
   currentFile: string | null;
   mbPerSec: number;
   infoHash: string | null;
@@ -212,6 +213,7 @@ export default function ArchivePendingCard({
                   <span className="tabular-nums">
                     {humanSize(job.bytesDone)} / {humanSize(job.bytesTotal)} ({pct.toFixed(1)}%) ·{" "}
                     {job.filesDone}/{job.filesTotal} files
+                    {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
                   </span>
                   {job.currentFile && (
                     <span className="text-ink-faint break-all">{job.currentFile}</span>

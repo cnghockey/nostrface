@@ -37,6 +37,7 @@ interface ArchiveJob {
   filesDone: number;
   bytesTotal: number;
   bytesDone: number;
+  cachedBytes?: number;
   currentFile: string | null;
   mbPerSec: number;
   createdAt: number;
@@ -377,6 +378,7 @@ export default function Archive() {
                     <span className="tabular-nums">
                       {humanSize(job.bytesDone)} / {humanSize(job.bytesTotal)} ({pct.toFixed(1)}
                       %) · {job.filesDone}/{job.filesTotal} files
+                      {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
                     </span>
                     {job.currentFile && (
                       <span className="text-ink-faint break-all">{job.currentFile}</span>
@@ -481,6 +483,7 @@ export default function Archive() {
                       <div className="font-mono text-[11px] text-ink-faint">
                         {job.type} @ {job.commitSha.slice(0, 12)} · {job.filesTotal} files ·{" "}
                         {humanSize(job.bytesTotal)} · {relativeTime(job.completedAt)}
+                        {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
                       </div>
                       {!ok && job.error && (
                         <div className="font-mono text-[11px] text-danger break-words pt-0.5">

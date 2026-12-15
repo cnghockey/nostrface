@@ -225,18 +225,53 @@ function readHashCache(expectedSha256, totalSize, pieceLength, padToBoundary, ca
     ) {
       return null;
     }
-    return {
-      length: entry.length,
-      sha256: entry.sha256,
-      piecesRoot: entry.piecesRoot,
-      v1PiecesHex: padToBoundary ? entry.v1PiecesPaddedHex : entry.v1PiecesUnpaddedHex,
-      v1PiecesPaddedHex: entry.v1PiecesPaddedHex,
-      v1PiecesUnpaddedHex: entry.v1PiecesUnpaddedHex,
-      pad: padToBoundary ? padLength(entry.length, pieceLength) : 0,
-      cached: true,
-    };
+    return reusedHash(entry, pieceLength, padToBoundary);
   } catch {
     return null;
+  }
+}
+
+function reusedHash(entry, pieceLength, padded) {
+  return {
+    length: entry.length,
+    sha256: entry.sha256,
+    piecesRoot: entry.piecesRoot,
+    v1PiecesHex: padded ? entry.v1PiecesPaddedHex : entry.v1PiecesUnpaddedHex,
+    v1PiecesPaddedHex: entry.v1PiecesPaddedHex,
+    v1PiecesUnpaddedHex: entry.v1PiecesUnpaddedHex,
+    pad: padded ? padLength(entry.length, pieceLength) : 0,
+    cached: true,
+  };
+}
+
+// Share only verified results. Each caller keeps its own path and padding policy.
+const pendingHashes = new Map();
+async function hashShard(file, pieceLength, padded, download, cacheDir = HASH_CACHE_DIR) {
+  const { lfsSha256, size } = file;
+  if (!HEX64_RE.test(lfsSha256) || size <= 0) return download();
+  const key = `${lfsSha256}:${size}:${pieceLength}`;
+  while (pendingHashes.has(key)) {
+    try {
+      return reusedHash(await pendingHashes.get(key), pieceLength, padded);
+    } catch {
+      // A different repo's URL may have failed. Retry with our own source.
+    }
+  }
+  // Another lane may have completed this shard since the initial cache scan.
+  const hit = readHashCache(lfsSha256, size, pieceLength, padded, cacheDir);
+  if (hit) return hit;
+  const task = download().then((result) => {
+    if (result.sha256 !== lfsSha256 || result.length !== size) {
+      throw new Error("Shard verification failed");
+    }
+    writeHashCache(result, pieceLength, cacheDir);
+    return result;
+  });
+  pendingHashes.set(key, task);
+  try {
+    return await task;
+  } finally {
+    pendingHashes.delete(key);
   }
 }
 
@@ -680,6 +715,31 @@ async function runSelfTest() {
       hitPadded.v1PiecesHex === hitUnpadded.v1PiecesHex
     ) {
       throw new Error("SELF-TEST FAIL (content-addressed hash cache padded/unpadded mismatch)");
+    }
+
+    const shard = { lfsSha256: freshUnpadded.sha256, size: sampleBuf.length };
+    let downloads = 0;
+    const download = async () => {
+      downloads++;
+      return freshUnpadded;
+    };
+    const cold = path.join(tmpCache, "cold");
+    const [first, shared] = await Promise.all([
+      hashShard(shard, samplePl, false, download, cold),
+      hashShard(shard, samplePl, true, download, cold),
+    ]);
+    const warm = await hashShard(shard, samplePl, false, download, cold);
+    if (downloads !== 1 || first.cached || !shared.cached || !warm.cached ||
+        shared.v1PiecesHex !== freshPadded.v1PiecesHex || shared.pad !== freshPadded.pad ||
+        warm.v1PiecesHex !== freshUnpadded.v1PiecesHex) {
+      throw new Error("SELF-TEST FAIL (concurrent shard reuse)");
+    }
+    const [failed, retry] = await Promise.allSettled([
+      hashShard(shard, samplePl, false, async () => ({ ...freshUnpadded, sha256: "0".repeat(64) }), ""),
+      hashShard(shard, samplePl, false, download, ""),
+    ]);
+    if (failed.status !== "rejected" || retry.status !== "fulfilled" || downloads !== 2 || pendingHashes.size) {
+      throw new Error("SELF-TEST FAIL (failed shard fallback)");
     }
   } finally {
     rmSync(tmpCache, { recursive: true, force: true });
@@ -1437,37 +1497,37 @@ async function processJob(job, sk, lane) {
     }
   };
 
+  function recordResult(idx, result) {
+    const file = files[idx];
+    results[idx] = { path: file.path, ...result };
+    job.filesDone += 1;
+    if (result.cached) {
+      job.cachedFiles += 1;
+      job.cachedBytes += file.size;
+      job.bytesDone += file.size;
+    }
+  }
+
+  // Credit all known shards immediately, preserving canonical file order.
+  const missing = [];
+  for (const [idx, file] of files.entries()) {
+    const hit = readHashCache(file.lfsSha256, file.size, pieceLength, padAllFiles);
+    if (hit) recordResult(idx, hit);
+    else missing.push(idx);
+  }
+  if (job.cachedFiles) saveState();
+
   const worker = async () => {
-    while (true) {
-      const idx = nextIdx++;
-      if (idx >= files.length) return;
+    while (nextIdx < missing.length) {
+      const idx = missing[nextIdx++];
       const f = files[idx];
       job.currentFile = f.path;
-      const padToBoundary = padAllFiles;
-
-      // Fast path: content-addressed LFS SHA-256 hash cache (0 bytes downloaded!)
-      const cached = readHashCache(f.lfsSha256, f.size, pieceLength, padToBoundary);
-      if (cached) {
-        results[idx] = { path: f.path, ...cached };
-        job.filesDone += 1;
-        job.cachedFiles += 1;
-        job.cachedBytes += f.size;
-        job.bytesDone += f.size;
-        if (Date.now() - lastProgressSave > 5000) {
-          lastProgressSave = Date.now();
-          saveState();
-        }
-        continue;
-      }
-
       const encPath = f.path.split("/").map(encodeURIComponent).join("/");
       const url = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/${encPath}`;
-      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, padToBoundary, onBytes);
-      if (f.lfsSha256 && r.sha256 === f.lfsSha256) {
-        writeHashCache(r, pieceLength);
-      }
-      results[idx] = { path: f.path, ...r };
-      job.filesDone += 1;
+      const result = await hashShard(f, pieceLength, padAllFiles, () =>
+        streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, padAllFiles, onBytes),
+      );
+      recordResult(idx, result);
     }
   };
 
