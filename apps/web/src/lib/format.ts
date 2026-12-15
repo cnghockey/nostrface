@@ -5,14 +5,14 @@ import type { ParsedModelEvent } from "@nostrface/core";
 export function humanSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let v = bytes;
   let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && u < units.length - 1) {
+    v /= 1000;
     u += 1;
   }
-  return `${v >= 100 || u === 0 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+  return `${u === 0 || (v >= 100 && u < 4) ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
 }
 
 export function truncHex(hex: string, head = 8, tail = 6): string {

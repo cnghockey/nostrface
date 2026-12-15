@@ -320,11 +320,11 @@ function humanSize(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let v = bytes;
   let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && u < units.length - 1) {
+    v /= 1000;
     u++;
   }
-  return `${v >= 100 || u === 0 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+  return `${u === 0 || (v >= 100 && u < 4) ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
 }
 
 function edgeCache(): Cache | null {
