@@ -4,6 +4,24 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
+## 2026-12-15 (Wave 2) — Community PRs (WoT, NIP-57 Zaps, `spill.rs`), Canonical Packing v1, Subfolder Archiving & Nsite Mirror
+
+### 1. Community PRs Merged & Live (`e3ff324`)
+- **Web of Trust + Publisher Avatars (`#2`, `#3`, `#4` by `@mmalmi` / Martti Malmi):** Integrated `nostr-social-graph` v4.4.2 across `@nostrface/core`, `@nostrface/web`, and `@nostrface/cli` with offline-verified bootstrap snapshots, live `kind:3` follow / `kind:10000` mute sync, strict Tor `.onion` isolation, batched `kind:0` publisher `[Avatar] Name [Checkmark]` chips (Iris `coolName` fallback + 5×5 SVG identicons on `.onion`), and decluttered cards/tables.
+- **NIP-57 Lightning Zaps + BEP-52 Fix (`#6`, `#7` by `@cnghockey` / Sats4AI):** Real NIP-57 publisher zaps on model pages (`ZapButton` + `zap.ts`) with WebLN, client-side `uqr` SVG QR codes, NIP-07 + anonymous one-time key `["anon"]` zaps, strict `bolt11` invoice amount checks, verified `kind:9735` receipt tallies, and deduplicated BEP-52 `piece layers` keys fixing libtorrent 2.1.3 strict validation.
+- **Optional `spill.rs` Rust BitTorrent Engine (`#1` by `@yuvadm` / Yuval Adam):** Added `--engine spill` / `NF_ENGINE=spill` backend talking to a `spill` daemon over Unix socket for native BEP-52 v2 + hybrid dual-`xt` swarms without Node native addons.
+
+### 2. Canonical Packing v1, LFS Shard Hash Cache & Subfolder Archiving (`9b4d82c`, `c090191`)
+- **Unified Global Swarm (Canonical Packing v1):** Aligned `scripts/hf-archiver.mjs` bit-for-bit with OpenFace Spec v1 (`<org>--<repo>[--<subset>]@<commit_12>`, deterministic piece-length schedule, no trailing `.pad` on last non-empty file, always multi-file `info.files`, canonical exclusions), verified against all 4 normative vectors from `openface-ai/openface/spec/test_vectors.json` — one unified BitTorrent swarm across NostrFace and OpenFace.
+- **Content-Addressed LFS SHA-256 Shard Hash Cache:** Single-pass streaming computes and caches both padded & unpadded v1 SHA-1 piece lists + BEP-52 Merkle roots keyed by `<sha256>_<pieceLength>` (zero weight bytes stored), turning variant models, commit bumps, and mid-job restarts into instant 0-byte cache hits.
+- **Subfolder / Subset Archiving (`/tree/<rev>/<subpath>`):** Paste any HF subfolder URL into `https://nostrface.co/archive` (e.g. single-quant GGUF folders from 1+ TB multi-quant repos) to archive just that subfolder with `CanonicalSubsetName` and full `/ws/` BEP-19 + flat HF WebSeed support.
+
+### 3. Security & Censorship-Resistant Hosting (`#10`, Nsite)
+- Enabled **GitHub Private Vulnerability Reporting** across `nostrface/nostrface`, `nostrface/nf-rs`, and `nostrface/nf-go` and updated `/.well-known/security.txt`.
+- Added **Nsite (`nsyte`)** static frontend compatibility (`canUseEdgeApi()` scoped to `nostrface.co`, cross-origin `/api/archive/*` on clearnet Nsites) for a 3rd DNS-free Blossom + Nostr mirror alongside `nostrface.co` and `.onion`.
+
+---
+
 ## 2026-12-15 — Zero-Disk Archiver, Trending Auto-Archiver, 12× Parallel CLI & Flagship Homepage
 
 ### 1. Public Zero-Disk Hugging Face Archiver + Trending Auto-Archiver (`c51542b`)

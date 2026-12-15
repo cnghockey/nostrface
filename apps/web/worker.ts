@@ -599,6 +599,7 @@ function handleBep19WebSeed(request: Request, pathname: string): Response | null
       firstLow === `${orgLow}--${repoLow}` ||
       firstLow === `${orgLow}-${repoLow}` ||
       firstLow === `${orgLow}_${repoLow}` ||
+      firstLow.startsWith(`${orgLow}--${repoLow}--`) ||
       firstLow.startsWith(`${orgLow}--${repoLow}@`) ||
       firstLow.startsWith(`${repoLow}@`));
   const relSegs = looksLikeTorrentName ? decodedTail.slice(1) : decodedTail;

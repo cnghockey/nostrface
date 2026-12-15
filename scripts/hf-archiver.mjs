@@ -136,10 +136,30 @@ export function canonicalPieceLength(totalBytes) {
   return 16 * MiB;
 }
 
-export function canonicalRepoName(repoId, revision) {
-  const safeRepo = String(repoId || "").replace(/^\/+|\/+$/g, "").replace(/\//g, "--");
+export function sanitizeSubsetLabel(subset) {
+  const s = String(subset || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!s) return "";
+  return s
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function canonicalSubsetName(repoId, subpath, revision) {
+  let safeRepo = String(repoId || "").replace(/^\/+|\/+$/g, "").replace(/\//g, "--");
+  const cleanSub = sanitizeSubsetLabel(subpath);
+  if (cleanSub) safeRepo = `${safeRepo}--${cleanSub}`;
   const rev = String(revision || "").trim().slice(0, 12);
   return rev ? `${safeRepo}@${rev}` : safeRepo;
+}
+
+export function canonicalRepoName(repoId, revision) {
+  return canonicalSubsetName(repoId, "", revision);
+}
+
+export function archiveModelId(repoId, subpath) {
+  const cleanSub = sanitizeSubsetLabel(subpath);
+  return cleanSub ? `${repoId}--${cleanSub}` : repoId;
 }
 
 export function shouldExcludePath(normPath) {
@@ -588,12 +608,29 @@ async function runSelfTest() {
     rmSync(tmpCache, { recursive: true, force: true });
   }
 
+  // 5. Subfolder / subset URL parsing & CanonicalSubsetName check
+  const subParsed = parseHfInput(
+    "https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/tree/main/unsloth/UD-Q8_K_XL",
+  );
+  if (
+    subParsed.repoId !== "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF" ||
+    subParsed.revision !== "main" ||
+    subParsed.subpath !== "unsloth/UD-Q8_K_XL" ||
+    canonicalSubsetName(subParsed.repoId, subParsed.subpath, "abcdef1234567890") !==
+      "huihui-ai--Huihui-Qwen4-35B-A3B-abliterated-GGUF--unsloth-UD-Q8_K_XL@abcdef123456" ||
+    archiveModelId(subParsed.repoId, subParsed.subpath) !==
+      "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF--unsloth-UD-Q8_K_XL"
+  ) {
+    throw new Error("SELF-TEST FAIL (subfolder parsing / CanonicalSubsetName mismatch)");
+  }
+
   console.log(
     JSON.stringify({
       selfTest: "PASS",
       canonicalVectors: vectorSummary,
       single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
       hashCache: "PASS",
+      subset: "PASS",
       eventId: signed.id,
     }),
   );
@@ -604,14 +641,28 @@ async function runSelfTest() {
 // ---------------------------------------------------------------------------
 const SAFE_SEG = /^[A-Za-z0-9._-]+$/;
 const SAFE_REV = /^[A-Za-z0-9._/-]+$/;
+const SAFE_SUBPATH_SEG = /^[A-Za-z0-9._@+ -]+$/;
 
-export function parseHfInput(rawInput, explicitType, explicitRevision) {
+function normalizeSubpath(raw) {
+  const clean = String(raw || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!clean) return "";
+  const segs = clean.split("/").filter(Boolean);
+  for (const seg of segs) {
+    if (seg === "." || seg === ".." || !SAFE_SUBPATH_SEG.test(seg)) {
+      throw new Error(`Invalid subfolder path: ${raw}`);
+    }
+  }
+  return segs.join("/");
+}
+
+export function parseHfInput(rawInput, explicitType, explicitRevision, explicitSubpath) {
   const s = String(rawInput || "").trim();
   if (!s) throw new Error("Repository URL or org/repo is required");
 
   let type = explicitType === "dataset" ? "dataset" : "model";
   let repoId = "";
   let revision = String(explicitRevision || "").trim() || "main";
+  let subpath = normalizeSubpath(explicitSubpath);
 
   if (/^https?:\/\//i.test(s)) {
     let u;
@@ -624,7 +675,10 @@ export function parseHfInput(rawInput, explicitType, explicitRevision) {
     if (host !== "huggingface.co" && host !== "www.huggingface.co" && host !== "hf.co") {
       throw new Error("Only huggingface.co / hf.co URLs are supported");
     }
-    const segs = u.pathname.split("/").filter(Boolean);
+    const segs = u.pathname
+      .split("/")
+      .filter(Boolean)
+      .map((seg) => decodeURIComponent(seg));
     let idx = 0;
     if (segs[0] === "datasets") {
       type = "dataset";
@@ -639,8 +693,11 @@ export function parseHfInput(rawInput, explicitType, explicitRevision) {
       throw new Error("Expected https://huggingface.co/<org>/<repo>");
     }
     repoId = `${segs[idx]}/${segs[idx + 1]}`;
-    if (segs[idx + 2] === "tree" && segs[idx + 3] && !explicitRevision) {
-      revision = segs[idx + 3];
+    if (segs[idx + 2] === "tree" && segs[idx + 3]) {
+      if (!explicitRevision) revision = segs[idx + 3];
+      if (!subpath && segs.length > idx + 4) {
+        subpath = normalizeSubpath(segs.slice(idx + 4).join("/"));
+      }
     }
   } else {
     let clean = s.replace(/^\/+|\/+$/g, "");
@@ -652,10 +709,18 @@ export function parseHfInput(rawInput, explicitType, explicitRevision) {
       clean = clean.slice("models/".length);
     }
     const parts = clean.split("/").filter(Boolean);
-    if (parts.length !== 2) {
+    if (parts.length < 2) {
       throw new Error("Expected <org>/<repo> or a huggingface.co URL");
     }
     repoId = `${parts[0]}/${parts[1]}`;
+    if (!subpath && parts.length > 2) {
+      if (parts[2] === "tree" && parts[3]) {
+        if (!explicitRevision) revision = parts[3];
+        if (parts.length > 4) subpath = normalizeSubpath(parts.slice(4).join("/"));
+      } else {
+        subpath = normalizeSubpath(parts.slice(2).join("/"));
+      }
+    }
   }
 
   const [org, repo] = repoId.split("/");
@@ -665,7 +730,7 @@ export function parseHfInput(rawInput, explicitType, explicitRevision) {
   if (!SAFE_REV.test(revision) || revision.includes("..")) {
     throw new Error(`Invalid revision: ${revision}`);
   }
-  return { repoId, type, revision };
+  return { repoId, type, revision, subpath };
 }
 
 function hfHeaders() {
@@ -695,12 +760,18 @@ async function fetchHfRepoMeta(repoId, type, revision) {
   return meta;
 }
 
-async function fetchHfTreeFiles(repoId, type, commitSha) {
+async function fetchHfTreeFiles(repoId, type, commitSha, subpath = "") {
   const kindPath = type === "dataset" ? "datasets" : "models";
   const all = [];
-  let url = `https://huggingface.co/api/${kindPath}/${repoId}/tree/${commitSha}?recursive=true&limit=1000`;
+  const subPart = subpath
+    ? "/" + subpath.split("/").map(encodeURIComponent).join("/")
+    : "";
+  let url = `https://huggingface.co/api/${kindPath}/${repoId}/tree/${commitSha}${subPart}?recursive=true&limit=1000`;
   while (url) {
     const res = await fetch(url, { headers: hfHeaders(), signal: AbortSignal.timeout(25_000) });
+    if (res.status === 404 && subpath) {
+      throw new Error(`Subfolder "${subpath}" not found in ${repoId}@${commitSha.slice(0, 12)}`);
+    }
     if (!res.ok) throw new Error(`Hugging Face tree API HTTP ${res.status}`);
     const page = await res.json();
     for (const item of page) {
@@ -720,7 +791,9 @@ async function fetchHfTreeFiles(repoId, type, commitSha) {
     const m = link.match(/<([^>]+)>;\s*rel="next"/);
     url = m ? m[1] : null;
   }
-  if (all.length === 0) throw new Error("Repository has no files to archive");
+  if (all.length === 0) {
+    throw new Error(subpath ? `Subfolder "${subpath}" has no files to archive` : "Repository has no files to archive");
+  }
   all.sort((a, b) => compareTorrentPaths(a.path, b.path));
   return all;
 }
@@ -996,12 +1069,14 @@ function checkRateLimit(ip) {
 // ---------------------------------------------------------------------------
 const activeLanes = { fast: false, heavy: false };
 
-async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes = MAX_USER_REPO_BYTES }) {
+async function enqueueRepo({ repoId, type, revision, subpath = "", source = "user", maxBytes = MAX_USER_REPO_BYTES }) {
+  const cleanSubpath = normalizeSubpath(subpath);
+  const modelId = archiveModelId(repoId, cleanSubpath);
   const meta = await fetchHfRepoMeta(repoId, type, revision);
   const commitSha = meta.sha;
 
   // Check if already archived at this exact commit SHA
-  const existingArchive = await findExistingArchive(repoId, type, commitSha);
+  const existingArchive = await findExistingArchive(modelId, type, commitSha);
   if (existingArchive) {
     return { status: "already_archived", existing: existingArchive };
   }
@@ -1010,7 +1085,7 @@ async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes =
   const dup = state.jobs.find(
     (j) =>
       (j.status === "queued" || j.status === "running") &&
-      j.repoId.toLowerCase() === repoId.toLowerCase() &&
+      j.repoId.toLowerCase() === modelId.toLowerCase() &&
       j.type === type &&
       j.commitSha === commitSha,
   );
@@ -1023,17 +1098,22 @@ async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes =
     throw new Error(`Archiver queue is full (${MAX_QUEUED_JOBS} pending jobs); try again shortly`);
   }
 
-  const files = await fetchHfTreeFiles(repoId, type, commitSha);
+  const files = await fetchHfTreeFiles(repoId, type, commitSha, cleanSubpath);
   const totalBytes = files.reduce((s, f) => s + f.size, 0);
   if (totalBytes > maxBytes) {
     const gib = (totalBytes / 1024 ** 3).toFixed(1);
     const capGib = (maxBytes / 1024 ** 3).toFixed(0);
-    throw new Error(`Repository is ${gib} GiB (exceeds ${capGib} GiB limit)`);
+    const hint = !cleanSubpath
+      ? " — tip: paste a specific subfolder URL (/tree/main/<folder>) to archive just one quant"
+      : "";
+    throw new Error(`Repository is ${gib} GiB (exceeds ${capGib} GiB limit${hint})`);
   }
 
   const job = {
     id: randomBytes(6).toString("hex"),
-    repoId,
+    repoId: modelId,
+    hfRepoId: repoId,
+    subpath: cleanSubpath || null,
     type,
     revision: revision || "main",
     commitSha,
@@ -1052,7 +1132,7 @@ async function enqueueRepo({ repoId, type, revision, source = "user", maxBytes =
     infoHash: null,
     infoHashV2: null,
     eventId: null,
-    url: type === "dataset" ? `/datasets/${repoId}` : `/${repoId}`,
+    url: type === "dataset" ? `/datasets/${modelId}` : `/${modelId}`,
     error: null,
   };
 
@@ -1086,12 +1166,17 @@ async function processJob(job, sk, lane) {
   saveState();
 
   const t0 = Date.now();
-  const { repoId, type, commitSha } = job;
-  console.error(`[archiver] START ${job.id} ${type}:${repoId}@${commitSha.slice(0, 12)} (${job.source})`);
+  const modelId = job.repoId;
+  const hfRepoId = job.hfRepoId || job.repoId;
+  const subpath = job.subpath || "";
+  const { type, commitSha } = job;
+  console.error(
+    `[archiver] START ${job.id} ${type}:${modelId}@${commitSha.slice(0, 12)}${subpath ? ` [${subpath}]` : ""} (${job.source})`,
+  );
 
   // Re-check catalog in case it arrived while waiting in queue (unless job.force is set)
   if (!job.force) {
-    const existing = await findExistingArchive(repoId, type, commitSha);
+    const existing = await findExistingArchive(modelId, type, commitSha);
     if (existing) {
       job.status = "completed";
       job.completedAt = Math.floor(Date.now() / 1000);
@@ -1106,20 +1191,20 @@ async function processJob(job, sk, lane) {
     }
   }
 
-  const meta = await fetchHfRepoMeta(repoId, type, commitSha);
-  const files = await fetchHfTreeFiles(repoId, type, commitSha);
+  const meta = await fetchHfRepoMeta(hfRepoId, type, commitSha);
+  const files = await fetchHfTreeFiles(hfRepoId, type, commitSha, subpath);
   const totalBytes = files.reduce((s, f) => s + f.size, 0);
   job.filesTotal = files.length;
   job.bytesTotal = totalBytes;
 
   // Canonical Packing v1 (bit-identical infohash_v1 + infohash_v2 with OpenFace Spec v1):
-  //   - name: <org>--<repo>@<commit_12>
+  //   - name: <org>--<repo>[--<subset>]@<commit_12>
   //   - piece length: canonicalPieceLength(totalBytes)
   //   - BEP-47 .pad only on non-empty files with a later non-empty file (no trailing pad)
   //   - always multi-file layout (`info.files` + `file tree`)
   const pieceLength = canonicalPieceLength(totalBytes);
-  const name = canonicalRepoName(repoId, commitSha);
-  const hfPathPrefix = type === "dataset" ? `datasets/${repoId}` : repoId;
+  const name = canonicalSubsetName(hfRepoId, subpath, commitSha);
+  const hfPathPrefix = type === "dataset" ? `datasets/${hfRepoId}` : hfRepoId;
   let lastNonEmptyIdx = -1;
   for (let i = 0; i < files.length; i++) {
     if (files[i].size > 0) lastNonEmptyIdx = i;
@@ -1186,27 +1271,30 @@ async function processJob(job, sk, lane) {
     forceMultiFile: true,
   });
 
-  const bep19WebSeed = `https://nostrface.co/ws/${type}/${repoId}/${commitSha}/`;
+  const bep19WebSeed = `https://nostrface.co/ws/${type}/${hfRepoId}/${commitSha}/`;
   const flatHfWebSeed = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/`;
+  const upstreamUrl = subpath
+    ? `https://huggingface.co/${hfPathPrefix}/tree/${commitSha}/${subpath.split("/").map(encodeURIComponent).join("/")}`
+    : `https://huggingface.co/${hfPathPrefix}`;
 
   const input = {
     type,
-    modelId: repoId,
-    title: repoId,
+    modelId,
+    title: modelId,
     infoHashHex: infoHashV1,
     infoHashV2Hex: infoHashV2,
     totalSize: totalBytes,
     revision: commitSha,
-    upstream: `https://huggingface.co/${hfPathPrefix}`,
+    upstream: upstreamUrl,
     license: detectLicense(meta),
     architecture: detectArchitecture(meta),
-    quantization: detectQuantization(repoId, files),
-    params: detectParams(repoId, meta),
+    quantization: detectQuantization(modelId, files),
+    params: detectParams(hfRepoId, meta),
     formats: detectFormats(files.map((f) => f.path)),
     description:
       typeof meta?.cardData?.summary === "string" && meta.cardData.summary.trim()
         ? meta.cardData.summary.trim().slice(0, 500)
-        : `Archived from Hugging Face (${repoId} @ ${commitSha.slice(0, 12)}) via NostrFace zero-disk RAM stream-archiver.`,
+        : `Archived from Hugging Face (${hfRepoId}${subpath ? `/${subpath}` : ""} @ ${commitSha.slice(0, 12)}) via NostrFace zero-disk RAM stream-archiver.`,
     trackers: DEFAULT_TRACKERS,
     webSeeds: [bep19WebSeed],
     flatWebSeeds: [flatHfWebSeed],
@@ -1260,7 +1348,7 @@ async function processJob(job, sk, lane) {
   job.infoHashV2 = infoHashV2;
   job.eventId = signed.id;
   job.acceptedBy = acceptedBy;
-  recordArchivedInCache(repoId, type, commitSha, {
+  recordArchivedInCache(modelId, type, commitSha, {
     infoHash: infoHashV1,
     infoHashV2,
     revision: commitSha,
@@ -1275,7 +1363,7 @@ async function processJob(job, sk, lane) {
       ? `, ${(job.cachedBytes / 1024 ** 3).toFixed(2)} GiB cached (${job.cachedFiles} files)`
       : "";
   console.error(
-    `[archiver] DONE ${job.id} ${repoId} (${(totalBytes / 1024 ** 3).toFixed(2)} GiB${cacheNote} in ${dt.toFixed(1)}s) -> ${infoHashV1}`,
+    `[archiver] DONE ${job.id} ${modelId} (${(totalBytes / 1024 ** 3).toFixed(2)} GiB${cacheNote} in ${dt.toFixed(1)}s) -> ${infoHashV1}`,
   );
 }
 
@@ -1527,11 +1615,12 @@ function startServer() {
       try {
         const body = await readJsonBody(req);
         const raw = body.url || body.repo || body.modelId || "";
-        const parsed = parseHfInput(raw, body.type, body.revision);
+        const parsed = parseHfInput(raw, body.type, body.revision, body.subpath || body.subset);
         const result = await enqueueRepo({
           repoId: parsed.repoId,
           type: parsed.type,
           revision: parsed.revision,
+          subpath: parsed.subpath,
           source: "user",
           maxBytes: MAX_USER_REPO_BYTES,
         });

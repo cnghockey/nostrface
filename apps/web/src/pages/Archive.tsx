@@ -99,6 +99,15 @@ export default function Archive() {
 
   const onion =
     typeof window !== "undefined" && window.location.hostname.toLowerCase().endsWith(".onion");
+  const apiBase =
+    typeof window !== "undefined" &&
+    !onion &&
+    window.location.hostname !== "nostrface.co" &&
+    !window.location.hostname.endsWith(".nostrface.co") &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+      ? "https://nostrface.co"
+      : "";
 
   const fetchQueue = useCallback(async () => {
     if (onion) {
@@ -106,7 +115,7 @@ export default function Archive() {
       return;
     }
     try {
-      const res = await fetch("/api/archive/queue", { cache: "no-store" });
+      const res = await fetch(`${apiBase}/api/archive/queue`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as QueueResponse;
       if (!data.ok) throw new Error("Archiver returned an error");
@@ -136,7 +145,7 @@ export default function Archive() {
       message: `Checking Hugging Face metadata & catalog for ${trimmed}…`,
     });
     try {
-      const res = await fetch("/api/archive/enqueue", {
+      const res = await fetch(`${apiBase}/api/archive/enqueue`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -199,9 +208,10 @@ export default function Archive() {
           Archive a Hugging Face Repository
         </h1>
         <p className="font-mono text-xs sm:text-sm text-ink-dim leading-relaxed">
-          Paste any public model or dataset URL. Workers stream-hash every file in RAM (zero disk),
-          verify upstream LFS SHA-256 digests, compute canonical BEP-52 v1+v2 infohashes, sign a{" "}
-          <code className="text-ink">kind:2003</code> Nostr event, and publish live to our relays.
+          Paste any public model, dataset, or <strong className="text-ink">subfolder URL</strong>{" "}
+          (<code className="text-ink">/tree/main/&lt;folder&gt;</code> for single-quant GGUF folders).
+          Workers stream-hash every file in RAM (zero disk), verify upstream LFS SHA-256 digests,
+          compute Canonical Packing v1 BEP-52 v1+v2 infohashes, and publish live to our relays.
         </p>
       </header>
 
@@ -220,7 +230,7 @@ export default function Archive() {
                 type="text"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4  or  org/repo"
+                placeholder="https://huggingface.co/org/repo  or  .../tree/main/subfolder"
                 aria-label="Hugging Face repository URL or org/repo"
                 className={`${inputClass} flex-1 min-w-0`}
                 disabled={submitting}

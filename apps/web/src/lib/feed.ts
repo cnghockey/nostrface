@@ -88,7 +88,11 @@ function isNostrFaceRelay(url: string): boolean {
 
 function canUseEdgeApi(relays: string[]): boolean {
   if (import.meta.env.DEV) return false;
-  if (typeof window === "undefined" || window.location.hostname.endsWith(".onion")) {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  // Only use same-origin Cloudflare Worker /api/* cache on nostrface.co itself;
+  // Tor .onion mirrors and Nsite gateways talk straight to Nostr relays over WebSocket.
+  if (host !== "nostrface.co" && !host.endsWith(".nostrface.co")) {
     return false;
   }
   return relays.some(isNostrFaceRelay);
