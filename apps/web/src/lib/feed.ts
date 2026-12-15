@@ -249,19 +249,38 @@ export type FeedStatus = "connecting" | "open" | "degraded" | "closed" | "error"
 const cache = new Map<string, ParsedModelEvent>();
 /** Lightweight list-view summaries from /api/stats.json (used for catalog & link lookups). */
 const summaryCache = new Map<string, ParsedModelEvent>();
+let summaryCacheVersion = 0;
+const summaryCacheListeners = new Set<() => void>();
+let summaryNotifyQueued = false;
+
+function notifySummaryCache(): void {
+  summaryCacheVersion += 1;
+  if (summaryNotifyQueued) return;
+  summaryNotifyQueued = true;
+  queueMicrotask(() => {
+    summaryNotifyQueued = false;
+    for (const fn of summaryCacheListeners) fn();
+  });
+}
 
 export function getCachedModel(infoHashHex: string): ParsedModelEvent | undefined {
   return cache.get(infoHashHex.toLowerCase());
 }
 
 function storeFullModel(p: ParsedModelEvent): void {
-  cache.set(p.infoHashHex.toLowerCase(), p);
+  const hash = p.infoHashHex.toLowerCase();
+  const prev = summaryCache.get(hash);
+  cache.set(hash, p);
   if (p.infoHashV2) cache.set(p.infoHashV2.toLowerCase(), p);
-  summaryCache.set(p.infoHashHex.toLowerCase(), p);
+  summaryCache.set(hash, p);
+  if (!prev || prev.event.id !== p.event.id || !prev.event.sig) {
+    notifySummaryCache();
+  }
 }
 
 function hydrateSummariesFromStats(stats: HttpStats): ParsedModelEvent[] {
   const out: ParsedModelEvent[] = [];
+  let changed = false;
   for (const a of stats.archives) {
     const hash = a.infoHashHex.toLowerCase();
     const full = cache.get(hash);
@@ -269,10 +288,12 @@ function hydrateSummariesFromStats(stats: HttpStats): ParsedModelEvent[] {
       out.push(full);
     } else {
       const s = summaryToParsedModel(a);
+      if (!summaryCache.has(hash)) changed = true;
       summaryCache.set(hash, s);
       out.push(s);
     }
   }
+  if (changed) notifySummaryCache();
   out.sort((a, b) => b.event.created_at - a.event.created_at);
   return out;
 }
@@ -354,28 +375,32 @@ function hydrateCacheFromLocalStorage(): void {
  * Uses the compact edge-cached /api/stats.json (~200 KB) and localStorage SWR cache.
  */
 export function useCatalogIndex(): CatalogIndex {
-  const [version, setVersion] = useState(0);
+  const [version, setVersion] = useState(() => summaryCacheVersion);
 
   useEffect(() => {
+    const onChange = () => setVersion(summaryCacheVersion);
+    summaryCacheListeners.add(onChange);
+
     if (summaryCache.size < 20) {
-      const before = summaryCache.size;
       hydrateCacheFromLocalStorage();
-      if (summaryCache.size > before) setVersion((v) => v + 1);
+    }
+    if (summaryCacheVersion !== version) {
+      setVersion(summaryCacheVersion);
     }
 
-    if (summaryCache.size >= 20) return;
-
     let cancelled = false;
-    const relays = loadRelays();
-    fetchDefaultHttpStats(relays).then((stats) => {
-      if (cancelled || !stats || !Array.isArray(stats.archives) || stats.archives.length === 0) return;
-      const before = summaryCache.size;
-      hydrateSummariesFromStats(stats);
-      if (summaryCache.size > before) setVersion((v) => v + 1);
-    });
+    if (summaryCache.size < 20) {
+      const relays = loadRelays();
+      fetchDefaultHttpStats(relays).then((stats) => {
+        if (cancelled || !stats || !Array.isArray(stats.archives) || stats.archives.length === 0) return;
+        hydrateSummariesFromStats(stats);
+        setVersion(summaryCacheVersion);
+      });
+    }
 
     return () => {
       cancelled = true;
+      summaryCacheListeners.delete(onChange);
     };
   }, []);
 
