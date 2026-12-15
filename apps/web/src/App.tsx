@@ -18,7 +18,7 @@ import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import Donate from "./pages/Donate";
 import Profile from "./pages/Profile";
-import { ONION_URL } from "./lib/store";
+import { NSITE_URL, ONION_URL } from "./lib/store";
 import { warmSocialGraph } from "./lib/socialGraph";
 
 const Swarm3D = lazy(() => import("./pages/Swarm3D"));
@@ -138,6 +138,15 @@ export default function App() {
               title="Open NostrFace Tor v3 .onion mirror (requires Tor Browser)"
             >
               Tor .onion
+            </a>
+            <a
+              href={NSITE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-primary transition-colors"
+              title="Open NostrFace zero-DNS Nsite mirror (served from Nostr + Blossom)"
+            >
+              Nsite
             </a>
             <a
               href="https://github.com/nostrface/nostrface"

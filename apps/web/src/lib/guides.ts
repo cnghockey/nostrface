@@ -451,8 +451,12 @@ export const GUIDES: GuideItem[] = [
             description: "Open NostrFace's Nsite directly in any browser via a public Nsite gateway:",
             commands: [
               {
+                cmd: "https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nsite.lol/",
+                note: "Primary public Nsite gateway resolved purely from our npub.",
+              },
+              {
                 cmd: "https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nwb.tf/",
-                note: "Verified live Nsite gateway resolved purely from our npub.",
+                note: "Independent fallback Nsite gateway.",
               },
             ],
           },

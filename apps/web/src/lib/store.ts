@@ -15,6 +15,9 @@ export const ONION_URL = `http://${ONION_HOSTNAME}`;
 export const ONION_RELAY_URL = `ws://${ONION_HOSTNAME}/relay`;
 export const ONION_RELAY2_URL =
   "ws://nfrelayts5ygocgfl3ndw7xehmh2mvpnqab7v4pfvtkssn7dyr4ptcqd.onion";
+export const NSITE_NPUB =
+  "npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c";
+export const NSITE_URL = `https://${NSITE_NPUB}.nsite.lol/`;
 
 export function isOnionOrigin(): boolean {
   return typeof window !== "undefined" && window.location.hostname.endsWith(".onion");
