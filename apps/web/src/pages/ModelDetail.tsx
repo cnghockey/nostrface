@@ -1923,6 +1923,58 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             )}
           </Panel>
 
+          {/* Always-visible README Badge Card for AI Labs & Quantizers */}
+          <Panel className="p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-primary" aria-hidden="true" />
+                <h2 className="font-display text-sm font-bold text-ink">README.md Badge</h2>
+              </div>
+              <span className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+                For AI Labs
+              </span>
+            </div>
+            <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
+              Embed a live seeder-count badge in your Hugging Face or GitHub{" "}
+              <code className="text-ink">README.md</code>:
+            </p>
+            <div className="rounded border border-edge bg-panel-subtle p-2.5 flex items-center justify-between gap-2 flex-wrap">
+              <img
+                src={badgePath}
+                alt={`Archived on NostrFace: ${m.modelId}`}
+                height={20}
+                loading="lazy"
+                className="h-5"
+              />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => copy("sidebar-badge-md", badgeMarkdown)}
+                  className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  {copied === "sidebar-badge-md" ? (
+                    <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  {copied === "sidebar-badge-md" ? "Copied" : "Markdown"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copy("sidebar-badge-html", badgeHtml)}
+                  className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  {copied === "sidebar-badge-html" ? (
+                    <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                  ) : (
+                    <Code2 className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  {copied === "sidebar-badge-html" ? "Copied" : "HTML"}
+                </button>
+              </div>
+            </div>
+          </Panel>
+
           {/* Compact Comments preview */}
           <Panel className="p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest">

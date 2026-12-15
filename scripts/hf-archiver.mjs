@@ -1577,10 +1577,60 @@ async function processJob(job, sk, lane) {
     })),
   };
 
-  const signed = createModelEvent(input, sk);
+  let signed = createModelEvent(input, sk);
+
+  // Stay safely under relay MAX_EVENT_BYTES (512 KiB) for multi-thousand-file audio/image datasets.
+  // Full per-file Merkle integrity remains anchored in the BEP-52 v2 infohash (btmh).
+  const MAX_SAFE_EVENT_BYTES = 440 * 1024;
+  let signedBytes = Buffer.byteLength(JSON.stringify(signed), "utf8");
+  if (signedBytes > MAX_SAFE_EVENT_BYTES && input.files.length > 0) {
+    const isMetaFile = (p) =>
+      /(^|\/)(readme\.md|config\.json|tokenizer.*\.json|generation_config\.json|dataset_infos\.json)$/i.test(p) ||
+      /\.(json|py|yaml|yml|toml|md)$/i.test(p);
+    const metaFiles = input.files.filter((f) => isMetaFile(f.name));
+    const dataFiles = input.files
+      .filter((f) => !isMetaFile(f.name))
+      .sort((a, b) => b.size - a.size);
+    const prioritized = [...metaFiles, ...dataFiles];
+
+    // Binary-search largest prefix of prioritized files whose signed event fits <= 420 KiB
+    const targetBytes = 420 * 1024;
+    let lo = 0;
+    let hi = prioritized.length;
+    let bestSigned = null;
+    let bestCount = 0;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const compactDesc = `${input.description} (${input.files.length} total files; ${mid} inline entries — full file tree verified by BEP-52 btmh.)`;
+      const candidate = createModelEvent(
+        {
+          ...input,
+          description: compactDesc,
+          files: prioritized.slice(0, mid),
+        },
+        sk,
+      );
+      const sz = Buffer.byteLength(JSON.stringify(candidate), "utf8");
+      if (sz <= targetBytes) {
+        bestSigned = candidate;
+        bestCount = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (bestSigned) {
+      console.log(
+        `[archiver] compacted oversized event for ${modelId}: ${signedBytes} B (${input.files.length} files) -> ${Buffer.byteLength(JSON.stringify(bestSigned), "utf8")} B (${bestCount} inline files; full tree verified by btmh)`,
+      );
+      signed = bestSigned;
+      signedBytes = Buffer.byteLength(JSON.stringify(signed), "utf8");
+    }
+  }
 
   // Publish to all configured relays in parallel with retries (require >= 1 OK)
   const acceptedBy = [];
+  const rejectReasons = [];
   await Promise.all(
     PUBLISH_RELAYS.map(async (relayUrl) => {
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -1592,10 +1642,15 @@ async function processJob(job, sk, lane) {
             acceptedBy.push(relayUrl);
             return;
           }
+          const reason =
+            pub.results?.map((r) => `${r.relay}:${r.message || "rejected"}`).join("; ") ||
+            "rejected";
+          rejectReasons.push(`${relayUrl}: ${reason}`);
           console.error(
-            `[archiver] relay publish rejected (${relayUrl}, attempt ${attempt}/3)`,
+            `[archiver] relay publish rejected (${relayUrl}, attempt ${attempt}/3, ${signedBytes} B): ${reason}`,
           );
         } catch (err) {
+          rejectReasons.push(`${relayUrl}: ${err.message}`);
           console.error(
             `[archiver] relay publish warn (${relayUrl}, attempt ${attempt}/3): ${err.message}`,
           );
@@ -1609,7 +1664,8 @@ async function processJob(job, sk, lane) {
     }),
   );
   if (acceptedBy.length === 0) {
-    throw new Error("Signed event was not accepted by any relay");
+    const detail = rejectReasons[0] ? ` (${rejectReasons[0]})` : "";
+    throw new Error(`Signed event was not accepted by any relay${detail}`);
   }
 
   job.status = "completed";

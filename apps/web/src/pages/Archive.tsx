@@ -11,6 +11,8 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  Award,
+  Check,
   CheckCircle2,
   Clock,
   Flame,
@@ -104,6 +106,27 @@ export default function Archive() {
   const [queue, setQueue] = useState<QueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [copiedBadgeId, setCopiedBadgeId] = useState<string | null>(null);
+
+  const copyJobBadge = async (job: ArchiveJob) => {
+    const [org, repo] = job.repoId.split("/");
+    const badgeUrl =
+      org && repo
+        ? `https://nostrface.co/badge/${job.type === "dataset" ? "datasets" : "models"}/${encodeURIComponent(org)}/${encodeURIComponent(repo)}.svg`
+        : job.infoHash
+          ? `https://nostrface.co/badge/${job.infoHash}.svg`
+          : "";
+    if (!badgeUrl) return;
+    const pageUrl = job.url.startsWith("http") ? job.url : `https://nostrface.co${job.url}`;
+    const md = `[![Archived on NostrFace](${badgeUrl})](${pageUrl})`;
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopiedBadgeId(job.id);
+      setTimeout(() => setCopiedBadgeId((cur) => (cur === job.id ? null : cur)), 1500);
+    } catch {
+      /* denied */
+    }
+  };
 
   const onion =
     typeof window !== "undefined" && window.location.hostname.toLowerCase().endsWith(".onion");
@@ -499,10 +522,29 @@ export default function Archive() {
                       )}
                     </div>
                     {ok ? (
-                      <span className="inline-flex items-center gap-1 rounded border border-ok/40 bg-ok-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok shrink-0">
-                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                        completed
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void copyJobBadge(job);
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
+                          title="Copy live NostrFace README.md Markdown badge"
+                        >
+                          {copiedBadgeId === job.id ? (
+                            <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                          ) : (
+                            <Award className="w-3 h-3 text-primary" aria-hidden="true" />
+                          )}
+                          {copiedBadgeId === job.id ? "Copied Badge" : "Copy Badge"}
+                        </button>
+                        <span className="inline-flex items-center gap-1 rounded border border-ok/40 bg-ok-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok">
+                          <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                          completed
+                        </span>
+                      </div>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded border border-danger/40 bg-danger-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger shrink-0">
                         <AlertTriangle className="w-3 h-3" aria-hidden="true" />

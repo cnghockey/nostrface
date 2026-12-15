@@ -738,8 +738,8 @@ export default function Publish() {
           </Panel>
         </div>
 
-        {/* Right sticky: Live Kind-2003 Event JSON Preview */}
-        <aside className="xl:sticky xl:top-20" aria-label="Live kind-2003 event preview">
+        {/* Right sticky: Live Kind-2003 Event JSON Preview + README Badge */}
+        <aside className="xl:sticky xl:top-20 space-y-4" aria-label="Live kind-2003 event preview">
           <Panel className="overflow-hidden">
             <div className="px-4 py-3 border-b border-edge bg-panel-subtle flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-ink">
@@ -772,6 +772,35 @@ export default function Publish() {
               </button>
             </div>
           </Panel>
+
+          {idValid && (
+            <Panel className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
+                <span className="text-primary font-semibold">README.md Badge for Labs</span>
+                <span className="text-ink-faint">Auto-updates live</span>
+              </div>
+              <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
+                Paste into your Hugging Face or GitHub <code className="text-ink">README.md</code> after publishing:
+              </p>
+              <div className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink-dim overflow-x-auto whitespace-nowrap">
+                <code>
+                  {`[![Archived on NostrFace](https://nostrface.co/badge/${itemType === "dataset" ? "datasets" : "models"}/${modelId.trim()}.svg)](https://nostrface.co/${itemType === "dataset" ? "datasets/" : ""}${modelId.trim()})`}
+                </code>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const cleanId = modelId.trim();
+                  const md = `[![Archived on NostrFace](https://nostrface.co/badge/${itemType === "dataset" ? "datasets" : "models"}/${cleanId}.svg)](https://nostrface.co/${itemType === "dataset" ? "datasets/" : ""}${cleanId})`;
+                  void navigator.clipboard.writeText(md);
+                }}
+              >
+                <Copy className="w-3 h-3" aria-hidden="true" />
+                Copy README Badge Markdown
+              </Button>
+            </Panel>
+          )}
         </aside>
       </div>
     </main>
