@@ -17,6 +17,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import {
   Check,
   Compass,
@@ -57,6 +61,14 @@ const ROLE_COLOR: Record<LineageRole | "external", number> = {
   derivative: 0x38bdf8,
   quant: 0xc084fc,
   external: 0xfbbf24,
+};
+
+// Radiant Avatar / Pandora bioluminescent hues for Night Mode
+const PANDORA_COLOR: Record<LineageRole | "external", number> = {
+  base: 0x5effd8,       // luminous cyan-emerald spirit heart
+  derivative: 0x38e8ff, // electric Pandora aqua
+  quant: 0xf075ff,      // Tree-of-Souls radiant violet-magenta
+  external: 0xffe066,   // warm golden spirit seed
 };
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -921,12 +933,12 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       daylight ? 0.0042 : 0.0068,
     );
 
-    // Sky dome gradient (Sunlit clear sky vs Enchanted Twilight)
+    // Sky dome gradient (Sunlit clear sky vs deep Pandora indigo night)
     const skyGeo = new THREE.SphereGeometry(520, 32, 16);
     const skyMat = new THREE.ShaderMaterial({
       uniforms: {
-        topColor: { value: new THREE.Color(daylight ? 0x5c9fd1 : 0x030a0f) },
-        bottomColor: { value: new THREE.Color(daylight ? 0xddeeff : 0x0b2229) },
+        topColor: { value: new THREE.Color(daylight ? 0x5c9fd1 : 0x020512) },
+        bottomColor: { value: new THREE.Color(daylight ? 0xddeeff : 0x0a1a2e) },
       },
       vertexShader: `
         varying vec3 vWorldPosition;
@@ -968,9 +980,20 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = daylight ? 1.35 : 1.15;
+    renderer.toneMappingExposure = daylight ? 1.35 : 1.08;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
+
+    // Selective UnrealBloomPass ONLY in Pandora Night Mode so glowing nodes & woodsprites radiate
+    let composer: EffectComposer | null = null;
+    if (!daylight) {
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(
+        new UnrealBloomPass(new THREE.Vector2(width, height), 0.72, 0.65, 0.56),
+      );
+      composer.addPass(new OutputPass());
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(DEFAULT_CAM_TARGET);
@@ -1186,16 +1209,17 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       uniforms: {
         leafTexture: { value: leafTexture },
         sunDirection: { value: sunDir },
-        sunColor: { value: new THREE.Color(daylight ? 0xfff8e7 : 0x7ef2d4) },
+        sunColor: { value: new THREE.Color(daylight ? 0xfff8e7 : 0x56c8f5) },
         ambientLight: {
           value: new THREE.Color(
-            daylight ? 0.64 : 0.24,
-            daylight ? 0.70 : 0.36,
+            daylight ? 0.64 : 0.14,
+            daylight ? 0.70 : 0.24,
             daylight ? 0.60 : 0.34,
           ),
         },
         fogColor: { value: new THREE.Color(daylight ? 0xcce3ef : 0x051116) },
         fogDensity: { value: daylight ? 0.0042 : 0.0068 },
+        nightGlow: { value: daylight ? 0.0 : 1.0 },
         time: { value: 0.0 },
         maxLeafDistance: { value: LOD_MAX_DISTANCE },
         leafFadeStart: { value: LOD_FADE_START },
@@ -1264,6 +1288,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         uniform vec3 ambientLight;
         uniform vec3 fogColor;
         uniform float fogDensity;
+        uniform float nightGlow;
 
         varying vec2 vUv;
         varying vec3 vColor;
@@ -1291,7 +1316,8 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           float ao = exp(-vWorldPosition.y * 0.09);
           baseColor *= 0.84 + 0.16 * ao;
 
-          vec3 litColor = baseColor * (ambientLight + sunColor * (diffuse + sss)) + fresnel * vec3(0.7, 0.85, 0.65);
+          vec3 fresnelTint = mix(vec3(0.7, 0.85, 0.65), vec3(0.28, 0.92, 1.05) * 2.2, nightGlow);
+          vec3 litColor = baseColor * (ambientLight + sunColor * (diffuse + sss)) + fresnel * fresnelTint;
           float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
           gl_FragColor = vec4(mix(litColor, fogColor, clamp(fogFactor, 0.0, 1.0)), 1.0);
         }
@@ -1318,15 +1344,21 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     scene.add(leafMesh);
     disposables.push(leafGeo, leafMat, leafDepthMat);
 
-    // 3. INTERACTIVE LINEAGE BLOSSOMS (archive crystals nestled on branch tips)
+    // 3. INTERACTIVE LINEAGE BLOSSOMS (Daylight crystals -> Pandora glowing Avatar spirit lights at night!)
+    const activeRolePalette = daylight ? ROLE_COLOR : PANDORA_COLOR;
     const blossomGeo = new THREE.IcosahedronGeometry(1, 1);
-    const blossomMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x111111,
-      emissiveIntensity: daylight ? 0.35 : 0.75,
-      roughness: 0.3,
-      metalness: 0.15,
-    });
+    const blossomMat = daylight
+      ? new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          emissive: 0x111111,
+          emissiveIntensity: 0.32,
+          roughness: 0.3,
+          metalness: 0.15,
+        })
+      : new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          toneMapped: false, // HDR luminance pushes cleanly into UnrealBloomPass!
+        });
     const blossomMesh = new THREE.InstancedMesh(
       blossomGeo,
       blossomMat,
@@ -1336,16 +1368,299 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     const colorTmp = new THREE.Color();
     data.nodes.forEach((pn, idx) => {
       dummy.position.copy(pn.pos);
-      dummy.scale.setScalar(pn.radius);
+      dummy.scale.setScalar(daylight ? pn.radius : pn.radius * 1.12);
       dummy.updateMatrix();
       blossomMesh.setMatrixAt(idx, dummy.matrix);
-      colorTmp.setHex(ROLE_COLOR[pn.role]);
+      colorTmp.setHex(activeRolePalette[pn.role]);
+      if (!daylight) colorTmp.multiplyScalar(1.45);
       blossomMesh.setColorAt(idx, colorTmp);
     });
     blossomMesh.instanceMatrix.needsUpdate = true;
     if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
     scene.add(blossomMesh);
     disposables.push(blossomGeo, blossomMat);
+
+    // 3b. PANDORA NIGHT BIOLUMINESCENCE (glowing node halos, hanging Tree-of-Souls tendrils,
+    //     starry sky, glowing root mycelium puddles, and drifting Atokirina' woodsprites!)
+    let haloMat: THREE.ShaderMaterial | null = null;
+    let tendrilMat: THREE.ShaderMaterial | null = null;
+    let spriteMat: THREE.ShaderMaterial | null = null;
+    let haloGeo: THREE.BufferGeometry | null = null;
+
+    if (!daylight) {
+      // Soft breathing radial glow halo around EVERY archive spirit node
+      const nodeCount = data.nodes.length;
+      const haloPos = new Float32Array(nodeCount * 3);
+      const haloCol = new Float32Array(nodeCount * 3);
+      const haloSize = new Float32Array(nodeCount);
+      const haloPhase = new Float32Array(nodeCount);
+      data.nodes.forEach((pn, idx) => {
+        haloPos[idx * 3] = pn.pos.x;
+        haloPos[idx * 3 + 1] = pn.pos.y;
+        haloPos[idx * 3 + 2] = pn.pos.z;
+        colorTmp.setHex(PANDORA_COLOR[pn.role]);
+        haloCol[idx * 3] = colorTmp.r;
+        haloCol[idx * 3 + 1] = colorTmp.g;
+        haloCol[idx * 3 + 2] = colorTmp.b;
+        const treeBoost = data.trees[pn.treeIdx]?.leafCount > 1 ? 1.35 : 0.9;
+        haloSize[idx] = pn.radius * 14.5 * treeBoost;
+        haloPhase[idx] = (idx * 1.6180339) % (Math.PI * 2);
+      });
+      haloGeo = new THREE.BufferGeometry();
+      haloGeo.setAttribute("position", new THREE.BufferAttribute(haloPos, 3));
+      haloGeo.setAttribute("aColor", new THREE.BufferAttribute(haloCol, 3));
+      haloGeo.setAttribute("aSize", new THREE.BufferAttribute(haloSize, 1));
+      haloGeo.setAttribute("aPhase", new THREE.BufferAttribute(haloPhase, 1));
+      haloMat = new THREE.ShaderMaterial({
+        uniforms: {
+          time: { value: 0.0 },
+          pixelRatio: { value: renderer.getPixelRatio() },
+        },
+        vertexShader: `
+          attribute vec3 aColor;
+          attribute float aSize;
+          attribute float aPhase;
+          uniform float time;
+          uniform float pixelRatio;
+          varying vec3 vColor;
+          varying float vPulse;
+          void main() {
+            vColor = aColor;
+            vPulse = 0.78 + 0.22 * sin(time * 2.1 + aPhase);
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
+            float dist = max(2.5, -mvPosition.z);
+            gl_PointSize = clamp((aSize * vPulse * pixelRatio * 34.0) / dist, 3.0, 96.0);
+          }
+        `,
+        fragmentShader: `
+          precision mediump float;
+          varying vec3 vColor;
+          varying float vPulse;
+          void main() {
+            vec2 uv = gl_PointCoord - 0.5;
+            float r = length(uv) * 2.0;
+            if (r > 1.0) discard;
+            float core = exp(-r * r * 7.5);
+            float aura = pow(max(0.0, 1.0 - r), 2.4) * 0.72;
+            vec3 col = mix(vColor, vec3(1.0), core * 0.65) * (core + aura) * vPulse;
+            gl_FragColor = vec4(col, (core + aura) * 0.95);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      scene.add(new THREE.Points(haloGeo, haloMat));
+      disposables.push(haloGeo, haloMat);
+
+      // Hanging glowing willow tendrils draping from multi-leaf Pandora trees
+      const tendrilPositions: number[] = [];
+      const tendrilColors: number[] = [];
+      const tendrilAlphas: number[] = [];
+      const tendrilPhases: number[] = [];
+      const tRand = mulberry32(77177);
+      for (const pt of data.trees) {
+        if (pt.leafCount < 2) continue;
+        for (const pIdx of pt.nodeIndices) {
+          const pn = data.nodes[pIdx];
+          colorTmp.setHex(PANDORA_COLOR[pn.role]);
+          const strands = pt.leafCount >= 6 ? 3 : 2;
+          for (let s = 0; s < strands; s++) {
+            const ang = (s / strands) * Math.PI * 2 + tRand() * 1.2;
+            const ox = Math.cos(ang) * pn.radius * 0.55;
+            const oz = Math.sin(ang) * pn.radius * 0.55;
+            const drop = Math.min(pn.pos.y - 0.4, 1.15 + tRand() * 1.65);
+            if (drop < 0.4) continue;
+            const ph = tRand() * Math.PI * 2;
+            // Top anchor (bright) -> Bottom tip (soft fade)
+            tendrilPositions.push(pn.pos.x + ox, pn.pos.y, pn.pos.z + oz);
+            tendrilPositions.push(pn.pos.x + ox * 1.35, pn.pos.y - drop, pn.pos.z + oz * 1.35);
+            tendrilColors.push(colorTmp.r, colorTmp.g, colorTmp.b, colorTmp.r, colorTmp.g, colorTmp.b);
+            tendrilAlphas.push(0.85, 0.02);
+            tendrilPhases.push(ph, ph);
+          }
+        }
+      }
+      if (tendrilPositions.length > 0) {
+        const tendrilGeo = new THREE.BufferGeometry();
+        tendrilGeo.setAttribute("position", new THREE.Float32BufferAttribute(tendrilPositions, 3));
+        tendrilGeo.setAttribute("aColor", new THREE.Float32BufferAttribute(tendrilColors, 3));
+        tendrilGeo.setAttribute("aAlpha", new THREE.Float32BufferAttribute(tendrilAlphas, 1));
+        tendrilGeo.setAttribute("aPhase", new THREE.Float32BufferAttribute(tendrilPhases, 1));
+        tendrilMat = new THREE.ShaderMaterial({
+          uniforms: { time: { value: 0.0 } },
+          vertexShader: `
+            attribute vec3 aColor;
+            attribute float aAlpha;
+            attribute float aPhase;
+            uniform float time;
+            varying vec3 vColor;
+            varying float vAlpha;
+            void main() {
+              vColor = aColor;
+              vAlpha = aAlpha;
+              vec3 pos = position;
+              float tipWeight = 1.0 - aAlpha;
+              pos.x += sin(time * 1.3 + aPhase) * 0.22 * tipWeight;
+              pos.z += cos(time * 1.05 + aPhase) * 0.16 * tipWeight;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+            }
+          `,
+          fragmentShader: `
+            precision mediump float;
+            varying vec3 vColor;
+            varying float vAlpha;
+            void main() {
+              gl_FragColor = vec4(vColor * 1.35, vAlpha);
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        scene.add(new THREE.LineSegments(tendrilGeo, tendrilMat));
+        disposables.push(tendrilGeo, tendrilMat);
+      }
+
+      // Bioluminescent root mycelium puddles glowing under multi-leaf trees
+      const bigTrees = data.trees.filter((t) => t.leafCount >= 2);
+      if (bigTrees.length > 0) {
+        const puddleGeo = new THREE.CircleGeometry(1, 24);
+        puddleGeo.rotateX(-Math.PI / 2);
+        const puddleMat = new THREE.ShaderMaterial({
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            precision mediump float;
+            varying vec2 vUv;
+            void main() {
+              float r = length(vUv - 0.5) * 2.0;
+              if (r > 1.0) discard;
+              float ring = exp(-pow((r - 0.58) * 5.0, 2.0)) * 0.42;
+              float glow = pow(max(0.0, 1.0 - r), 2.2) * 0.35;
+              vec3 col = mix(vec3(0.18, 0.85, 0.95), vec3(0.55, 0.35, 1.0), r);
+              gl_FragColor = vec4(col, (ring + glow) * 0.85);
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const puddleMesh = new THREE.InstancedMesh(puddleGeo, puddleMat, bigTrees.length);
+        bigTrees.forEach((pt, idx) => {
+          dummy.position.set(pt.origin.x, 0.05, pt.origin.z);
+          const rad = pt.canopyRadius * 1.05;
+          dummy.scale.set(rad, 1, rad);
+          dummy.updateMatrix();
+          puddleMesh.setMatrixAt(idx, dummy.matrix);
+        });
+        puddleMesh.instanceMatrix.needsUpdate = true;
+        scene.add(puddleMesh);
+        disposables.push(puddleGeo, puddleMat);
+      }
+
+      // Starry Pandora sky dome
+      const starRand = mulberry32(314159);
+      const starCount = 750;
+      const starPos = new Float32Array(starCount * 3);
+      for (let i = 0; i < starCount; i++) {
+        const theta = starRand() * Math.PI * 2;
+        const phi = Math.acos(0.12 + starRand() * 0.88);
+        const r = 240 + starRand() * 140;
+        starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+        starPos[i * 3 + 1] = r * Math.cos(phi);
+        starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+      const starMat = new THREE.PointsMaterial({
+        color: 0xc7f9ff,
+        size: 1.1,
+        transparent: true,
+        opacity: 0.65,
+        sizeAttenuation: true,
+      });
+      scene.add(new THREE.Points(starGeo, starMat));
+      disposables.push(starGeo, starMat);
+
+      // 360 Drifting Pandora Woodsprites (Atokirina' glowing spirit seeds)
+      const wsRand = mulberry32(271828);
+      const wsCount = 360;
+      const wsPos = new Float32Array(wsCount * 3);
+      const wsCol = new Float32Array(wsCount * 3);
+      const wsSeed = new Float32Array(wsCount * 3); // speed, phase, maxH
+      const wsSpread = Math.min(110, data.maxRadius * 0.92);
+      const wsPalette = [0xffffff, 0x7ef9ff, 0x6ee7b7, 0xe879f9];
+      for (let i = 0; i < wsCount; i++) {
+        const a = wsRand() * Math.PI * 2;
+        const r = Math.sqrt(wsRand()) * wsSpread;
+        wsPos[i * 3] = Math.cos(a) * r;
+        wsPos[i * 3 + 1] = 0.6;
+        wsPos[i * 3 + 2] = Math.sin(a) * r;
+        colorTmp.setHex(wsPalette[i % wsPalette.length]);
+        wsCol[i * 3] = colorTmp.r;
+        wsCol[i * 3 + 1] = colorTmp.g;
+        wsCol[i * 3 + 2] = colorTmp.b;
+        wsSeed[i * 3] = 0.28 + wsRand() * 0.42;
+        wsSeed[i * 3 + 1] = wsRand() * Math.PI * 2;
+        wsSeed[i * 3 + 2] = 6.0 + wsRand() * 18.0;
+      }
+      const wsGeo = new THREE.BufferGeometry();
+      wsGeo.setAttribute("position", new THREE.BufferAttribute(wsPos, 3));
+      wsGeo.setAttribute("aColor", new THREE.BufferAttribute(wsCol, 3));
+      wsGeo.setAttribute("aSeed", new THREE.BufferAttribute(wsSeed, 3));
+      spriteMat = new THREE.ShaderMaterial({
+        uniforms: {
+          time: { value: 0.0 },
+          pixelRatio: { value: renderer.getPixelRatio() },
+        },
+        vertexShader: `
+          attribute vec3 aColor;
+          attribute vec3 aSeed;
+          uniform float time;
+          uniform float pixelRatio;
+          varying vec3 vColor;
+          varying float vFade;
+          void main() {
+            vColor = aColor;
+            float speed = aSeed.x;
+            float phase = aSeed.y;
+            float maxH = aSeed.z;
+            float cycle = fract((time * speed + phase) / maxH);
+            vec3 pos = position;
+            pos.x += sin(time * 0.55 + phase) * 1.4;
+            pos.z += cos(time * 0.48 + phase * 1.3) * 1.4;
+            pos.y = 0.5 + cycle * maxH;
+            vFade = sin(cycle * 3.14159);
+            vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
+            gl_PointSize = clamp((180.0 * pixelRatio) / max(3.0, -mvPosition.z), 2.5, 22.0);
+          }
+        `,
+        fragmentShader: `
+          precision mediump float;
+          varying vec3 vColor;
+          varying float vFade;
+          void main() {
+            float r = length(gl_PointCoord - 0.5) * 2.0;
+            if (r > 1.0) discard;
+            float soft = pow(1.0 - r, 2.2);
+            gl_FragColor = vec4(vColor * 1.5, soft * vFade * 0.9);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      scene.add(new THREE.Points(wsGeo, spriteMat));
+      disposables.push(wsGeo, spriteMat);
+    }
 
     // 4. Landmark 3D floating signposts above the biggest flagship trees
     const signpostEntries: { sprite: THREE.Sprite; mat: THREE.SpriteMaterial; anchor: THREE.Vector3 }[] = [];
@@ -1507,6 +1822,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer?.setSize(w, h);
     });
     ro.observe(container);
 
@@ -1527,6 +1843,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       if (windOnRef.current) {
         windTime += dt;
         leafMat.uniforms.time.value = windTime;
+        if (haloMat) haloMat.uniforms.time.value = windTime;
+        if (tendrilMat) tendrilMat.uniforms.time.value = windTime;
+        if (spriteMat) spriteMat.uniforms.time.value = windTime;
       }
 
       if (keysDown.size > 0) {
@@ -1556,23 +1875,34 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       const searchKey = matchSet ? `${matchSet.size}:${selT ?? -1}` : `all:${selT ?? -1}`;
       if (searchKey !== prevSearchKey) {
         prevSearchKey = searchKey;
+        const haloColAttr = haloGeo?.getAttribute("aColor") as THREE.BufferAttribute | undefined;
         data.nodes.forEach((pn, idx) => {
           const isMatch = matchSet !== null && matchSet.has(pn.treeIdx);
           const isSelected = selT === pn.treeIdx;
-          colorTmp.setHex(ROLE_COLOR[pn.role]);
-          if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.25);
+          colorTmp.setHex(activeRolePalette[pn.role]);
+          if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.18);
           else if (isSelected || isMatch) colorTmp.lerp(new THREE.Color(0xffffff), 0.25);
+          if (!daylight && (matchSet === null || isMatch)) colorTmp.multiplyScalar(1.45);
           blossomMesh.setColorAt(idx, colorTmp);
 
+          if (haloColAttr) {
+            colorTmp.setHex(PANDORA_COLOR[pn.role]);
+            if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.12);
+            else if (isSelected || isMatch) colorTmp.lerp(new THREE.Color(0xffffff), 0.3);
+            haloColAttr.setXYZ(idx, colorTmp.r, colorTmp.g, colorTmp.b);
+          }
+
+          const baseScale = daylight ? pn.radius : pn.radius * 1.12;
           dummy.position.copy(pn.pos);
           dummy.scale.setScalar(
-            isSelected ? pn.radius * 1.35 : isMatch ? pn.radius * 1.45 : pn.radius,
+            isSelected ? baseScale * 1.35 : isMatch ? baseScale * 1.45 : baseScale,
           );
           dummy.updateMatrix();
           blossomMesh.setMatrixAt(idx, dummy.matrix);
         });
         blossomMesh.instanceMatrix.needsUpdate = true;
         if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
+        if (haloColAttr) haloColAttr.needsUpdate = true;
       }
 
       // Distance-fade landmark tree signposts
@@ -1620,7 +1950,8 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       }
 
       controls.update();
-      renderer.render(scene, camera);
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
     };
     rafId = requestAnimationFrame(animate);
 
@@ -1636,6 +1967,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       window.removeEventListener("blur", onBlur);
       for (const d of focusedLabelDisposables) d.dispose();
       controls.dispose();
+      composer?.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
     };
@@ -1781,10 +2113,10 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
               type="button"
               onClick={() => setDaylight((v) => !v)}
               className={`inline-flex items-center gap-1 rounded border backdrop-blur-md px-2.5 py-1.5 font-mono text-[11px] hover:border-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer ${hudBg}`}
-              title="Switch between Sunlit Meadow and Twilight"
+              title="Switch between Sunlit Meadow and Bioluminescent Night"
             >
               {daylight ? <Sun className="w-3 h-3 text-amber-300" /> : <Moon className="w-3 h-3 text-cyan-300" />}
-              <span className="hidden sm:inline">{daylight ? "Sunlit" : "Twilight"}</span>
+              <span className="hidden sm:inline">{daylight ? "Sunlit" : "Pandora Night"}</span>
             </button>
 
             <button
