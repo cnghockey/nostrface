@@ -195,7 +195,14 @@ function compactTrackerScrapes(events: Event[]): Event[] {
 
 /** Build read-only signed snapshot, single-model index & parsed stats for HTTP endpoints. */
 function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<string>) {
-  const ordered = [...stored].sort((a, b) => b.created_at - a.created_at);
+  const ordered = [...stored].sort((a, b) => {
+    if (trustedHealthPubkeys && trustedHealthPubkeys.size > 0) {
+      const aTrusted = trustedHealthPubkeys.has(a.pubkey) ? 1 : 0;
+      const bTrusted = trustedHealthPubkeys.has(b.pubkey) ? 1 : 0;
+      if (aTrusted !== bTrusted) return bTrusted - aTrusted;
+    }
+    return b.created_at - a.created_at;
+  });
   const modelsRaw: Event[] = [];
   const seenModelHash = new Set<string>();
   const parsedModels: ParsedModelEvent[] = [];
@@ -685,7 +692,14 @@ export async function startRelay(
             }
             connSubs.set(subId, validFilters);
           }
-          const ordered = [...stored].sort((a, b) => b.created_at - a.created_at);
+          const ordered = [...stored].sort((a, b) => {
+    if (trustedHealthPubkeys && trustedHealthPubkeys.size > 0) {
+      const aTrusted = trustedHealthPubkeys.has(a.pubkey) ? 1 : 0;
+      const bTrusted = trustedHealthPubkeys.has(b.pubkey) ? 1 : 0;
+      if (aTrusted !== bTrusted) return bTrusted - aTrusted;
+    }
+    return b.created_at - a.created_at;
+  });
           const sentIds = new Set<string>();
           for (const filter of validFilters) {
             const rawLimit = typeof filter.limit === "number" && filter.limit > 0 ? Math.floor(filter.limit) : MAX_REQ_LIMIT;

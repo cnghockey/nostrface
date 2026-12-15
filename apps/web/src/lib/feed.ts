@@ -37,7 +37,7 @@ import {
 import { loadRelays } from "./store";
 import { buildHealthIndex, EMPTY_HEALTH_INDEX, type HealthIndex } from "./health";
 import { cacheGet, cacheSet } from "./cache";
-import { observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
+import { getSocialRelation, observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
 import { getCachedProfileName, rememberProfile } from "./profiles";
 
 /** Compact edge-cached catalog summary (/api/stats.json, ~200 KB gzipped) for
@@ -298,22 +298,53 @@ function hydrateSummariesFromStats(stats: HttpStats): ParsedModelEvent[] {
   return out;
 }
 
-function mergeModelLists(
+function isTrustedAuthorityPubkey(pubkey: string | undefined): boolean {
+  if (!pubkey) return false;
+  try {
+    return getSocialRelation(pubkey).isTrustedAuthority;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Determine whether `incoming` should replace `prev` for the same infohash or modelId.
+ * Security rule: a WoT-trusted publisher (`isTrustedAuthority`) always beats an
+ * untrusted publisher regardless of `created_at`, preventing a stranger from hijacking
+ * the primary listing or Publisher Zap button by broadcasting a newer event.
+ */
+export function isPreferredModelEvent(
+  incoming: ParsedModelEvent,
+  prev: ParsedModelEvent | undefined,
+  isTrusted: (pubkey: string) => boolean = isTrustedAuthorityPubkey,
+): boolean {
+  if (!prev) return true;
+  const incomingTrusted = Boolean(incoming.event.pubkey && isTrusted(incoming.event.pubkey));
+  const prevTrusted = Boolean(prev.event.pubkey && isTrusted(prev.event.pubkey));
+  if (incomingTrusted !== prevTrusted) return incomingTrusted;
+
+  const incomingFull = Boolean(incoming.event.sig);
+  const prevFull = Boolean(prev.event.sig);
+  if (incomingFull !== prevFull) return incomingFull;
+
+  return incoming.event.created_at > prev.event.created_at;
+}
+
+export function mergeModelLists(
   base: ParsedModelEvent[],
   incoming: ParsedModelEvent[],
+  isTrusted: (pubkey: string) => boolean = isTrustedAuthorityPubkey,
 ): ParsedModelEvent[] {
   const byHash = new Map<string, ParsedModelEvent>();
-  for (const m of base) byHash.set(m.infoHashHex.toLowerCase(), m);
+  for (const m of base) {
+    const h = m.infoHashHex.toLowerCase();
+    if (isPreferredModelEvent(m, byHash.get(h), isTrusted)) {
+      byHash.set(h, m);
+    }
+  }
   for (const m of incoming) {
     const h = m.infoHashHex.toLowerCase();
-    const prev = byHash.get(h);
-    const incomingFull = Boolean(m.event.sig);
-    const prevFull = Boolean(prev?.event.sig);
-    if (
-      !prev ||
-      m.event.created_at > prev.event.created_at ||
-      (incomingFull && !prevFull)
-    ) {
+    if (isPreferredModelEvent(m, byHash.get(h), isTrusted)) {
       byHash.set(h, m);
     }
   }
@@ -329,7 +360,10 @@ export interface CatalogIndex {
   allModelIds: string[];
 }
 
-export function buildCatalogIndex(models: Iterable<ParsedModelEvent>): CatalogIndex {
+export function buildCatalogIndex(
+  models: Iterable<ParsedModelEvent>,
+  isTrusted: (pubkey: string) => boolean = isTrustedAuthorityPubkey,
+): CatalogIndex {
   const byModelId = new Map<string, ParsedModelEvent>();
   const byRepoName = new Map<string, ParsedModelEvent[]>();
   const orgs = new Set<string>();
@@ -338,7 +372,7 @@ export function buildCatalogIndex(models: Iterable<ParsedModelEvent>): CatalogIn
   for (const m of models) {
     const id = m.modelId.toLowerCase();
     const prev = byModelId.get(id);
-    if (!prev || m.event.created_at > prev.event.created_at) {
+    if (isPreferredModelEvent(m, prev, isTrusted)) {
       byModelId.set(id, m);
     }
   }
@@ -1308,4 +1342,74 @@ export async function fetchProfileNames(
     pool.close();
   }
   return result;
+}
+
+/**
+ * Lightweight background relay query discovering all signed kind:2003 publishers
+ * for a given canonical infohash (`#x`) and/or repository id (`#d`).
+ * Preserves distinct `(pubkey, infoHashHex)` entries so ModelDetail can promote
+ * cryptographically verified Official Labs and display reproducible co-signers.
+ */
+export function useModelPublishers(
+  infoHashHex: string | undefined,
+  modelId: string | undefined,
+): ParsedModelEvent[] {
+  const [events, setEvents] = useState<ParsedModelEvent[]>([]);
+  const hash = (infoHashHex ?? "").trim().toLowerCase();
+  const id = (modelId ?? "").trim();
+
+  useEffect(() => {
+    setEvents([]);
+    if (!hash && !id) return;
+    let cancelled = false;
+    const relays = loadRelays();
+    const pool = new RelayPool(relays, { timeoutMs: 6000 });
+
+    (async () => {
+      try {
+        try {
+          await pool.connect();
+        } catch {
+          /* partial relay availability */
+        }
+        if (cancelled || pool.connectedRelays.length === 0) return;
+
+        const queries: Promise<Event[]>[] = [];
+        if (hash) {
+          queries.push(pool.query({ kinds: [2003], "#x": [hash], limit: 25 }).catch(() => []));
+        }
+        if (id) {
+          queries.push(pool.query({ kinds: [2003], "#d": [id], limit: 25 }).catch(() => []));
+        }
+
+        const batches = await Promise.all(queries);
+        if (cancelled) return;
+        const raw = batches.flat();
+        const parsed = parseAll(raw).filter((m) => Boolean(m.event.sig));
+        if (parsed.length === 0) return;
+
+        // Keep newest signed event per (pubkey, infoHashHex)
+        const byPair = new Map<string, ParsedModelEvent>();
+        for (const m of parsed) {
+          const key = `${m.event.pubkey.toLowerCase()}:${m.infoHashHex.toLowerCase()}`;
+          const prev = byPair.get(key);
+          if (!prev || m.event.created_at > prev.event.created_at) {
+            byPair.set(key, m);
+          }
+        }
+        if (!cancelled) {
+          setEvents(Array.from(byPair.values()));
+        }
+      } finally {
+        pool.close();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      pool.close();
+    };
+  }, [hash, id]);
+
+  return events;
 }

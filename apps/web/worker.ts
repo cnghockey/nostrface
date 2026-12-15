@@ -749,6 +749,11 @@ const GUIDE_SSR_META: Record<string, { title: string; description: string }> = {
     description:
       "Mirror the full NostrFace catalog on a $4/mo VPS (~60 MB RAM, zero weight binaries), over Tor v3 .onion, or locally via Nsite with zero DNS.",
   },
+  "lab-self-publishing": {
+    title: "DOC-17: Self-Publish & Claim Models as an Official AI Lab — NostrFace Field Manual",
+    description:
+      "Zero-KYC cryptographic model claiming for AI labs: declare your npub in README.md, sign canonical Packing v1.1 kind:2003 releases, receive direct NIP-57 Zaps, and turn indexers into co-signers.",
+  },
 };
 
 function buildSitemapXml(stats: RelayStats | null): string {

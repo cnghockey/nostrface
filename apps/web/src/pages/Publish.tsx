@@ -801,6 +801,25 @@ export default function Publish() {
               </Button>
             </Panel>
           )}
+
+          <Panel className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
+              <span className="text-primary font-semibold">Official Lab Verification</span>
+              <span className="text-ink-faint">Zero KYC</span>
+            </div>
+            <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
+              Publishing for an AI lab? Add your <code className="text-ink">npub</code> to your upstream Hugging Face{" "}
+              <code className="text-ink">README.md</code> YAML frontmatter to automatically claim{" "}
+              <strong className="text-ink">Official Lab</strong> #1 precedence over indexers and route Publisher Zaps directly to your Lightning address:
+            </p>
+            <pre className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink overflow-x-auto">{`---\nnostr: npub1<your_lab_npub>\n---`}</pre>
+            <p className="font-mono text-[10px] text-ink-faint">
+              Or embed <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code> anywhere in your README.{" "}
+              <a href="/guides/lab-self-publishing" className="text-primary hover:underline">
+                Read DOC-17 Lab Guide →
+              </a>
+            </p>
+          </Panel>
         </aside>
       </div>
     </main>

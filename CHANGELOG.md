@@ -4,6 +4,18 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
+## Unreleased — Zero-Gatekeeper Official Lab Claims, 3-Tier Publisher Precedence & Per-Seeder Zaps
+
+- **Zero-Gatekeeper Official Lab Verification (`apps/web/src/lib/publishers.ts`, `ModelDetail.tsx`, `Publish.tsx`, `DOC-17`):**
+  - AI labs can cryptographically claim any model or dataset with zero KYC and zero manual approval by adding `nostr: npub1…` to their upstream Hugging Face `README.md` YAML frontmatter (or `<!-- nostr: npub1… -->`) and signing a canonical `kind:2003` release.
+  - **Strict 3-Tier Publisher Precedence (`Official Lab > WoT Trusted > Community`):** Prevents untrusted strangers with newer `created_at` timestamps from overriding trusted indexers or hijacking Publisher Zaps across `ModelDetail`, `Discover`, `CatalogIndex`, and `server/relay` HTTP views.
+  - **Reproducible-Build Co-Signers & Publishers Switcher:** Preserves all distinct signed publishers for the same `infoHashHex` / `modelId` via background `useModelPublishers` relay discovery, automatically promoting the Official Lab (routing NIP-57 Publisher Zaps directly to the lab's `lud16`) while displaying indexers as `✓ Co-signed (+N)` attestations.
+  - Added inline **`Claim as <org>`** 2-step drawer on model pages, **Official Lab Verification** card on `/publish`, and **`DOC-17: Self-Publish & Claim Models as an Official AI Lab`** (`/guides/lab-self-publishing`) with custom blueprint SVG + SSR/sitemap metadata.
+- **Per-Seeder NIP-57 Zaps (`PR #12` by `@cnghockey`, `0190642`):** Added WoT-ranked per-seeder Zaps (`TRUSTED` first, `SELF-CLAIMED` warning in dialog, mute/overmute filtering) and deduplicated concurrent `fetchPublisherLightning` lookups.
+- **Cold-Load Lineage Fix & 3-Server Nsite Redundancy (`8e2c176`, Issue `#13`):** Made `useCatalogIndex` reactive across cold model URLs and upgraded Nsite hosting to 3 Blossom servers (`blossom.yakihonne.com`, `nostr.download`, `blossom.primal.net`) with ≥2 verified copies per blob.
+
+---
+
 ## v0.2.0 (2026-12-16) — Pandora 3D Model Forest, Operator Field Manual, Lab Badges, `.py` Audit & Zero-DNS Nsite
 
 ### 1. Procedural 3D Botanical Model Forest (`/discover/3d`) (`9c8f196`, `080c76b`, `bf802c6`, `a9196f7`, `38cce84`)

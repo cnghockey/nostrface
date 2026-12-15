@@ -564,5 +564,44 @@ function renderSvg(slug: string) {
           <text x="324" y="177" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c</text>
         </svg>
       );
+
+    case "lab-self-publishing":
+      return (
+        <svg viewBox="0 0 820 206" className="w-full h-auto block" role="img" aria-label="Zero-gatekeeper Official Lab claim and 3-tier publisher precedence">
+          <rect x="1" y="1" width="818" height="204" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          <rect x="20" y="22" width="224" height="70" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="34" y="45" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">1. UPSTREAM REPO PROOF</text>
+          <text x="34" y="64" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="11.5" fontWeight="700">HF README.md</text>
+          <text x="34" y="81" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">nostr: npub1lab…</text>
+
+          <rect x="20" y="114" width="224" height="70" rx="6" fill="var(--ow-panel)" stroke="var(--ow-info)" strokeWidth="1.6" />
+          <text x="34" y="137" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">2. LAB SIGNED RELEASE</text>
+          <text x="34" y="156" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="11.5" fontWeight="700">kind:2003 (Packing v1.1)</text>
+          <text x="34" y="173" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Exact BEP-52 v1+v2 infohash</text>
+
+          <path d="M244 57 C278 57, 278 88, 312 88" fill="none" stroke="var(--ow-primary)" strokeWidth="2" />
+          <path d="M244 149 C278 149, 278 118, 312 118" fill="none" stroke="var(--ow-info)" strokeWidth="2" />
+
+          <rect x="314" y="22" width="224" height="162" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.8" />
+          <text x="328" y="45" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">3-TIER PRECEDENCE</text>
+          <rect x="328" y="57" width="196" height="32" rx="4" fill="var(--ow-bg)" stroke="var(--ow-primary)" />
+          <text x="338" y="77" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">T1 · OFFICIAL LAB (#1)</text>
+          <rect x="328" y="97" width="196" height="32" rx="4" fill="var(--ow-bg)" stroke="var(--ow-info)" />
+          <text x="338" y="117" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10.5">T2 · WoT TRUSTED</text>
+          <rect x="328" y="137" width="196" height="32" rx="4" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+          <text x="338" y="157" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10.5">T3 · COMMUNITY</text>
+
+          <path d="M538 103 L582 103" fill="none" stroke="var(--ow-primary)" strokeWidth="2" />
+
+          <rect x="584" y="22" width="214" height="162" rx="6" fill="var(--ow-panel)" stroke="var(--ow-edge)" />
+          <text x="598" y="45" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">AUTOMATIC RESULT</text>
+          <text x="598" y="74" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="11" fontWeight="700">✓ Official Lab badge</text>
+          <text x="598" y="100" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="11">⚡ Zaps → Lab lud16</text>
+          <text x="598" y="126" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="11">✓ Indexer co-signs</text>
+          <text x="598" y="154" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">Same unified P2P swarm,</text>
+          <text x="598" y="170" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">zero timestamp hijacking</text>
+        </svg>
+      );
   }
 }

@@ -44,6 +44,7 @@ import {
   getCachedModel,
   useCatalogIndex,
   useModelFeed,
+  useModelPublishers,
   useComments,
   useSeedingStatus,
   useSwarmHealth,
@@ -53,6 +54,12 @@ import {
   fetchPublisherLightning,
   type PublisherLightning,
 } from "../lib/feed";
+import {
+  fetchUpstreamLabClaim,
+  rankModelPublishers,
+  upstreamHfRepoOf,
+  type UpstreamLabClaimResult,
+} from "../lib/publishers";
 import {
   getSocialRelation,
   shouldHideAuthor,
@@ -150,6 +157,9 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const [expandedSliceId, setExpandedSliceId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [badgeOpen, setBadgeOpen] = useState(false);
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [selectedPublisherKey, setSelectedPublisherKey] = useState<string | null>(null);
+  const [labClaim, setLabClaim] = useState<UpstreamLabClaimResult | null>(null);
   const [hfCheck, setHfCheck] = useState<
     | { status: "idle" }
     | { status: "checking" }
@@ -163,6 +173,9 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   useEffect(() => {
     setHfCheck({ status: "idle" });
     setShareOpen(false);
+    setClaimOpen(false);
+    setSelectedPublisherKey(null);
+    setLabClaim(null);
   }, [routeKey]);
 
   useEffect(() => {
@@ -230,21 +243,66 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     if (signedMatches.length === 0) return;
     const matching = routeType ? signedMatches.filter((x) => x.type === routeType) : signedMatches;
     const pool = matching.length > 0 ? matching : signedMatches;
-    const best = [...pool].sort((a, b) => b.event.created_at - a.event.created_at)[0];
-    if (best) setResolved(best);
+    const ranked = rankModelPublishers(pool, {
+      isTrusted: (pk) => getSocialRelation(pk).isTrustedAuthority,
+    });
+    if (ranked?.primary.model) setResolved(ranked.primary.model);
   }, [models, resolved, routeType, effectiveHash, targetModelId]);
 
   const sg = useSocialGraph();
   const [showHiddenComments, setShowHiddenComments] = useState(false);
 
-  const publisherRelation = resolved ? getSocialRelation(resolved.event.pubkey) : null;
+  const relayedPublishers = useModelPublishers(
+    resolved?.infoHashHex ?? effectiveHash,
+    resolved?.modelId ?? targetModelId,
+  );
+
+  const labClaimRepoKey = resolved ? `${resolved.type}:${resolved.modelId}` : "";
+  useEffect(() => {
+    if (!resolved) return;
+    let cancelled = false;
+    void fetchUpstreamLabClaim(resolved).then((res) => {
+      if (!cancelled) setLabClaim(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [labClaimRepoKey]);
+
+  const publisherResolution = useMemo(() => {
+    const candidates: ParsedModelEvent[] = [];
+    if (resolved) candidates.push(resolved);
+    for (const rp of relayedPublishers) {
+      if (routeType && rp.type !== routeType) continue;
+      candidates.push(rp);
+    }
+    return rankModelPublishers(candidates, {
+      labPubkeys: labClaim?.pubkeys ?? [],
+      isTrusted: (pk) => getSocialRelation(pk).isTrustedAuthority,
+    });
+  }, [resolved, relayedPublishers, routeType, labClaim, sg.version]);
+
+  const activePublisherEntry = useMemo(() => {
+    if (!publisherResolution) return null;
+    if (selectedPublisherKey) {
+      const hit = publisherResolution.publishers.find(
+        (p) => p.model.event.pubkey.toLowerCase() === selectedPublisherKey,
+      );
+      if (hit) return hit;
+    }
+    return publisherResolution.primary;
+  }, [publisherResolution, selectedPublisherKey]);
+
+  const activeModel = activePublisherEntry?.model ?? resolved;
+
+  const publisherRelation = activeModel ? getSocialRelation(activeModel.event.pubkey) : null;
   const followed = Boolean(publisherRelation?.isFollowed);
-  const hashesPublished = resolved
-    ? resolved.files.length > 0 && resolved.files.every((f) => Boolean(f.sha256))
+  const hashesPublished = activeModel
+    ? activeModel.files.length > 0 && activeModel.files.every((f) => Boolean(f.sha256))
     : false;
-  const trust = resolved
+  const trust = activeModel
     ? classifyTrust({
-        event: resolved.event,
+        event: activeModel.event,
         followed,
         followDistance: publisherRelation?.distance,
         overmuted: publisherRelation?.isOvermuted,
@@ -253,33 +311,33 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     : null;
   void sg.version;
 
-  const { comments } = useComments(resolved?.event.id ?? "");
-  const { statuses } = useSeedingStatus(resolved?.infoHashHex ?? "");
+  const { comments } = useComments(activeModel?.event.id ?? "");
+  const { statuses } = useSeedingStatus(activeModel?.infoHashHex ?? "");
   const { index: healthIndex } = useSwarmHealth();
-  const cachedPublisherProfile = useProfile(resolved?.event.pubkey);
+  const cachedPublisherProfile = useProfile(activeModel?.event.pubkey);
 
   const lineage = useMemo(() => {
-    if (!resolved) return null;
-    return buildModelLineage(resolved, catalog.byModelId.values());
-  }, [resolved, catalog]);
+    if (!activeModel) return null;
+    return buildModelLineage(activeModel, catalog.byModelId.values());
+  }, [activeModel, catalog]);
 
   const pyFiles = useMemo(
-    () => (resolved ? findPreviewablePythonFiles(resolved.files) : []),
-    [resolved],
+    () => (activeModel ? findPreviewablePythonFiles(activeModel.files) : []),
+    [activeModel],
   );
 
   const neventStr = useMemo(() => {
-    if (!resolved) return "";
+    if (!activeModel) return "";
     try {
       return nip19.neventEncode({
-        id: resolved.event.id,
-        author: resolved.event.pubkey,
+        id: activeModel.event.id,
+        author: activeModel.event.pubkey,
         relays: ["wss://relay.nostrface.co", "wss://relay2.nostrface.co"],
       });
     } catch {
-      return resolved.event.id;
+      return activeModel.event.id;
     }
-  }, [resolved]);
+  }, [activeModel]);
 
   const variantSiblings = useMemo(() => {
     if (!lineage || lineage.totalNodes < 2) return [];
@@ -295,29 +353,29 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
   const [lightning, setLightning] = useState<PublisherLightning | null>(null);
   useEffect(() => {
-    if (!resolved) return;
+    if (!activeModel) return;
     let cancelled = false;
-    fetchPublisherLightning(resolved.event.pubkey).then((l) => {
+    fetchPublisherLightning(activeModel.event.pubkey).then((l) => {
       if (!cancelled) setLightning(l);
     });
     return () => {
       cancelled = true;
     };
-  }, [resolved]);
-  const zap = useZap(resolved?.event, lightning?.lud16);
+  }, [activeModel]);
+  const zap = useZap(activeModel?.event, lightning?.lud16);
 
   const [commentText, setCommentText] = useState("");
   const [posting, setPosting] = useState(false);
   const [postMsg, setPostMsg] = useState<string | null>(null);
   const submitComment = async () => {
-    if (!resolved || !commentText.trim()) return;
+    if (!activeModel || !commentText.trim()) return;
     setPosting(true);
     setPostMsg(null);
     try {
       const res = await postComment({
-        rootEventId: resolved.event.id,
-        modelAddress: resolved.modelId,
-        publisherPubkey: resolved.event.pubkey,
+        rootEventId: activeModel.event.id,
+        modelAddress: activeModel.modelId,
+        publisherPubkey: activeModel.event.pubkey,
         content: commentText.trim(),
       });
       setPostMsg(
@@ -335,12 +393,12 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
   const [seedingMsg, setSeedingMsg] = useState<string | null>(null);
   const seedThis = async () => {
-    if (!resolved) return;
+    if (!activeModel) return;
     setSeedingMsg(null);
     try {
       const res = await publishSeedingStatus({
-        infoHashHex: resolved.infoHashHex,
-        modelId: resolved.modelId,
+        infoHashHex: activeModel.infoHashHex,
+        modelId: activeModel.modelId,
         note: "I'm seeding this",
       });
       setSeedingMsg(
@@ -355,14 +413,14 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
 
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const report = async (reportType: string) => {
-    if (!resolved) return;
+    if (!activeModel) return;
     setActionMsg(null);
     try {
       const res = await publishReport({
         reportType,
-        eventId: resolved.event.id,
-        targetPubkey: resolved.event.pubkey,
-        infoHashHex: resolved.infoHashHex,
+        eventId: activeModel.event.id,
+        targetPubkey: activeModel.event.pubkey,
+        infoHashHex: activeModel.infoHashHex,
       });
       setActionMsg(
         res.accepted
@@ -374,14 +432,14 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     }
   };
   const mutePublisher = () => {
-    if (!resolved) return;
-    const pk = resolved.event.pubkey;
+    if (!activeModel) return;
+    const pk = activeModel.event.pubkey;
     const nowMuted = toggleLocalMute(pk);
     setActionMsg(nowMuted ? "publisher muted locally" : "publisher unmuted");
   };
   const followPublisher = () => {
-    if (!resolved) return;
-    toggleLocalFollow(resolved.event.pubkey);
+    if (!activeModel) return;
+    toggleLocalFollow(activeModel.event.pubkey);
   };
 
   const copy = async (label: string, value: string) => {
@@ -394,7 +452,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     }
   };
 
-  if (!resolved) {
+  if (!activeModel) {
     if (targetModelId && status !== "connecting" && status !== "error") {
       return (
         <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-10">
@@ -418,7 +476,8 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     );
   }
 
-  const m = resolved;
+  const m = activeModel;
+  const upstreamClaimRepo = upstreamHfRepoOf(m);
   const magnet = magnetFor(m);
   const shaCount = m.files.filter((f) => f.sha256).length;
   const health = resolveHealth(m, healthIndex);
@@ -690,6 +749,15 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               </span>
               {publisherRelation && <SocialDistanceBadge relation={publisherRelation} size={15} />}
             </Link>
+            {activePublisherEntry?.labVerified && (
+              <Badge
+                tone="verified"
+                className="border-primary/60 bg-primary-tint text-primary font-semibold"
+              >
+                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                Official Lab
+              </Badge>
+            )}
             {lightning?.nip05Verified && lightning.nip05Display && (
               <Link to={`/p/${publisherNpub}`}>
                 <Badge tone="verified" className="normal-case tracking-normal hover:border-primary">
@@ -697,6 +765,15 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   {lightning.nip05Display}
                 </Badge>
               </Link>
+            )}
+            {publisherResolution && publisherResolution.coSigners.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 rounded border border-ok/35 bg-ok-tint/60 px-1.5 py-0.5 text-[10px] font-semibold text-ok"
+                title="Multiple independent Nostr pubkeys signed this exact canonical BEP-52 infohash"
+              >
+                <Check className="w-3 h-3" aria-hidden="true" />
+                Co-signed +{publisherResolution.coSigners.length}
+              </span>
             )}
             <button
               type="button"
@@ -742,10 +819,127 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   ? "Following (Nostr)"
                   : "Follow"}
             </button>
+            {!activePublisherEntry?.labVerified && upstreamClaimRepo && (
+              <button
+                type="button"
+                onClick={() => setClaimOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
+                  claimOpen
+                    ? "border-primary bg-primary-tint text-primary"
+                    : "border-edge bg-panel-subtle text-ink-faint hover:border-primary hover:text-primary"
+                }`}
+                title={`Zero-gatekeeper cryptographic claim for ${orgPart || upstreamClaimRepo}`}
+              >
+                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                {orgPart ? `Claim as ${orgPart}` : "Claim model"}
+              </button>
+            )}
             {trust && trust.warnings.length > 0 && (
               <span className="text-warn">· {trust.warnings.join(" · ")}</span>
             )}
           </div>
+
+          {/* Multi-Publisher / Co-Signer Switcher */}
+          {publisherResolution && publisherResolution.publishers.length > 1 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-1 font-mono text-[11px]">
+              <span className="text-[10px] uppercase tracking-widest text-ink-faint mr-0.5">
+                Publishers ({publisherResolution.publishers.length}):
+              </span>
+              {publisherResolution.publishers.map((entry) => {
+                const pk = entry.model.event.pubkey.toLowerCase();
+                const isActive = entry.model.event.id === m.event.id;
+                const label = coolName(pk);
+                const tierLabel = entry.labVerified
+                  ? "OFFICIAL LAB"
+                  : entry.wotTrusted
+                    ? "TRUSTED"
+                    : "SELF-CLAIMED";
+                return (
+                  <button
+                    key={entry.model.event.id}
+                    type="button"
+                    onClick={() => setSelectedPublisherKey(pk)}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[10px] transition-colors cursor-pointer ${
+                      isActive
+                        ? "border-primary bg-primary-tint text-primary font-semibold"
+                        : "border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-ink"
+                    }`}
+                    title={`View signed kind:2003 event by ${toNpub(pk)} (${tierLabel}${entry.sameInfoHash ? " · exact SHA-256 co-signer" : ""})`}
+                  >
+                    <span>{label}</span>
+                    <span className="opacity-70">· {tierLabel}</span>
+                    {entry.sameInfoHash && !isActive && (
+                      <span className="text-ok">· same hash</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Zero-Gatekeeper Official Lab Claim Drawer */}
+          {claimOpen && upstreamClaimRepo && (
+            <div className="rounded border border-primary/40 bg-panel-subtle p-3.5 space-y-2.5 font-mono text-xs mt-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-primary">
+                  Claim &amp; Self-Publish as Official Lab ({orgPart || upstreamClaimRepo})
+                </span>
+                <Link
+                  to="/guides/lab-self-publishing"
+                  className="text-[10px] text-primary hover:underline"
+                >
+                  Full Lab Guide →
+                </Link>
+              </div>
+              <p className="text-[11px] text-ink-dim leading-relaxed">
+                Zero KYC, zero manual approval. Prove ownership cryptographically in 2 steps — your key automatically takes{" "}
+                <strong className="text-ink">#1 Official Lab precedence</strong>, Publisher Zaps route 100% straight to your Lightning address, and NostrFace Indexer becomes a verified co-signer:
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
+                    <span>1. Declare your npub in HF README.md</span>
+                    <button
+                      type="button"
+                      onClick={() => copy("claim-fm", "nostr: npub1<your_lab_npub>")}
+                      className="text-primary hover:underline cursor-pointer"
+                    >
+                      {copied === "claim-fm" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <pre className="text-[11px] text-ink overflow-x-auto">{`---\nnostr: npub1<your_lab_npub>\n---`}</pre>
+                  <div className="text-[10px] text-ink-faint">
+                    Or invisible comment: <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>
+                  </div>
+                </div>
+                <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
+                    <span>2. Sign &amp; publish kind:2003</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copy(
+                          "claim-cli",
+                          `nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`,
+                        )
+                      }
+                      className="text-primary hover:underline cursor-pointer"
+                    >
+                      {copied === "claim-cli" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                  <pre className="text-[11px] text-primary overflow-x-auto whitespace-pre-wrap break-all">{`nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`}</pre>
+                  <div className="text-[10px] text-ink-faint">
+                    Or sign in browser via{" "}
+                    <Link to="/publish" className="text-primary hover:underline">
+                      /publish
+                    </Link>{" "}
+                    (NIP-07).
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Metadata chip strip */}
@@ -1010,7 +1204,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                     {lightning?.lud16 && (
                       <ZapButton
                         size="sm"
-                        target={resolved.event}
+                        target={m.event}
                         lud16={lightning.lud16}
                         endpoint={zap.endpoint}
                         tally={zap.tally}
@@ -1060,7 +1254,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               </Button>
               {lightning?.lud16 && (
                 <ZapButton
-                  target={resolved.event}
+                  target={m.event}
                   lud16={lightning.lud16}
                   endpoint={zap.endpoint}
                   tally={zap.tally}

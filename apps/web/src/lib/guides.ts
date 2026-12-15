@@ -1,6 +1,6 @@
 /**
  * NostrFace Operator Field Manual (`/guides` & `/guides/:slug`).
- * 16 original technical dossiers (`DOC-01` .. `DOC-16`) across 6 mission tracks:
+ * 17 original technical dossiers (`DOC-01` .. `DOC-17`) across 6 mission tracks:
  * starts with Nostr-native fundamentals (open weights, why decentralization matters,
  * Nostr, Nsite/Blossom) followed by hands-on CLI, inference, seeding, trust, and OPSEC playbooks.
  */
@@ -1408,6 +1408,95 @@ sudo systemctl enable --now nostrface-seeder`,
       },
     ],
     cta: { label: "Configure Relays in Settings", to: "/settings" },
+  },
+  {
+    docCode: "DOC-17",
+    slug: "lab-self-publishing",
+    shortTitle: "AI Lab Self-Publishing & Claims",
+    category: "nostr",
+    badge: "AI LABS",
+    readTime: "4 min",
+    title: "Self-Publish & Claim Models as an Official AI Lab",
+    summary:
+      "How AI labs cryptographically claim their models with zero KYC and zero gatekeepers — taking #1 Official Lab precedence over indexers, routing Publisher Zaps directly to the lab, and turning archive indexers into reproducible-build co-signers.",
+    oneLiner: "nf publish ./weights --model-id your-org/Your-Model --nsec $LAB_NSEC",
+    schematicTitle: "Zero-Gatekeeper Official Lab Verification & Co-Signing",
+    schematicFigure: "FIG 17.1",
+    schematicTransport: "HF README Proof → Signed kind:2003 → Tier-1 Precedence",
+    diagramCaption:
+      "Declaring your lab npub in upstream README.md promotes your signed kind:2003 event to #1 Official Lab precedence, routes Publisher Zaps directly to your Lightning address, and turns NostrFace Indexer into a verified co-signer.",
+    highlights: [
+      "Zero KYC, zero API approval — prove repo ownership with 1 line in README.md",
+      "Strict 3-tier precedence: Official Lab > Viewer WoT > Community (never hijacked by timestamps)",
+      "Direct peer-to-peer NIP-57 Publisher Zaps + live seeder-count README SVG badge",
+      "Shared Packing Standard v1.1 infohashes become multi-party reproducible-build co-signatures",
+    ],
+    steps: [
+      {
+        shortLabel: "01 Declare Key",
+        title: "Add your lab npub to your upstream Hugging Face README.md",
+        body: "Generate a dedicated Nostr release-signing keypair for your lab (or use an existing NIP-07 hardware/extension key). Declare your public `npub1…` in your model or dataset `README.md` YAML frontmatter — or as an invisible HTML comment anywhere in the file. Because only maintainers with write access to the upstream repo can commit this line, every NostrFace client verifies it independently with zero central approval:",
+        tabs: [
+          {
+            id: "frontmatter",
+            label: "YAML Frontmatter (Recommended)",
+            description: "Add one line inside your Hugging Face README.md frontmatter block:",
+            commands: [
+              {
+                label: "README.md YAML FRONTMATTER",
+                cmd: "---\nlicense: apache-2.0\nnostr: npub1<your_lab_npub>\n---",
+                note: "Supports a single npub or a YAML list under nostr_npubs: for multiple release keys.",
+              },
+            ],
+          },
+          {
+            id: "comment",
+            label: "Invisible HTML Comment",
+            description: "Keeps your rendered Hugging Face model card completely unchanged:",
+            commands: [
+              {
+                label: "INVISIBLE MARKDOWN COMMENT",
+                cmd: "<!-- nostr: npub1<your_lab_npub> -->",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        shortLabel: "02 Sign Release",
+        title: "Sign & publish your canonical BEP-52 kind:2003 event",
+        body: "Run `nf publish` on your release directory (or sign in browser via `/publish`). NostrFace defaults to **Canonical Packing Standard v1.1**, so if our indexer already archived your repo, your signed event produces the **exact same BitTorrent v1+v2 infohash** — uniting the entire P2P swarm while promoting your lab key to primary ownership:",
+        commands: [
+          {
+            label: "SIGN & PUBLISH VIA CLI",
+            cmd: "nf publish ./weights --model-id your-org/Your-Model --nsec $LAB_NSEC",
+            note: "Computes SHA-256 + BEP-52 hybrid v1+v2 infohashes and broadcasts signed kind:2003 to Nostr relays.",
+          },
+          {
+            label: "OPTIONAL: SET LAB LIGHTNING ADDRESS FOR DIRECT ZAPS",
+            cmd: "# Add \"lud16\": \"releases@your-lab.ai\" to your lab's Nostr kind:0 profile",
+            note: "All Publisher Zaps on your model pages route 100% peer-to-peer straight to your lab.",
+          },
+        ],
+        callout: {
+          tone: "ok",
+          title: "Automatic Handoff & Co-Signatures",
+          body: "The instant your signed kind:2003 event lands, NostrFace promotes your key to Tier-1 OFFICIAL LAB (#1 precedence over indexers and strangers) and displays NostrFace Indexer as a verified co-signer on the exact same infohash.",
+        },
+      },
+      {
+        shortLabel: "03 Embed Badge",
+        title: "Add the live seeder-count badge to your README.md",
+        body: "Let researchers pull your weights over BitTorrent + WebSeed even when centralized hubs throttle or go down by adding your live edge-cached SVG shield (automatically updated with live P2P seeder counts):",
+        commands: [
+          {
+            label: "LIVE README.MD BADGE",
+            cmd: "[![Archived on NostrFace](https://nostrface.co/badge/models/your-org/Your-Model.svg)](https://nostrface.co/your-org/Your-Model)",
+          },
+        ],
+      },
+    ],
+    cta: { label: "Open Browser Publisher", to: "/publish" },
   },
 ];
 
