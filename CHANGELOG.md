@@ -4,6 +4,34 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
+## v0.2.0 (2026-12-16) — Pandora 3D Model Forest, Operator Field Manual, Lab Badges, `.py` Audit & Zero-DNS Nsite
+
+### 1. Procedural 3D Botanical Model Forest (`/discover/3d`) (`9c8f196`, `080c76b`, `bf802c6`, `a9196f7`, `38cce84`)
+- Replaced the 3-panel tree pager with a continuous, living **3D Model Forest** at `/discover/3d` (matching `/swarm/3d`) where larger model families grow thicker trunks and richer canopies.
+- Custom procedural bark textures, veined leaf clusters, GPU wind/LOD shaders, smooth orbit/pan exploration, and **Avatar Pandora bioluminescent night mode** (glowing tendrils, fireflies, and luminous root moss) synced automatically to site/system theme with manual override.
+
+### 2. Operator Field Manual (`/guides` & `/guides/:slug`) (`fbb3725`, `26921ab`, `118693d`, `354e579`, `b4853de`)
+- Shipped 16 structured dossiers (`DOC-01`–`DOC-16`) opening with Nostr-native fundamentals (**What Are Open-Weight Models**, **Why Decentralization Matters**, **What Is Nostr**, **What Is Nsite**) followed by 12 operator playbooks (CLI pulls, one-command local inference via `nf run`, slice seeding, cross-seeding, `HF_ENDPOINT` proxy, `.onion` relays, RSS/Torznab, WoT/Zaps).
+- Split Mission Control hero with live terminal preview, sticky Mission Tracks rail, asymmetric Bento dossier grid aligned to the `1440px` shell, 16 custom theme-aware blueprint SVG diagrams, per-dossier SSR `<title>`/OG tags, and full `sitemap.xml` coverage.
+
+### 3. Model Detail Power Tools & Always-Visible README.md Badges (`22708a9`, `c7d4086`, `442ff40`, `67bc559`)
+- **Live Edge SVG Badges (`/badge/<models|datasets>/<org>/<repo>.svg`, `/badge/<hash>.svg`):** Real-time edge-cached shields showing live swarm seeder counts (`archived · N seeders`) surfaced in a permanent right-sidebar **README.md Badge** card on every model page, a **`Copy Badge`** button on completed `/archive` cards, and a **`README.md Badge for Labs`** card on `/publish`.
+- **Static `.py` Security Audit:** Client-side scanner inspects custom Python files in model repos (`trust_remote_code`, `eval`/`exec`, `subprocess`, `pickle`, `os.system`, network calls) with a multi-file switcher and line-level highlighting.
+- **Variant Switcher, HF Update Check & Share Drawer:** Switch between sibling quantizations/variants right from the model header, check upstream Hugging Face for newer commits (`Up to date`, `Rescued Archive`, or 1-click `Archive Latest →`), and share clean links (`URL`, `nostr:nevent1…`, `magnet:?`, X).
+- **Compact Layout & Signature Race Fix:** Moved compact **Download & Use** into the 8-col grid beside Swarm Health and fixed an SPA navigation race that could hydrate unsigned `/api/stats.json` summaries as `SIG INVALID` (`1,735 / 1,735` relay events verified valid).
+
+### 4. Indexer Zaps, Profile Search/Pagination & Zero-DNS Nsite (`26da43a`, `e043d4a`)
+- **NIP-57 Zaps for the Official Indexer:** Published `lud16: nostrface@cake.cash` on the official `_@nostrface.co` `kind:0` profile and `/donate` page.
+- **Publisher Profile Overhaul (`/p/:npub`):** Added URL-synced instant search (`?q=`), `All/Models/Datasets` filters, multi-metric sorting, Cards/Table toggle, and cursor pagination.
+- **Nsite Footer + NIP-65/Blossom Discovery:** Linked **`Nsite`** directly beside **`Tor .onion`** in the global footer (`npub14w4…fyd3c.nsite.lol`) and published signed `kind:10002` (NIP-65 relay list) + `kind:10063` (Blossom server list) so any Nsite gateway resolves NostrFace automatically.
+
+### 5. Archiver Resilience & CLI Packing Parity (`6ce20d8`, `67bc559`, `801adf9`)
+- Aligned default `nf publish` packer in `@nostrface/cli` with **Canonical Packing Standard v1.1**.
+- Added automatic `>440 KiB` event `files`-tag compaction (preserving metadata + largest shards under the 512 KiB relay cap while BEP-52 `btmh` anchors full integrity) and explicit relay rejection logging in `scripts/hf-archiver.mjs`.
+- Added a one-click **`Retry`** button on failed `/archive` cards (supporting subfolder jobs) and automatic stale-failure pruning on re-enqueue.
+
+---
+
 ## 2026-12-15 (Wave 3) — Full-Stack Security Hardening, Packing Standard v1.1, 3D Lineage Forest & Open Discovery APIs
 
 ### 1. Security Hardening Audit — Verified Fixed (`2260cb7`, `0cd8f61`, `2721939`, `nf-rs v0.1.4`, `nf-go v0.1.4`)

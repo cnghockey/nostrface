@@ -20,6 +20,10 @@ import Donate from "./pages/Donate";
 import Profile from "./pages/Profile";
 import { NSITE_URL, ONION_URL } from "./lib/store";
 import { warmSocialGraph } from "./lib/socialGraph";
+import pkg from "../package.json";
+
+const APP_VERSION = `v${pkg.version}`;
+const CHANGELOG_URL = "https://github.com/nostrface/nostrface/blob/main/CHANGELOG.md";
 
 const Swarm3D = lazy(() => import("./pages/Swarm3D"));
 
@@ -111,6 +115,15 @@ export default function App() {
             <div className="flex items-center gap-2">
               <NostrFaceLogo size={20} />
               <span className="font-semibold text-ink">nostrface.co</span>
+              <a
+                href={CHANGELOG_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded border border-edge-strong bg-panel-subtle px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:border-primary transition-colors"
+                title={`NostrFace ${APP_VERSION} release notes`}
+              >
+                {APP_VERSION}
+              </a>
             </div>
             <span className="hidden sm:inline text-edge-strong">·</span>
             <span>MIT Licensed · Zero central storage · Zero telemetry</span>

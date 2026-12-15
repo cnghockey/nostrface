@@ -26,6 +26,7 @@ import HeroSwarmBackdrop from "../components/HeroSwarmBackdrop";
 import CatalogStatsStrip, { computeCatalogKpi } from "../components/CatalogStatsStrip";
 import PublisherBadge from "../components/PublisherBadge";
 import Swarm3DPreviewCard from "../components/Swarm3DPreviewCard";
+import pkg from "../../package.json";
 
 type HeroTab = "search" | "seed" | "install";
 
@@ -299,6 +300,18 @@ export default function Home() {
         <HeroSwarmBackdrop />
         <div className="relative z-10 mx-auto max-w-[1080px] px-4 sm:px-6 pt-14 sm:pt-20 pb-14 sm:pb-18 space-y-8 text-center">
           <div className="space-y-4 max-w-2xl mx-auto">
+            <a
+              href="https://github.com/nostrface/nostrface/blob/main/CHANGELOG.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border border-edge-strong bg-panel-subtle/90 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-dim hover:border-primary hover:text-primary transition-colors"
+              title={`Read NostrFace v${pkg.version} release notes`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+              <span className="text-primary">NostrFace v{pkg.version}</span>
+              <span className="text-edge-strong">·</span>
+              <span>Nostr · Tor .onion · Nsite</span>
+            </a>
             <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-ink leading-[1.08]">
               Uncensorable AI weights,{" "}
               <span className="text-primary">verified by math.</span>
