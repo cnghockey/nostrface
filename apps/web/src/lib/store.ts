@@ -34,7 +34,7 @@ export const DEFAULT_FOLLOWS = import.meta.env.DEV
   : ["abab7fb1838a7aa61cedb1398107651aba219b79c5835eb0c70b58a676d46742"];
 
 export interface SocialGraphSettings {
-  /** Optional custom perspective pubkey (64-hex). Null = auto (NIP-07 or public discovery root). */
+  /** Optional custom perspective pubkey (64-hex). Null = auto (connected viewer or local lists only). */
   customRoot: string | null;
   /** Allow fetching a fresh signed Hashtree social graph snapshot on cold start (clearnet only). */
   publicGraphSnapshot: boolean;

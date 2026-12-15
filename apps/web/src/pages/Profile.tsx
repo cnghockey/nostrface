@@ -378,9 +378,9 @@ export default function Profile() {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2 text-ink">
                 <Network className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span className="font-semibold">{relation.description}</span>
-                <span className="text-ink-faint">
-                  · {relation.rootedAtViewer ? "your social graph" : "public discovery graph"}
+                <span className="font-semibold">
+                  {relation.distance !== null || relation.isMuted || relation.isOvermuted
+                    ? relation.description : "Nostr connections"}
                 </span>
               </div>
               <div className="flex items-center gap-4 text-[11px] text-ink-dim tabular-nums">

@@ -74,7 +74,7 @@ interface RelayProbeState {
 }
 
 function distanceBucketLabel(d: number, rootedAtViewer: boolean): string {
-  if (d === 0) return rootedAtViewer ? "0 · Root (You)" : "0 · Public graph root";
+  if (d === 0) return rootedAtViewer ? "0 · Root (You)" : "0 · Selected graph root";
   if (d === 1) return "1 · Direct follows";
   if (d === 2) return "2 · 2nd degree";
   if (d === 3) return "3 · 3rd degree";
@@ -256,7 +256,7 @@ export default function Settings() {
     setGraphErr(null);
     setCustomSocialGraphRoot(null);
     setCustomRootInput("");
-    setGraphMsg("Using automatic root (NIP-07 when connected, else public discovery graph)");
+    setGraphMsg("Using your connected account or local follows and mutes");
   };
 
   const onSyncGraph = async () => {
@@ -815,7 +815,7 @@ export default function Settings() {
                         <div key={row.distance} className="space-y-0.5">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="text-ink-dim">
-                              {distanceBucketLabel(row.distance, graphStats.rootedAtViewer)}
+                              {distanceBucketLabel(row.distance, graphStats.root === graphStats.viewerPubkey)}
                             </span>
                             <span className="text-ink font-semibold tabular-nums">
                               {row.count.toLocaleString()}
@@ -848,19 +848,18 @@ export default function Settings() {
                   </div>
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-dim">
                     <span>Active:</span>
-                    <PublisherBadge
+                    {graphStats.root ? <PublisherBadge
                       pubkey={graphStats.root}
                       relation={getSocialRelation(graphStats.root)}
                       compact
-                    />
-                    <span className="text-ink-faint">({graphStats.rootMode})</span>
+                    /> : "Local follows and mutes only"}
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <MonoInput
                     value={customRootInput}
                     onChange={(e) => setCustomRootInput(e.target.value)}
-                    placeholder="npub1… or 64-hex (leave empty for auto NIP-07 / public graph)"
+                    placeholder="npub1… or 64-hex (optional)"
                     onKeyDown={(e) => e.key === "Enter" && applyCustomRoot()}
                     aria-label="Custom social graph root pubkey"
                     className="min-w-0 flex-1"
@@ -877,7 +876,7 @@ export default function Settings() {
                   </div>
                 </div>
                 <p className="font-mono text-[11px] text-ink-faint">
-                  Automatically looks up and subscribes live to your kind:3 follow list &amp; kind:10000 mute list via NIP-07 or an imported key, or set any Nostr npub above to browse from their trust perspective without signing in.
+                  By default, only your local follows and mutes apply. Connect an account to use its Nostr lists, or enter a public key to use that account’s network and trust its direct follows.
                 </p>
               </div>
 

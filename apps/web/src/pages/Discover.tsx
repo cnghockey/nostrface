@@ -247,7 +247,7 @@ export default function Discover() {
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-info" aria-hidden="true" />
                 <span>
-                  {sg.stats.rootedAtViewer ? "Your graph" : "Public graph"} ·{" "}
+                  {sg.stats.rootMode === "none" ? "Known profiles" : "Social graph"} ·{" "}
                   {sg.stats.users.toLocaleString()} users
                 </span>
               </Link>

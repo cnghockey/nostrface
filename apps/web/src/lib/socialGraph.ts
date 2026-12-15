@@ -10,10 +10,8 @@
  *    signed Hashtree snapshot (`loadGraphBootstrap`) while replaying any live
  *    events observed in flight, and runs bounded NIP-77 catch-up
  *    (`startGraphSync`) against public graph relays.
- *  - Roots at a user-selected custom npub, or at a connected NIP-07 pubkey once
- *    their follow list is observed, and otherwise falls back to the public
- *    discovery root (Sirius Business / Iris) so fresh visitors immediately see
- *    multi-hop Web-of-Trust distances, known followers, and overmute warnings.
+ *  - Uses the connected viewer or an explicit custom root for discovery.
+ *    Without either, only local follows and mutes influence relationships.
  *  - Separates multi-hop discovery/filtering from nondelegated author authority
  *    (`chooseTrustedAuthors`) for trusted swarm-health reporters.
  */
@@ -50,8 +48,11 @@ import {
 
 const RECEIPT = socialGraphReceiptJson as MobileGraphReceipt;
 
-export const DEFAULT_SOCIAL_GRAPH_ROOT = RECEIPT.root.toLowerCase();
-export const DEFAULT_SOCIAL_GRAPH_LABEL = "Sirius Business (public graph)";
+export const SNAPSHOT_ROOT = RECEIPT.root.toLowerCase();
+// The graph library requires a key even when no perspective is selected.
+// Never use this placeholder for discovery, trust, or relay lookups.
+const NO_ROOT = "0".repeat(64);
+type RootMode = "none" | "nip07" | "local" | "custom";
 export const UNKNOWN_FOLLOW_DISTANCE = 1000;
 
 /** Dedicated NIP-77 & public social relays (clearnet only; skipped on .onion). */
@@ -97,6 +98,7 @@ export type SocialBadgeState =
   | null;
 
 export interface SocialRelation {
+  isViewer: boolean;
   pubkey: string;
   /** Effective distance: 0 = self/root, 1 = following (local or graph), 2..N = graph hops, null = unconnected */
   distance: number | null;
@@ -134,9 +136,9 @@ export interface SocialGraphStats {
   syncing: boolean;
   liveSubscribed: boolean;
   source: SocialGraphSource;
-  root: string;
+  root: string | null;
   rootedAtViewer: boolean;
-  rootMode: "public" | "nip07" | "local" | "custom";
+  rootMode: RootMode;
   viewerPubkey: string | null;
   users: number;
   follows: number;
@@ -221,6 +223,7 @@ function ordinal(n: number): string {
 }
 
 export function describeSocialRelation(params: {
+  isViewer: boolean;
   distance: number | null;
   followedByFriendsCount: number;
   muted: boolean;
@@ -231,13 +234,13 @@ export function describeSocialRelation(params: {
 }): string {
   if (params.muted) return "Muted";
   if (params.distance === 0) {
-    return params.rootedAtViewer ? "You" : `Network root · ${DEFAULT_SOCIAL_GRAPH_LABEL}`;
+    return params.isViewer ? "You" : "Selected graph root";
   }
   if (params.distance === 1) {
     if (params.isGraphFollow && params.isLocalFollow) return "Following";
     if (params.isGraphFollow) return "Following (Nostr)";
     if (params.isLocalFollow) return "Following (local WoT)";
-    return "Followed by public graph";
+    return "Direct follow";
   }
   if (params.overmuted) {
     return "More mutes than follows in network";
@@ -373,8 +376,8 @@ let bootstrapReplayUnits = 0;
 // Identity & root state
 let connectedViewerPubkey: string | null = null;
 let connectedViewerSource: "nip07" | "local" | null = null;
-let requestedRoot = DEFAULT_SOCIAL_GRAPH_ROOT;
-let rootMode: "public" | "nip07" | "local" | "custom" = "public";
+let requestedRoot = NO_ROOT;
+let rootMode: RootMode = "none";
 let rootActivationPromise: Promise<void> | null = null;
 const fetchedRootSocial = new Set<string>();
 const fetchedProfileSocial = new Set<string>();
@@ -457,27 +460,22 @@ function getTrackedOwnPubkey(): string | null {
   return null;
 }
 
-function computeDesiredRoot(): { root: string; mode: "public" | "nip07" | "local" | "custom" } {
+function computeDesiredRoot(): { root: string; mode: RootMode } {
   const settings = loadSocialGraphSettings();
   if (settings.customRoot && isHex64(settings.customRoot)) {
     return { root: settings.customRoot, mode: "custom" };
   }
   if (connectedViewerPubkey && isHex64(connectedViewerPubkey)) {
-    // Switch to the viewer's own root as soon as we know they follow at least one
-    // account (or have a loaded kind:3 list); otherwise keep public discovery root
-    // warm while the live kind:3 lookup/subscription watches for their follow list.
-    if (
-      graphInstance &&
-      (graphInstance.getFollowedByUser(connectedViewerPubkey).size > 0 ||
-        graphInstance.getFollowListCreatedAt(connectedViewerPubkey) !== undefined)
-    ) {
-      return {
-        root: connectedViewerPubkey,
-        mode: connectedViewerSource === "local" ? "local" : "nip07",
-      };
-    }
+    return {
+      root: connectedViewerPubkey,
+      mode: connectedViewerSource === "local" ? "local" : "nip07",
+    };
   }
-  return { root: DEFAULT_SOCIAL_GRAPH_ROOT, mode: "public" };
+  return { root: NO_ROOT, mode: "none" };
+}
+
+function hasActivePerspective(): boolean {
+  return rootMode !== "none" && graphInstance?.getRoot() === requestedRoot;
 }
 
 function buildStats(): SocialGraphStats {
@@ -491,7 +489,7 @@ function buildStats(): SocialGraphStats {
 
   const distances: SocialGraphDistanceBucket[] = [];
   let reachable = 0;
-  for (const [k, count] of Object.entries(size.sizeByDistance)) {
+  for (const [k, count] of Object.entries(hasActivePerspective() ? size.sizeByDistance : {})) {
     const d = Number(k);
     if (!Number.isInteger(d) || d < 0 || d >= UNKNOWN_FOLLOW_DISTANCE || count <= 0) continue;
     distances.push({ distance: d, count });
@@ -502,7 +500,7 @@ function buildStats(): SocialGraphStats {
   const totalIdentities = g ? g.getInternalData().ids.size : 0;
   const unreachable = Math.max(0, totalIdentities - reachable);
   const activeRoot = g ? g.getRoot() : requestedRoot;
-  const rootedAtViewer = rootMode !== "public";
+  const rootedAtViewer = hasActivePerspective();
 
   cachedStats = {
     loaded,
@@ -510,7 +508,7 @@ function buildStats(): SocialGraphStats {
     syncing,
     liveSubscribed: Boolean(liveRootSub?.connected && !liveRootSub.disposed),
     source: graphSource,
-    root: activeRoot,
+    root: rootedAtViewer ? activeRoot : null,
     rootedAtViewer,
     rootMode,
     viewerPubkey: connectedViewerPubkey,
@@ -539,7 +537,7 @@ export function getTrustedAuthoritySet(): ReadonlySet<string> {
   const localFollows = loadFollows();
   const localMutes = loadMutes();
   const g = graphInstance;
-  const rootedAtViewer = rootMode !== "public";
+  const rootedAtViewer = hasActivePerspective();
   const activeRoot = g ? g.getRoot() : requestedRoot;
 
   const directFollows = new Set<string>(localFollows);
@@ -632,7 +630,7 @@ export function getSocialRelation(rawPubkey: string | null | undefined): SocialR
   const isLocalMute = Boolean(pubkey && localMutes.includes(pubkey));
 
   const g = graphInstance;
-  const rootedAtViewer = rootMode !== "public";
+  const rootedAtViewer = hasActivePerspective();
   const activeRoot = g ? g.getRoot() : requestedRoot;
 
   let graphDistance: number | null = null;
@@ -645,17 +643,19 @@ export function getSocialRelation(rawPubkey: string | null | undefined): SocialR
   let graphOvermuted = false;
 
   if (g && pubkey) {
+    followerCount = g.followerCount(pubkey);
+    followingCount = g.getFollowedByUser(pubkey).size;
+  }
+  if (g && pubkey && rootedAtViewer) {
     const rawDist = g.getFollowDistance(pubkey);
     graphDistance = rawDist < UNKNOWN_FOLLOW_DISTANCE ? rawDist : null;
     const friends = g.followedByFriends(pubkey);
     if (friends.size > 0) {
       followedByFriends = [...friends].filter(isHex64).sort();
     }
-    followerCount = g.followerCount(pubkey);
-    followingCount = g.getFollowedByUser(pubkey).size;
     mutedByFriendsCount = g.mutedByFriendsCount(pubkey);
-    isGraphFollow = rootedAtViewer && isHex64(activeRoot) && g.isFollowing(activeRoot, pubkey);
-    isGraphMute = rootedAtViewer && isHex64(activeRoot) && g.isMuting(activeRoot, pubkey);
+    isGraphFollow = g.isFollowing(activeRoot, pubkey);
+    isGraphMute = g.isMuting(activeRoot, pubkey);
     graphOvermuted = g.isOvermuted(pubkey);
   }
 
@@ -687,6 +687,7 @@ export function getSocialRelation(rawPubkey: string | null | undefined): SocialR
   });
 
   const description = describeSocialRelation({
+    isViewer: pubkey === connectedViewerPubkey,
     distance,
     followedByFriendsCount: followedByFriends.length,
     muted: isMuted,
@@ -698,6 +699,7 @@ export function getSocialRelation(rawPubkey: string | null | undefined): SocialR
 
   return {
     pubkey,
+    isViewer: pubkey === connectedViewerPubkey,
     distance,
     graphDistance,
     followedByFriends,
@@ -754,9 +756,10 @@ export function getUserFollowersFromGraph(
   const pubkey = normalizeHexPubkey(rawPubkey);
   if (!pubkey || !graphInstance) return [];
   const g = graphInstance;
+  const ranked = hasActivePerspective();
   return [...g.getFollowersByUser(pubkey)]
     .filter(isHex64)
-    .sort((a, b) => g.getFollowDistance(a) - g.getFollowDistance(b) || a.localeCompare(b))
+    .sort((a, b) => (ranked ? g.getFollowDistance(a) - g.getFollowDistance(b) : 0) || a.localeCompare(b))
     .slice(0, limit);
 }
 
@@ -840,7 +843,7 @@ function startFreshHashtreeUpgrade(embeddedGraph: SocialGraph): void {
     try {
       const { loadGraphBootstrap } = await import("nostr-social-graph/publicGraphSync");
       const fresh = await loadGraphBootstrap({
-        root: DEFAULT_SOCIAL_GRAPH_ROOT,
+        root: SNAPSHOT_ROOT,
         signal: controller.signal,
       });
       if (controller.signal.aborted || graphInstance !== embeddedGraph) return;
@@ -952,7 +955,7 @@ async function createInitialSocialGraph(): Promise<SocialGraph> {
   const storedBytes = stored ? extractRecordBytes(stored) : null;
   if (storedBytes && storedBytes.byteLength <= MAX_STORED_SNAPSHOT_BYTES) {
     try {
-      const restored = await SocialGraph.fromBinary(DEFAULT_SOCIAL_GRAPH_ROOT, storedBytes);
+      const restored = await SocialGraph.fromBinary(computeDesiredRoot().root, storedBytes);
       if (restored.size().users > 0) {
         graphSource = stored?.source ?? "indexeddb";
         lastSyncedAt = typeof stored?.syncedAt === "number" ? stored.syncedAt : null;
@@ -976,7 +979,7 @@ async function createInitialSocialGraph(): Promise<SocialGraph> {
   }
 
   graphSource = "empty";
-  return new SocialGraph(DEFAULT_SOCIAL_GRAPH_ROOT);
+  return new SocialGraph(computeDesiredRoot().root);
 }
 
 /** Warm the social graph asynchronously (idempotent, never blocks initial render). */
@@ -1002,8 +1005,9 @@ export async function warmSocialGraph(): Promise<SocialGraph> {
         loading = false;
         lastError = err instanceof Error ? err.message : String(err);
         const { SocialGraph } = await loadSocialGraphModule();
-        const fallback = new SocialGraph(DEFAULT_SOCIAL_GRAPH_ROOT);
+        const fallback = new SocialGraph(computeDesiredRoot().root);
         graphInstance = fallback;
+        await activateDesiredRoot();
         loaded = true;
         notify();
         return fallback;
@@ -1470,9 +1474,8 @@ export async function syncSocialGraphNow(): Promise<{
   let appliedEvents = 0;
   try {
     const graph = await warmSocialGraph();
-    const activeRoot =
-      loadSocialGraphSettings().customRoot ?? connectedViewerPubkey ?? graph.getRoot();
-    appliedEvents += await fetchRootSocialLists(activeRoot, { force: true });
+    const activeRoot = getTrackedOwnPubkey();
+    if (activeRoot) appliedEvents += await fetchRootSocialLists(activeRoot, { force: true });
     void ensureLiveRootSubscription();
 
     if (!isOnionOrigin() && loadSocialGraphSettings().relayGraphSync) {
@@ -1580,7 +1583,7 @@ export function __setSocialGraphForTest(
   options: {
     source?: SocialGraphSource;
     nip07Pubkey?: string | null;
-    rootMode?: "public" | "nip07" | "local" | "custom";
+    rootMode?: RootMode;
   } = {},
 ): void {
   stopCatchup?.();
@@ -1604,8 +1607,8 @@ export function __setSocialGraphForTest(
       ? "local"
       : "nip07"
     : null;
-  rootMode = options.rootMode ?? (options.nip07Pubkey ? "nip07" : "public");
-  requestedRoot = graph?.getRoot() ?? DEFAULT_SOCIAL_GRAPH_ROOT;
+  rootMode = options.rootMode ?? (options.nip07Pubkey ? "nip07" : "none");
+  requestedRoot = graph?.getRoot() ?? NO_ROOT;
   lastError = null;
   fetchedRootSocial.clear();
   fetchedProfileSocial.clear();

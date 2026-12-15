@@ -473,21 +473,15 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               )}
               <span>{copied === "pub" ? "Copied" : "npub"}</span>
             </button>
-            <span
-              className={
-                publisherRelation?.isOvermuted || publisherRelation?.isMuted
-                  ? "text-warn"
-                  : publisherRelation?.distance !== null &&
-                      publisherRelation?.distance !== undefined &&
-                      publisherRelation.distance <= 1
-                    ? "text-ok"
-                    : publisherRelation?.distance === 2
-                      ? "text-info"
-                      : "text-ink-faint"
-              }
-            >
-              · {publisherRelation ? publisherRelation.description : "Outside loaded social graph"}
-            </span>
+            {publisherRelation && (publisherRelation.distance !== null || publisherRelation.isMuted || publisherRelation.isOvermuted) && (
+              <span className={
+                publisherRelation.isOvermuted || publisherRelation.isMuted ? "text-warn"
+                  : (publisherRelation.distance ?? Infinity) <= 1 ? "text-ok"
+                  : publisherRelation.distance === 2 ? "text-info" : "text-ink-faint"
+              }>
+                · {publisherRelation.description}
+              </span>
+            )}
             <button
               type="button"
               onClick={followPublisher}

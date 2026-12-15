@@ -174,7 +174,7 @@ export function SocialDistanceTag({
         title={relation.description}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        {relation.rootedAtViewer ? "you" : "root"}
+        {relation.isViewer ? "you" : "root"}
       </span>
     );
   }

@@ -15,7 +15,7 @@ import {
 } from "nostr-social-graph/mobileGraphSnapshot";
 import type { ParsedModelEvent, RelaySocket } from "@nostrface/core";
 import {
-  DEFAULT_SOCIAL_GRAPH_ROOT,
+  SNAPSHOT_ROOT,
   __setSocialGraphForTest,
   getSocialGraphSnapshot,
   getSocialRelation,
@@ -121,7 +121,7 @@ describe("bundled nostr-social-graph bootstrap snapshot", () => {
     ]);
     const receipt = JSON.parse(receiptRaw) as MobileGraphReceipt;
     const graph = await verifyMobileGraphSnapshot(new Uint8Array(binBytes), receipt);
-    expect(graph.getRoot()).toBe(DEFAULT_SOCIAL_GRAPH_ROOT);
+    expect(graph.getRoot()).toBe(SNAPSHOT_ROOT);
     const size = graph.size();
     expect(size.users).toBe(receipt.users);
     expect(size.follows).toBe(receipt.follows);
@@ -131,6 +131,34 @@ describe("bundled nostr-social-graph bootstrap snapshot", () => {
 });
 
 describe("socialGraph relations, nondelegated authority, and overmute filtering", () => {
+  it("ignores bundled follow paths and network mutes without a selected root", () => {
+    const root = generateSecretKey();
+    const friend = generateSecretKey();
+    const target = getPublicKey(generateSecretKey());
+    const graph = new SocialGraph(getPublicKey(root));
+    graph.handleEvent([
+      sign(root, 3, [["p", getPublicKey(friend)]]),
+      sign(friend, 10000, [["p", target]]),
+    ] as unknown as SocialGraphEvent[], true);
+    __setSocialGraphForTest(graph);
+    expect(graph.isOvermuted(target)).toBe(true);
+    expect(getSocialGraphSnapshot().stats.root).toBeNull();
+    expect(getSocialGraphSnapshot().stats.distances).toEqual([]);
+    expect(getSocialRelation(getPublicKey(root)).distance).toBeNull();
+    expect(getSocialRelation(getPublicKey(friend)).distance).toBeNull();
+    expect(shouldHideAuthor(target)).toBe(false);
+    expect(getTrustedAuthoritySet().size).toBe(0);
+    saveFollows([getPublicKey(friend)]);
+    saveMutes([target]);
+    expect(getSocialRelation(getPublicKey(friend)).distance).toBe(1);
+    expect(shouldHideAuthor(target)).toBe(true);
+    __setSocialGraphForTest(graph, { nip07Pubkey: getPublicKey(friend), rootMode: "none" });
+    expect(getSocialRelation(getPublicKey(friend)).description).toBe("You");
+    __setSocialGraphForTest(graph, { rootMode: "custom" });
+    expect(getSocialRelation(getPublicKey(root)).description).toBe("Selected graph root");
+    expect(getSocialRelation(getPublicKey(friend)).isGraphFollow).toBe(true);
+  });
+
   it("computes distances 0/1/2/3, followedByFriends, and Iris badge states", async () => {
     const skRoot = generateSecretKey();
     const skAlice = generateSecretKey();
@@ -316,10 +344,9 @@ describe("live root kind:3 / kind:10000 subscription", () => {
     const pkCarol = getPublicKey(skCarol);
     const pkSpammer = getPublicKey(skSpammer);
 
-    // Start rooted at public discovery root with viewer connected via NIP-07
-    // (viewer not yet in graph, so stays on public root until kind:3 arrives)
-    const graph = new SocialGraph(DEFAULT_SOCIAL_GRAPH_ROOT);
-    __setSocialGraphForTest(graph, { nip07Pubkey: pkViewer, rootMode: "public" });
+    // Simulate a connected viewer while the bundled graph is still loading.
+    const graph = new SocialGraph(SNAPSHOT_ROOT);
+    __setSocialGraphForTest(graph, { nip07Pubkey: pkViewer, rootMode: "none" });
 
     const initialFollows = sign(skViewer, 3, [["p", pkAlice]], 1_750_000_100);
     const aliceFollows = sign(skAlice, 3, [["p", pkBob]], 1_750_000_100);
