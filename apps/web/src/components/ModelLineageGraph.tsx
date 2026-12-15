@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUpRight, GitBranch, Layers, Plus, ShieldCheck } from "lucide-react";
 import type { HealthIndex } from "../lib/health";
@@ -6,6 +7,8 @@ import type { LineageNode, LineageReason, ModelLineage } from "../lib/lineage";
 import { humanSize } from "../lib/format";
 import { Badge, Chip } from "./ui";
 import { HealthBadge } from "./HealthBadge";
+
+const LineageTree = lazy(() => import("./LineageTree"));
 
 interface ModelLineageGraphProps {
   lineage: ModelLineage;
@@ -136,6 +139,7 @@ export default function ModelLineageGraph({
   lineage,
   healthIndex,
 }: ModelLineageGraphProps) {
+  const [tree, setTree] = useState(false);
   const tiers: Array<{
     key: "base" | "derivatives" | "quants";
     title: string;
@@ -197,6 +201,12 @@ export default function ModelLineageGraph({
           </p>
         </div>
         <div className="flex items-center gap-2 font-mono text-[11px] text-ink-faint">
+          {hasRelatives && (
+            <button type="button" aria-pressed={tree} onClick={() => setTree(!tree)}
+              className="rounded border border-primary px-3 py-1 text-primary hover:bg-primary-tint">
+              {tree ? "Show cards" : "3D tree"}
+            </button>
+          )}
           <Layers className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
           <span>
             {lineage.totalMatched > lineage.totalNodes
@@ -220,6 +230,10 @@ export default function ModelLineageGraph({
             and it will appear here automatically.
           </p>
         </div>
+      ) : tree ? (
+        <Suspense fallback={<p>Loading 3D tree…</p>}>
+          <LineageTree lineage={lineage} />
+        </Suspense>
       ) : (
         <div className="space-y-2.5">
           {tiers.map((tier, idx) => (

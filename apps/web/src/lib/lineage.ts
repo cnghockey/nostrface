@@ -393,3 +393,35 @@ export function buildModelLineage(
     totalMatched,
   };
 }
+
+// Only exact, unambiguous base_model references establish ancestry.
+// Other family members remain separate roots, linked visually to the viewed archive.
+export function lineageTree(lineage: ModelLineage) {
+  const nodes = [...lineage.base, ...lineage.derivatives, ...lineage.quants].map(node => ({
+    id: node.model.modelId, node: node as LineageNode | null,
+  }));
+  if (lineage.externalBaseModel) nodes.push({ id: lineage.externalBaseModel, node: null });
+  const current = nodes.findIndex(n => n.node?.isCurrent);
+  const parents = nodes.map(({ node }, i) => {
+    const ref = normalizeModelRef(node?.model.baseModel);
+    if (!ref) return -1;
+    const matches = nodes.flatMap((n, j) => normalizeModelRef(n.id) === ref ? [j] : []);
+    return matches.length === 1 && matches[0] !== i ? matches[0] : -1;
+  });
+  // Discard cyclic claims, including cycles in untrusted catalog metadata.
+  const cycle = new Set<number>();
+  const chains = parents.map((_, i) => {
+    const chain: number[] = [];
+    while (i >= 0 && !chain.includes(i)) {
+      chain.push(i);
+      i = parents[i];
+    }
+    if (i >= 0) chain.slice(chain.indexOf(i)).forEach(j => cycle.add(j));
+    return chain;
+  });
+  const branches = nodes.map((n, i) => {
+    const parent = cycle.has(i) ? -1 : parents[i];
+    return { ...n, parent, level: chains[i].filter(j => parents[j] >= 0 && !cycle.has(j)).length };
+  });
+  return { branches, current };
+}

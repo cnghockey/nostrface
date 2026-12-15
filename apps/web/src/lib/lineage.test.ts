@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ParsedModelEvent } from "@nostrface/core";
 import {
   buildModelLineage,
+  lineageTree,
   classifyLineageRole,
   extractFamilyStem,
   isLineageRelated,
@@ -122,5 +123,26 @@ describe("lineage family stem & classification", () => {
     const lineage = buildModelLineage(child, [child]);
     expect(lineage.externalBaseModel).toBe("deepseek-ai/DeepSeek-V4.1-Flash-1214");
     expect(classifyLineageRole(child, false)).toBe("derivative");
+  });
+});
+
+describe("3D lineage tree", () => {
+  it("only draws parent branches for declared bases", () => {
+    const a = mockModel("Qwen/Qwen4", "a");
+    const b = mockModel("user/Qwen4-GGUF", "b", { baseModel: a.modelId });
+    const c = mockModel("user/Qwen4-MLX", "c");
+    const { branches, current } = lineageTree(buildModelLineage(b, [a, b, c]));
+    expect(branches[branches[current].parent].id).toBe(a.modelId);
+    expect(branches[current].level).toBe(1);
+    expect(branches.find(n => n.id === c.modelId)?.parent).toBe(-1);
+  });
+
+  it("includes unarchived bases and breaks cycles", () => {
+    const a = mockModel("org/A", "a", { baseModel: "org/B" });
+    const b = mockModel("org/B", "b", { baseModel: "org/A" });
+    const { branches, current } = lineageTree(buildModelLineage(a, [a]));
+    expect(branches[branches[current].parent].node).toBeNull();
+    const cyclic = lineageTree(buildModelLineage(a, [a, b]));
+    expect(cyclic.branches.map(n => n.parent)).toEqual([-1, -1]);
   });
 });
