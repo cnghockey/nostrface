@@ -29,7 +29,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
   const match = nodes.findIndex(n => n.m.infoHashHex === hash);
   const selected = match >= 0 && trees.some(t => t.id === nodes[match].family)
     ? match : trees[0]?.id ?? 0;
-  const { m, family } = nodes[selected];
+  const currentNode = nodes[selected];
+  const m = currentNode?.m;
+  const family = currentNode?.family ?? -1;
   const index = Math.max(0, trees.findIndex(t => t.id === family));
   const tree = trees[index];
   const count = focused ? 1 : overview ? Math.max(1, trees.length) : compact ? 1 : 3;
@@ -38,7 +40,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
   const go = (i: number) => {
     select(nodes[trees[i].id].m.infoHashHex);
   };
-  const dataset = m.type === "dataset";
+  const dataset = m?.type === "dataset";
   const origin = import.meta.env.DEV && params.get("catalog") === "public" ? "https://nostrface.co" : "";
   const [reset, resetAll] = useState(0);
   useEffect(() => {
@@ -47,6 +49,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     return () => window.removeEventListener("resize", resize);
   }, []);
   const panels = useMemo(() => overview ? [visible] : visible.map(t => [t]), [overview, visible]);
+  if (!m) return null;
   return (
     <section className="flex flex-1 min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -86,7 +89,11 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           </select>
         </div>
         {tree && <div className="flex flex-wrap items-center gap-3">
-          <Link className="break-all text-emerald-300 underline" to={`${origin}/model/${m.infoHashHex}${dataset ? "" : "#lineage"}`}>{m.modelId} ↗</Link>
+          {origin ? (
+            <a className="break-all text-emerald-300 underline" href={`${origin}/model/${m.infoHashHex}${dataset ? "" : "#lineage"}`} target="_blank" rel="noreferrer">{m.modelId} ↗</a>
+          ) : (
+            <Link className="break-all text-emerald-300 underline" to={`/model/${m.infoHashHex}${dataset ? "" : "#lineage"}`}>{m.modelId} ↗</Link>
+          )}
           <span>{humanSize(m.totalSize)}</span>
           {nodes[selected].parent >= 0 && <button className="break-all underline" onClick={() => select(nodes[nodes[selected].parent].m.infoHashHex)}>
             {nodes[selected].inferred ? "Possible base" : "Parent"} · {nodes[nodes[selected].parent].m.modelId}
@@ -171,7 +178,7 @@ function TreeCanvas({ visible, nodes, selected, select, paused, overview, phase 
     wind.current += elapsed / 1000;
     draw.current();
   }, []);
-  useTreeOrbit(orbit, paused, camera, animate);
+  useTreeOrbit(orbit, paused || overview, camera, animate);
   const zoom = (factor: number) => {
     canvas.current?.focus({ preventScroll: true });
     camera.zoom = Math.min(10, Math.max(.6, camera.zoom * factor));
@@ -286,7 +293,8 @@ function TreeCanvas({ visible, nodes, selected, select, paused, overview, phase 
         if (labels.length >= 36) break;
         const p = projected.get(id);
         if (!p) continue;
-        const name = (layout.hubs.get(id) || nodes[id].m.modelId).split("/").pop()!;
+        const rawName = (layout.hubs.get(id) || nodes[id].m.modelId).replace(/\/+$/, "");
+        const name = rawName.split("/").pop() || rawName;
         const text = name.length > 26 ? name.slice(0, 11) + "…" + name.slice(-12) : name;
         const width = ctx.measureText(text).width + 12;
         const x = Math.min(w - width - 3, Math.max(3, p.x - width / 2)), y = p.y + (layout.hubs.has(id) ? 16 : -32);

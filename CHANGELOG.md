@@ -4,6 +4,30 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
+## 2026-12-15 (Wave 3) — Full-Stack Security Hardening, Packing Standard v1.1, 3D Lineage Forest & Open Discovery APIs
+
+### 1. Security Hardening Audit — Verified Fixed (`2260cb7`, `0cd8f61`, `2721939`, `nf-rs v0.1.4`, `nf-go v0.1.4`)
+- Full-stack security audit independently verified fixed across the monorepo (`nostrface`), Rust CLI (`nf-rs v0.1.4`), and Go CLI (`nf-go v0.1.4`):
+  - **NIP-35 Event Trust & Anti-Spoofing:** Strict `created_at` future-skew rejection (`> now + 600s`) across TS/Rust/Go parsers, official `_@nostrface.co` publisher trust preference by default when `--author` is omitted, and strict 40/64-hex `x` info-hash validation + Windows drive-letter/path-traversal hardening in `safe_join`/`SafeJoin`.
+  - **Relay & Edge Defense:** Enforced author-matched NIP-09 deletion checks (`applyDeletion`), WebSocket `maxPayload` + per-REQ filter/subscription caps + try/catch backpressure guards, operator-scoped `import` with fresh timestamps, HTTPS-only HF host validation rejecting `@` userinfo, production tracker allowlisting, shell-quoted CLI copy commands, proxy hash/Origin enforcement, strict CSP (`script-src 'self'`, `X-Frame-Options: DENY`, `nosniff`), BIP-173 Bech32/npub fixes, and `golang.org/x/net v0.38.0`.
+- **Security Credit:** Huge thanks to **`@DeFiAuditCCIE` / `@RunTimeAdmin`** for responsible coordinated disclosure and thorough re-verification across all three repositories.
+
+### 2. Packing Standard v1.1, Multi-Core Archiver & OpenFace Interop (`90c75b7`, `cc1c070`, `322e0ba`, `7594950`)
+- **Canonical Packing v1.1:** Converged `scripts/hf-archiver.mjs` onto the v1.1 spec (`<org>--<repo>@<commit_12>`, target-2000 piece curve, indexed `.pad/<n>-<pad>` files), verified bit-for-bit against the 477-byte normative vector.
+- **OpenFace v0.4.3 NIP-35 Interop:** Native parsing of OpenFace's `btmh`, `openface_repo`, inline `file[4]` SHA-256, and flat HF webseeds in `@nostrface/core`.
+- **Multi-Core Archiver + In-Flight Shard Sharing:** Offloaded `>32 MiB` Range streaming & hashing to `worker_threads` (`scripts/hf-hash-worker.mjs`), raised Fast Lane to `125 GiB`, and added in-flight shard deduplication + upfront cached-byte progress across parallel jobs.
+
+### 3. Model Lineage Graph, 3D Lineage Forest & Local-First WoT (`322e0ba`, `1d7352a`, `6c98112`, `77f2181`)
+- **Model Lineage Graph (`#lineage`) & 3D Swarm Constellations:** Added NIP-35 `base_model` tag support, 3-tier `Base Model → Derivatives → Quants & Subsets` graph on model detail pages (with interactive Three.js SVG orbit tree), and cross-org lineage arcs in `/swarm/3d`.
+- **Full-Page 3D Lineage Forest (`/discover?view=tree`):** Added an interactive 2D-canvas + Three.js `OrthographicCamera` lineage forest with swaying branches, per-tree controls, search filtering, and Tor Browser Safest compatibility (zero WebGL required).
+- **Local-First Web of Trust (`6c98112`):** Anonymous visitors now use only local follows and mutes until connecting an account or explicitly choosing a social graph root in `/settings`.
+
+### 4. Zero-Cost Edge Discovery & `/cli` Redesign (`322e0ba`)
+- **Edge Discovery APIs:** Shipped `https://nostrface.co/feed.xml` (RSS 2.0 with BEP-52 hybrid magnet enclosures for qBittorrent/Transmission) and `https://nostrface.co/api/torznab` (Prowlarr/Jackett compatible XML API).
+- **Redesigned `/cli` + `docs/node-setup.md`:** Streamlined `/cli` into 6 focused pill-tabs (including a human-gated AI Agent Setup prompt referencing Git-auditable `docs/node-setup.md`) plus the 6-card **Open Discovery Protocols** grid.
+
+---
+
 ## 2026-12-15 (Wave 2) — Community PRs (WoT, NIP-57 Zaps, `spill.rs`), Canonical Packing v1, Subfolder Archiving & Nsite Mirror
 
 ### 1. Community PRs Merged & Live (`e3ff324`)

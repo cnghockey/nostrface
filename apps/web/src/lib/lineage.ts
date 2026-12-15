@@ -493,7 +493,9 @@ export function catalogForest(models: ParsedModelEvent[]) {
   }));
   const trees = [...roots.values()].map(top => {
     const id = top[0];
-    const external = declared[id] && !refs.has(declared[id]) ? unique[id].baseModel : null;
+    const external = declared[id] && !refs.has(declared[id])
+      ? (unique[id].baseModel?.trim().replace(/\/+$/, "") || null)
+      : null;
     const ids = [...top];
     // Breadth-first generations, then reserve a contiguous span for each subtree.
     for (const i of ids) {
