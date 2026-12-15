@@ -6,16 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#07090b" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f6f7f4" media="(prefers-color-scheme: light)" />
-    <script>
-      try {
-        var s = localStorage.getItem("color-scheme");
-        if (s === "light" || s === "dark") {
-          document.querySelector('meta[name="color-scheme"]').content = s;
-        } else if (location.hostname.endsWith(".onion")) {
-          document.querySelector('meta[name="color-scheme"]').content = "dark";
-        }
-      } catch (e) {}
-    </script>
+    <script src="/theme-init.js"></script>
     <title>NostrFace — Uncensorable Open-Weight AI Archive</title>
     <meta
       name="description"

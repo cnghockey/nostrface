@@ -29,12 +29,11 @@
 
 import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { verifyEvent, type Event } from "nostr-tools";
+import { getPublicKey, nip19, verifyEvent, type Event } from "nostr-tools";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 
-import { nip19 } from "nostr-tools";
 import {
   DEFAULT_TRACKERS,
   SWARM_HEALTH_KIND,
@@ -55,32 +54,54 @@ import {
 const MAX_STORED = 20_000;
 /** Reject oversized frames (ws default is ~100 MB). */
 const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
+/** Reject single serialized events above 512 KiB (plenty for 4,000-file models). */
+const MAX_EVENT_BYTES = 512 * 1024;
+/** Reject events dated more than 10 minutes in the future (prevents newest-wins hijacking). */
+const MAX_FUTURE_SKEW_SEC = 600;
+const MAX_FILTERS_PER_REQ = 10;
+const MAX_SUBS_PER_CONN = 20;
+const MAX_REQ_LIMIT = 5000;
+const MAX_WS_BUFFERED_BYTES = 4 * 1024 * 1024;
 const DELETION_KIND = 5;
 
+function isPlainObject(v: unknown): v is Record<string, any> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** POSIX-safe shell token quoting for generated CLI commands (prevents copy-paste shell injection). */
+function shellQuote(arg: string): string {
+  if (/^[A-Za-z0-9._/@:+-]+$/.test(arg)) return arg;
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
 function matchesFilter(event: Event, filter: Record<string, any>): boolean {
-  if (filter.ids && !filter.ids.includes(event.id)) return false;
-  if (filter.kinds && !filter.kinds.includes(event.kind)) return false;
-  if (filter.author && event.pubkey !== filter.author) return false;
+  if (!isPlainObject(filter)) return false;
+  if (Array.isArray(filter.ids) && !filter.ids.includes(event.id)) return false;
+  if (Array.isArray(filter.kinds) && !filter.kinds.includes(event.kind)) return false;
+  if (typeof filter.author === "string" && event.pubkey !== filter.author) return false;
   if (Array.isArray(filter.authors) && filter.authors.length > 0 && !filter.authors.includes(event.pubkey)) return false;
-  if (filter.since && event.created_at < filter.since) return false;
-  if (filter.until && event.created_at > filter.until) return false;
+  if (typeof filter.since === "number" && event.created_at < filter.since) return false;
+  if (typeof filter.until === "number" && event.created_at > filter.until) return false;
   for (const [key, values] of Object.entries(filter)) {
     if (!key.startsWith("#")) continue;
+    if (!Array.isArray(values)) return false;
     const tagName = key.slice(1);
     const tagValues = event.tags
-      .filter((t) => t[0] === tagName)
+      .filter((t) => Array.isArray(t) && t[0] === tagName)
       .map((t) => t[1]);
-    if (!tagValues.some((v) => (values as string[]).includes(v))) return false;
+    if (!tagValues.some((v) => values.includes(v))) return false;
   }
   return true;
 }
 
-/** Apply NIP-09 deletion: remove events addressed by a kind-5 event. */
+/** Apply NIP-09 deletion: remove events addressed by a kind-5 event ONLY when signed by the same pubkey. */
 function applyDeletion(store: Event[], del: Event): Event[] {
-  const eIds = new Set(del.tags.filter((t) => t[0] === "e").map((t) => t[1]));
-  const dTags = new Set(del.tags.filter((t) => t[0] === "d").map((t) => t[1]));
-  const aTags = del.tags.filter((t) => t[0] === "a").map((t) => t[1]); // kind:pubkey:dtag
+  const eIds = new Set(del.tags.filter((t) => t[0] === "e" && typeof t[1] === "string").map((t) => t[1]));
+  const dTags = new Set(del.tags.filter((t) => t[0] === "d" && typeof t[1] === "string").map((t) => t[1]));
+  const aTags = del.tags.filter((t) => t[0] === "a" && typeof t[1] === "string").map((t) => t[1]); // kind:pubkey:dtag
   return store.filter((ev) => {
+    // NIP-09: an author may only delete their own events.
+    if (ev.pubkey !== del.pubkey) return true;
     if (eIds.has(ev.id)) return false;
     if (dTags.size > 0 && ev.kind >= 30000 && ev.kind < 40000) {
       const d = ev.tags.find((t) => t[0] === "d")?.[1];
@@ -88,7 +109,7 @@ function applyDeletion(store: Event[], del: Event): Event[] {
     }
     for (const a of aTags) {
       const parts = a.split(":");
-      if (parts.length === 3 && ev.kind === Number(parts[0]) && ev.pubkey === parts[1]) {
+      if (parts.length === 3 && ev.kind === Number(parts[0]) && parts[1] === del.pubkey && ev.pubkey === parts[1]) {
         const d = ev.tags.find((t) => t[0] === "d")?.[1];
         if (d === parts[2]) return false;
       }
@@ -110,6 +131,10 @@ export interface RelayScrapeOptions {
   timeoutMs?: number;
   /** delay before the first scheduled cycle (default 5000 ms) */
   initialDelayMs?: number;
+  /** when true, ignore untrusted tracker tags on stored events and only scrape extraTrackers + fallbackTrackers */
+  allowlistOnly?: boolean;
+  /** allow scraping loopback trackers (127.0.0.1 / ::1); default false in production */
+  allowLoopback?: boolean;
   /** called after every cycle (logging) */
   onCycle?: (r: ScrapeCycleResult) => void;
 }
@@ -169,7 +194,7 @@ function compactTrackerScrapes(events: Event[]): Event[] {
 }
 
 /** Build read-only signed snapshot, single-model index & parsed stats for HTTP endpoints. */
-function buildHttpViews(stored: Event[]) {
+function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<string>) {
   const ordered = [...stored].sort((a, b) => b.created_at - a.created_at);
   const modelsRaw: Event[] = [];
   const seenModelHash = new Set<string>();
@@ -201,6 +226,9 @@ function buildHttpViews(stored: Event[]) {
   for (const ev of ordered) {
     const key = trackerScrapeKey(ev);
     if (!key || healthByPair.has(key)) continue;
+    if (trustedHealthPubkeys && trustedHealthPubkeys.size > 0 && !trustedHealthPubkeys.has(ev.pubkey)) {
+      continue;
+    }
     healthByPair.set(key, ev);
     const parsed = parseSwarmHealthEvent(ev);
     if (parsed) {
@@ -231,10 +259,9 @@ function buildHttpViews(stored: Event[]) {
   const enriched = parsedModels.map((m) => {
     const h = m.infoHashHex.toLowerCase();
     const live = healthByHash.get(h);
-    const selfSeeders = Number(m.event.tags.find((t) => t[0] === "seeders")?.[1]);
-    const selfLeechers = Number(m.event.tags.find((t) => t[0] === "leechers")?.[1]);
-    const seeders = live ? live.seeders : (Number.isFinite(selfSeeders) && selfSeeders >= 0 ? selfSeeders : 0);
-    const leechers = live ? live.leechers : (Number.isFinite(selfLeechers) && selfLeechers >= 0 ? selfLeechers : 0);
+    // Only trust signed tracker-scrape health events; never trust unverified self-reported `seeders` tags.
+    const seeders = live ? live.seeders : 0;
+    const leechers = live ? live.leechers : 0;
     const hashesPublished = m.files.length > 0 && m.files.every((f) => Boolean(f.sha256));
     if (m.type === "dataset") datasetsCount += 1;
     else modelsCount += 1;
@@ -243,7 +270,7 @@ function buildHttpViews(stored: Event[]) {
     totalLeechers += leechers;
     if (seeders < 3) endangered += 1;
     if (hashesPublished) verifiedCount += 1;
-    const rev = m.revision ? ` --revision ${m.revision}` : "";
+    const rev = m.revision ? ` --revision ${shellQuote(m.revision)}` : "";
     return {
       modelId: m.modelId,
       title: m.title,
@@ -267,7 +294,7 @@ function buildHttpViews(stored: Event[]) {
       completed: live?.completed ?? null,
       scrapedAt: live?.scrapedAt ?? null,
       healthPubkey: live?.pubkey ?? null,
-      pullCmd: `nf pull ${m.modelId}${rev} --seed`,
+      pullCmd: `nf pull ${shellQuote(m.modelId)}${rev} --seed`,
       url: `https://nostrface.co/model/${m.infoHashHex}`,
       createdAt: m.event.created_at,
     };
@@ -364,9 +391,23 @@ export async function startRelay(
   };
   persistNow(); // normalize persisted file on startup
 
+  const trustedHealthPubkeys = new Set<string>();
+  if (options.scrape?.secretKey) {
+    trustedHealthPubkeys.add(getPublicKey(options.scrape.secretKey));
+  }
+  for (const rawPk of (process.env.NF_TRUSTED_SCRAPERS || "").split(",")) {
+    const pk = rawPk.trim().toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(pk)) trustedHealthPubkeys.add(pk);
+  }
+
   let cachedViews: ReturnType<typeof buildHttpViews> | null = null;
   const getViews = () => {
-    if (!cachedViews) cachedViews = buildHttpViews(stored);
+    if (!cachedViews) {
+      cachedViews = buildHttpViews(
+        stored,
+        trustedHealthPubkeys.size > 0 ? trustedHealthPubkeys : undefined,
+      );
+    }
     return cachedViews;
   };
 
@@ -454,6 +495,7 @@ export async function startRelay(
 
   const safeSend = (ws: WebSocket, payload: string): void => {
     if (ws.readyState !== 1) return;
+    if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
     try {
       ws.send(payload);
     } catch {
@@ -463,17 +505,37 @@ export async function startRelay(
 
   const sendToSubscribers = (event: Event): void => {
     for (const [ws, connSubs] of subs) {
-      for (const filters of connSubs.values()) {
+      for (const [subId, filters] of connSubs.entries()) {
         if (filters.some((f) => matchesFilter(event, f))) {
-          safeSend(ws, JSON.stringify(["EVENT", "push", event]));
+          safeSend(ws, JSON.stringify(["EVENT", subId, event]));
         }
       }
     }
   };
 
-  /** Verify, store, persist and fan out one event. */
-  const ingest = (event: Event): boolean => {
-    if (!verifyEvent(event)) return false;
+  /** Verify, store, persist and fan out one event. Returns `{ ok, reason }`. */
+  const ingest = (event: Event): { ok: boolean; reason: string } => {
+    if (!isPlainObject(event) || typeof event.id !== "string" || typeof event.created_at !== "number") {
+      return { ok: false, reason: "invalid: malformed event" };
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(event.created_at) || event.created_at > nowSec + MAX_FUTURE_SKEW_SEC) {
+      return { ok: false, reason: "invalid: created_at too far in the future" };
+    }
+    if (Buffer.byteLength(JSON.stringify(event), "utf8") > MAX_EVENT_BYTES) {
+      return { ok: false, reason: "invalid: event too large" };
+    }
+    if (!verifyEvent(event)) {
+      return { ok: false, reason: "invalid: bad signature" };
+    }
+    // Reject malformed kind-2003 model events (e.g. non-hex infohash traversal) at ingest.
+    if (event.kind === 2003 && !parseModelEvent(event)) {
+      return { ok: false, reason: "invalid: malformed kind-2003 model event" };
+    }
+    // Deduplicate by event.id so replaying the same event cannot evict stored models.
+    if (stored.some((e) => e.id === event.id)) {
+      return { ok: true, reason: "duplicate: already stored" };
+    }
     if (event.kind === DELETION_KIND) {
       stored = applyDeletion(stored, event);
     }
@@ -482,7 +544,7 @@ export async function startRelay(
     if (scrapeKey) {
       const idx = stored.findIndex((e) => trackerScrapeKey(e) === scrapeKey);
       if (idx !== -1) {
-        if (stored[idx].created_at > event.created_at) return true;
+        if (stored[idx].created_at > event.created_at) return { ok: true, reason: "" };
         stored.splice(idx, 1);
       }
     }
@@ -493,7 +555,7 @@ export async function startRelay(
     cachedViews = null;
     schedulePersist();
     sendToSubscribers(event);
-    return true;
+    return { ok: true, reason: "" };
   };
 
   // ---- in-process tracker scraper (--scrape-interval) ----
@@ -512,10 +574,12 @@ export async function startRelay(
         extraTrackers: sc.trackers,
         fallbackTrackers: sc.fallbackTrackers ?? DEFAULT_TRACKERS,
         timeoutMs: sc.timeoutMs,
+        allowlistOnly: sc.allowlistOnly,
+        allowLoopback: sc.allowLoopback ?? (host === "127.0.0.1" && port === 0),
       });
       let published = 0;
       for (const ev of healthEventsFromReports(reports, sc.secretKey)) {
-        if (ingest(ev)) published++;
+        if (ingest(ev).ok) published++;
       }
       return { models: models.length, published, reports };
     } catch (err) {
@@ -561,41 +625,57 @@ export async function startRelay(
       }
     });
     ws.on("message", (data) => {
-      let msg: unknown;
       try {
-        msg = JSON.parse(data.toString());
-      } catch {
-        return;
-      }
-      if (!Array.isArray(msg)) return;
-      const [type, ...rest] = msg as [string, ...unknown[]];
-
-      if (type === "EVENT" && rest[0] && typeof rest[0] === "object") {
-        const event = rest[0] as Event;
-        if (ingest(event)) {
-          safeSend(ws, JSON.stringify(["OK", event.id, true, ""]));
-        } else {
-          safeSend(ws, JSON.stringify(["OK", event.id ?? "", false, "invalid: bad signature"]));
+        let msg: unknown;
+        try {
+          msg = JSON.parse(data.toString());
+        } catch {
+          return;
         }
-      } else if (type === "REQ" && typeof rest[0] === "string" && rest.length >= 2) {
-        const [subId, ...filters] = rest as [string, ...Record<string, any>[]];
-        subs.get(ws)?.set(subId, filters);
-        for (const filter of filters) {
-          const limit = typeof filter.limit === "number" && filter.limit > 0 ? filter.limit : undefined;
-          // newest-first so `limit` returns the most recent N events
+        if (!Array.isArray(msg)) return;
+        const [type, ...rest] = msg as [string, ...unknown[]];
+
+        if (type === "EVENT" && isPlainObject(rest[0])) {
+          const event = rest[0] as Event;
+          const res = ingest(event);
+          safeSend(ws, JSON.stringify(["OK", typeof event.id === "string" ? event.id : "", res.ok, res.reason]));
+        } else if (type === "REQ" && typeof rest[0] === "string" && rest[0].length <= 128 && rest.length >= 2) {
+          const subId = rest[0];
+          const validFilters = rest.slice(1, 1 + MAX_FILTERS_PER_REQ).filter(isPlainObject);
+          if (validFilters.length === 0) {
+            safeSend(ws, JSON.stringify(["CLOSED", subId, "invalid: malformed filter"]));
+            return;
+          }
+          const connSubs = subs.get(ws);
+          if (connSubs) {
+            if (!connSubs.has(subId) && connSubs.size >= MAX_SUBS_PER_CONN) {
+              safeSend(ws, JSON.stringify(["CLOSED", subId, "error: too many subscriptions"]));
+              return;
+            }
+            connSubs.set(subId, validFilters);
+          }
           const ordered = [...stored].sort((a, b) => b.created_at - a.created_at);
-          let sent = 0;
-          for (const event of ordered) {
-            if (limit !== undefined && sent >= limit) break;
-            if (matchesFilter(event, filter)) {
-              safeSend(ws, JSON.stringify(["EVENT", subId, event]));
-              sent++;
+          const sentIds = new Set<string>();
+          for (const filter of validFilters) {
+            const rawLimit = typeof filter.limit === "number" && filter.limit > 0 ? Math.floor(filter.limit) : MAX_REQ_LIMIT;
+            const limit = Math.min(rawLimit, MAX_REQ_LIMIT);
+            let sent = 0;
+            for (const event of ordered) {
+              if (sent >= limit) break;
+              if (sentIds.has(event.id)) continue;
+              if (matchesFilter(event, filter)) {
+                sentIds.add(event.id);
+                safeSend(ws, JSON.stringify(["EVENT", subId, event]));
+                sent++;
+              }
             }
           }
+          safeSend(ws, JSON.stringify(["EOSE", subId]));
+        } else if (type === "CLOSE" && typeof rest[0] === "string") {
+          subs.get(ws)?.delete(rest[0]);
         }
-        safeSend(ws, JSON.stringify(["EOSE", subId]));
-      } else if (type === "CLOSE" && typeof rest[0] === "string") {
-        subs.get(ws)?.delete(rest[0]);
+      } catch {
+        // Never allow any malformed client message to crash the relay process
       }
     });
     ws.on("close", () => subs.delete(ws));
@@ -699,6 +779,8 @@ if (resolvedArgv1 && fileURLToPath(import.meta.url) === resolvedArgv1) {
         secretKey: decodeKey(nsec),
         trackers: getAll("scrape-tracker"),
         timeoutMs: timeout ? parseDuration(timeout) : undefined,
+        allowlistOnly: true,
+        allowLoopback: false,
         onCycle: (r) =>
           console.log(
             `nf-relay scrape: ${r.models} models, ${r.published} health events published` +

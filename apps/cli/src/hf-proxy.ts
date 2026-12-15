@@ -38,7 +38,7 @@ import {
   type WebSeed,
 } from "@nostrface/core/node";
 
-import { downloadModelFiles, safeJoin } from "./download.js";
+import { downloadModelFiles, normalizePubkey, safeJoin } from "./download.js";
 import { loadEngine, type EngineFactory, type EngineOptions, type TorrentEngine } from "./engine/index.js";
 import { magnetForEvent } from "./magnet.js";
 
@@ -128,7 +128,7 @@ export function selectProxyEvent(
 ): ParsedModelEvent | null {
   const wantId = repoId.toLowerCase();
   const authorSet =
-    authors && authors.length > 0 ? new Set(authors.map((a) => a.toLowerCase())) : null;
+    authors && authors.length > 0 ? new Set(authors.map(normalizePubkey)) : null;
 
   let matches = events.filter(
     (e) =>
@@ -434,12 +434,19 @@ export async function startHfProxyServer(opts: HfProxyOptions): Promise<HfProxyH
   ): Promise<{ localPath: string; source: "cache" | "p2p" | "http" }> {
     const fileEntry = ev.files.find((f) => f.name === fileName);
     if (!fileEntry) throw new Error(`file ${fileName} not listed in event`);
+    if (!fileEntry.sha256) {
+      throw new Error(`refusing to serve ${fileEntry.name}: event publishes no SHA-256 hash`);
+    }
+    const safeHash = ev.infoHashHex.toLowerCase();
+    if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(safeHash)) {
+      throw new Error(`unsafe infohash in event: ${ev.infoHashHex}`);
+    }
 
-    const modelDir = path.join(cacheDir, ev.infoHashHex.toLowerCase());
+    const modelDir = path.join(cacheDir, safeHash);
     const dest = safeJoin(modelDir, fileEntry.name);
     if (!dest) throw new Error(`unsafe file path: ${fileEntry.name}`);
 
-    const flightKey = `${ev.infoHashHex.toLowerCase()}:${fileEntry.name}`;
+    const flightKey = `${safeHash}:${fileEntry.name}`;
     const existing = inFlight.get(flightKey);
     if (existing) return existing;
 
@@ -448,9 +455,8 @@ export async function startHfProxyServer(opts: HfProxyOptions): Promise<HfProxyH
       try {
         const st = await stat(dest);
         if (st.isFile() && st.size === fileEntry.size) {
-          if (!fileEntry.sha256) return { localPath: dest, source: "cache" };
           const actual = await sha256File(dest);
-          if (actual.toLowerCase() === fileEntry.sha256.toLowerCase()) {
+          if (actual.toLowerCase() === fileEntry.sha256!.toLowerCase()) {
             return { localPath: dest, source: "cache" };
           }
         }
@@ -461,7 +467,7 @@ export async function startHfProxyServer(opts: HfProxyOptions): Promise<HfProxyH
       await mkdir(modelDir, { recursive: true });
 
       // 2. Try BEP-47/52 single-file P2P fetch first
-      const hasV1 = /^[0-9a-f]{40}$/i.test(ev.infoHashHex);
+      const hasV1 = /^[0-9a-f]{40}$/i.test(safeHash);
       if (p2pEnabled && hasV1) {
         const engine = await getEngine();
         if (engine) {
@@ -476,9 +482,8 @@ export async function startHfProxyServer(opts: HfProxyOptions): Promise<HfProxyH
             if (fres.complete) {
               const st = await stat(dest).catch(() => null);
               if (st?.isFile()) {
-                if (!fileEntry.sha256) return { localPath: dest, source: "p2p" };
                 const actual = await sha256File(dest);
-                if (actual.toLowerCase() === fileEntry.sha256.toLowerCase()) {
+                if (actual.toLowerCase() === fileEntry.sha256!.toLowerCase()) {
                   return { localPath: dest, source: "p2p" };
                 }
               }
@@ -582,6 +587,25 @@ export async function startHfProxyServer(opts: HfProxyOptions): Promise<HfProxyH
       if (isLoopbackBind(host) && !isAllowedHostHeader(req.headers.host)) {
         sendJson(res, 403, { error: "Forbidden host header" });
         return;
+      }
+      // Block cross-site browser requests (CSRF / drive-by downloads against loopback proxy)
+      const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+      if (secFetchSite === "cross-site") {
+        sendJson(res, 403, { error: "Forbidden cross-site browser request" });
+        return;
+      }
+      const originHeader = req.headers.origin;
+      if (typeof originHeader === "string" && originHeader.trim()) {
+        try {
+          const oh = new URL(originHeader).hostname;
+          if (!isAllowedHostHeader(oh)) {
+            sendJson(res, 403, { error: "Forbidden browser origin" });
+            return;
+          }
+        } catch {
+          sendJson(res, 403, { error: "Forbidden browser origin" });
+          return;
+        }
       }
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { error: "Method not allowed (read-only HF_ENDPOINT proxy)" });

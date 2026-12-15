@@ -425,6 +425,35 @@ async function fetchRelayJson<T>(
   }
 }
 
+const SAFE_SHELL_ARG = /^[A-Za-z0-9._/@:+-]+$/;
+function shellQuote(arg: string): string {
+  const s = String(arg);
+  if (s.length > 0 && SAFE_SHELL_ARG.test(s) && !s.startsWith("-")) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+const HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' wss: https:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+].join("; ");
+
+function applyHtmlSecurityHeaders(headers: Headers): void {
+  headers.set("Content-Security-Policy", HTML_CSP);
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+}
+
 function buildLlmsTxt(stats: RelayStats | null): string {
   const lines: string[] = [
     "# NostrFace (https://nostrface.co)",
@@ -482,7 +511,7 @@ function buildLlmsTxt(stats: RelayStats | null): string {
     for (const a of stats.topArchives.slice(0, 25)) {
       const fmt = a.formats.length > 0 ? a.formats.join("/") : a.type;
       const lic = a.license ? ` · ${a.license}` : "";
-      const cmd = `nf pull ${a.modelId} --seed`;
+      const cmd = `nf pull ${shellQuote(a.modelId)} --seed`;
       lines.push(
         `- [${a.title}](${a.url}) (${a.modelId}) — ${a.type} · ${fmt} · ${humanSize(a.totalSize)}${lic} · ${a.seeders} seeders · \`${cmd}\``,
       );
@@ -965,6 +994,7 @@ export default {
     const contentType = assetRes.headers.get("content-type") ?? "";
     const headers = new Headers(assetRes.headers);
     headers.set("Onion-Location", ONION_URL);
+    applyHtmlSecurityHeaders(headers);
 
     if (!contentType.includes("text/html")) {
       return new Response(assetRes.body, {
@@ -1091,12 +1121,14 @@ export default {
       const directAsset = await env.ASSETS.fetch(request);
       if (directAsset.status !== 404) return directAsset;
       const notFoundPage = await env.ASSETS.fetch(new Request(`${url.origin}/404.html`));
+      const notFoundHeaders = new Headers({
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60",
+      });
+      applyHtmlSecurityHeaders(notFoundHeaders);
       return new Response(notFoundPage.body, {
         status: 404,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "public, max-age=60",
-        },
+        headers: notFoundHeaders,
       });
     }
 
@@ -1117,7 +1149,7 @@ export default {
     let fallbackHtml: string;
 
     if (matchedModel) {
-      const cleanPull = `nf pull ${matchedModel.modelId} --seed`;
+      const cleanPull = `nf pull ${shellQuote(matchedModel.modelId)} --seed`;
       pageTitle = `${matchedModel.title} (${humanSize(matchedModel.totalSize)}) — NostrFace`;
       pageDesc = `Download ${matchedModel.modelId} (${humanSize(matchedModel.totalSize)}, ${matchedModel.seeders} seeders) via BitTorrent v1+v2 & HTTP WebSeeds: ${cleanPull}`;
       pageOgImage = `https://nostrface.co/og/model/${encodeURIComponent(matchedModel.infoHashHex.toLowerCase())}.png`;

@@ -44,6 +44,8 @@ export interface ScrapeInput {
   timeoutMs?: number;
   publish?: boolean;
   nsec?: string;
+  /** Test-only: allow scraping loopback (127.0.0.1 / ::1) trackers. Default false. */
+  allowLoopback?: boolean;
 }
 
 async function allModels(
@@ -105,6 +107,8 @@ export async function runScrape(
     extraTrackers: input.trackers,
     fallbackTrackers: input.noDefaultTrackers ? [] : DEFAULT_TRACKERS,
     timeoutMs: input.timeoutMs,
+    allowLoopback:
+      input.allowLoopback ?? process.env.NF_SCRAPE_ALLOW_LOOPBACK === "1",
   });
 
   let publish: Record<string, unknown> | undefined;

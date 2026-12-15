@@ -245,16 +245,24 @@ export interface ParsedModelEvent {
   description: string;
 }
 
+const MAX_FUTURE_SKEW_SEC = 600;
+const HEX_INFOHASH = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
+const SAFE_REVISION = /^(?:[0-9a-f]{40}|[A-Za-z0-9._-]{1,64})$/i;
+
 /**
  * Verify the signature (strict, PRD §6) and extract structured fields.
- * Returns null for wrong kind, bad signature, or missing required tags.
+ * Returns null for wrong kind, bad signature, far-future timestamp,
+ * malformed infohash/file sizes, or missing required tags.
  */
 export function parseModelEvent(event: Event): ParsedModelEvent | null {
   if (!event || event.kind !== MODEL_EVENT_KIND) return null;
+  if (!Number.isFinite(event.created_at) || event.created_at > Math.floor(Date.now() / 1000) + MAX_FUTURE_SKEW_SEC) {
+    return null;
+  }
   if (!verifyEvent(event)) return null;
 
   const byTag = (name: string): string[][] =>
-    event.tags.filter((t) => t[0] === name);
+    event.tags.filter((t) => Array.isArray(t) && t[0] === name);
   const first = (name: string): string | undefined => byTag(name)[0]?.[1] || undefined;
 
   // NIP-35 `title` wins; legacy events carry the title in `t`
@@ -262,21 +270,27 @@ export function parseModelEvent(event: Event): ParsedModelEvent | null {
   const modelId = first("d");
   const infoHashHex = first("x");
   if (!title || !modelId || !infoHashHex) return null;
+  if (!HEX_INFOHASH.test(infoHashHex)) return null;
 
   const sha256ByName = new Map<string, string>();
   for (const t of byTag("sha256")) {
-    if (t[1] && t[2]) sha256ByName.set(t[1], t[2].toLowerCase());
+    const h = t[2]?.toLowerCase();
+    if (t[1] && h && HEX64.test(h)) sha256ByName.set(t[1], h);
   }
-  const files = byTag("file").map((t) => {
+  const files: ParsedModelFile[] = [];
+  for (const t of byTag("file")) {
     const name = t[1] ?? "";
-    const size = Number(t[2] ?? "0");
+    const rawSize = t[2] ?? "0";
+    if (!/^\d+$/.test(rawSize)) return null;
+    const size = Number(rawSize);
+    if (!Number.isSafeInteger(size) || size < 0) return null;
     const f: ParsedModelFile = { name, size };
     const sha256 = sha256ByName.get(name);
     if (sha256) f.sha256 = sha256;
     const pr = t[3]?.toLowerCase();
     if (pr && HEX64.test(pr)) f.piecesRoot = pr;
-    return f;
-  });
+    files.push(f);
+  }
 
   let infoHashV2: string | undefined;
   for (const t of byTag("i")) {
@@ -290,10 +304,12 @@ export function parseModelEvent(event: Event): ParsedModelEvent | null {
   const type: ModelType = first("type") === "dataset" ? "dataset" : "model";
 
   const sizeTag = first("size");
-  const totalSize =
+  const rawTotal =
     sizeTag !== undefined && /^\d+$/.test(sizeTag)
       ? Number(sizeTag)
-      : files.reduce((s, f) => s + (Number.isFinite(f.size) ? f.size : 0), 0);
+      : files.reduce((s, f) => s + f.size, 0);
+  if (!Number.isSafeInteger(rawTotal) || rawTotal < 0) return null;
+  const totalSize = rawTotal;
 
   const webSeedEntries: WebSeed[] = byTag("webseed")
     .filter((t) => Boolean(t[1]))
@@ -335,7 +351,9 @@ export function parseModelEvent(event: Event): ParsedModelEvent | null {
   };
   if (infoHashV2) out.infoHashV2 = infoHashV2;
   const revision = first("revision");
-  if (revision) out.revision = revision;
+  if (revision && SAFE_REVISION.test(revision) && !revision.includes("..")) {
+    out.revision = revision;
+  }
   const upstream = first("upstream");
   if (upstream) out.upstream = upstream;
   return out;

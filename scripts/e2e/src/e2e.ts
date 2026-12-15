@@ -279,6 +279,7 @@ async function p2p(): Promise<Record<string, unknown>> {
         timeoutMs: 5000,
         publish: true,
         nsec: nip19.nsecEncode(scraperSk),
+        allowLoopback: true,
       },
       sOut.write,
     );

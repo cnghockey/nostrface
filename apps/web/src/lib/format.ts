@@ -47,12 +47,32 @@ export function relativeTime(unixSeconds: number, nowMs = Date.now()): string {
   return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
 }
 
+const SAFE_SHELL_ARG = /^[A-Za-z0-9._/@:+-]+$/;
+
+/** POSIX-safe shell quoting so copied CLI commands cannot execute metacharacters from untrusted event tags. */
+export function shellQuote(arg: string): string {
+  const s = String(arg);
+  if (s.length > 0 && SAFE_SHELL_ARG.test(s) && !s.startsWith("-")) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
 export function downloadCommandFor(
   m: ParsedModelEvent,
   includeSeed = true,
   includeRevision = false,
 ): string {
-  const rev = includeRevision && m.revision ? ` --revision ${m.revision.slice(0, 12)}` : "";
+  const rev =
+    includeRevision && m.revision ? ` --revision ${shellQuote(m.revision.slice(0, 12))}` : "";
   const seed = includeSeed ? " --seed" : "";
-  return `nf pull ${m.modelId}${rev}${seed}`;
+  return `nf pull ${shellQuote(m.modelId)}${rev}${seed}`;
+}
+
+export function runCommandFor(m: ParsedModelEvent): string {
+  const rev = m.revision ? ` --revision ${shellQuote(m.revision)}` : "";
+  return `nf run ${shellQuote(m.modelId)}${rev}`;
+}
+
+export function sliceCommandFor(m: ParsedModelEvent, sliceId: string, includeSeed = true): string {
+  const seed = includeSeed ? " --seed" : "";
+  return `nf pull ${shellQuote(m.modelId)} --slice ${shellQuote(sliceId)}${seed}`;
 }

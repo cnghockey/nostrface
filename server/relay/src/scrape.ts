@@ -42,12 +42,80 @@ export interface ScrapeOptions {
   timeoutMs?: number;
   /** override fetch (tests) */
   fetchImpl?: typeof fetch;
+  /** allow scraping loopback trackers (127.0.0.1 / ::1); default false in production relay */
+  allowLoopback?: boolean;
+  /** allow scraping private RFC1918/ULA IPs (default false — blocks SSRF) */
+  allowPrivateIps?: boolean;
 }
 
 const HEX40 = /^[0-9a-f]{40}$/;
 /** BEP-15 caps a scrape at ~74 hashes per packet. */
 const UDP_SCRAPE_BATCH = 70;
 const HTTP_SCRAPE_BATCH = 50;
+const MAX_HTTP_SCRAPE_BYTES = 512 * 1024;
+const MAX_TRACKERS_PER_TARGET = 8;
+const MAX_UNIQUE_TRACKERS = 32;
+const SCRAPE_CONCURRENCY = 6;
+
+/** Check if an IPv4 or IPv6 address is loopback, private (RFC1918/ULA), link-local (169.254/16), or reserved. */
+export function classifyIpScope(ip: string): "public" | "loopback" | "private" {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (clean.startsWith("::ffff:")) {
+    return classifyIpScope(clean.slice("::ffff:".length));
+  }
+  const v = isIP(clean);
+  if (v === 4) {
+    const parts = clean.split(".").map(Number);
+    const [a, b] = parts;
+    if (a === 127) return "loopback";
+    if (
+      a === 0 ||
+      a === 10 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return "private";
+    }
+    return "public";
+  }
+  if (v === 6) {
+    if (clean === "::1") return "loopback";
+    if (
+      clean === "::" ||
+      clean.startsWith("fc") ||
+      clean.startsWith("fd") ||
+      clean.startsWith("fe8") ||
+      clean.startsWith("fe9") ||
+      clean.startsWith("fea") ||
+      clean.startsWith("feb") ||
+      clean.startsWith("ff")
+    ) {
+      return "private";
+    }
+    return "public";
+  }
+  return "private";
+}
+
+async function resolveSafeHost(hostname: string, opts: ScrapeOptions): Promise<string> {
+  const clean = hostname.replace(/^\[|\]$/g, "");
+  if (clean.toLowerCase() === "localhost") {
+    if (opts.allowLoopback) return "127.0.0.1";
+    throw new Error("tracker host blocked (loopback)");
+  }
+  const address = isIP(clean) ? clean : (await lookup(clean)).address;
+  const scope = classifyIpScope(address);
+  if (scope === "private" && !opts.allowPrivateIps) {
+    throw new Error(`tracker IP blocked (${scope})`);
+  }
+  if (scope === "loopback" && !opts.allowLoopback) {
+    throw new Error("tracker IP blocked (loopback)");
+  }
+  return address;
+}
 
 function normHashes(infoHashes: string[]): string[] {
   const out = [...new Set(infoHashes.map((h) => h.toLowerCase()))];
@@ -151,14 +219,29 @@ async function scrapeHttp(
 ): Promise<Map<string, ScrapeCounts>> {
   const base = httpScrapeUrl(announce);
   if (!base) throw new Error("tracker does not support scrape (announce path)");
+  const parsed = new URL(base);
+  if (!opts.fetchImpl) {
+    await resolveSafeHost(parsed.hostname, opts);
+  }
   const f = opts.fetchImpl ?? fetch;
   const out = new Map<string, ScrapeCounts>();
   for (const batch of chunk(hashes, HTTP_SCRAPE_BATCH)) {
     const q = batch.map((h) => "info_hash=" + encodeBinary(Buffer.from(h, "hex"))).join("&");
     const url = base + (base.includes("?") ? "&" : "?") + q;
-    const res = await f(url, { signal: AbortSignal.timeout(opts.timeoutMs ?? 8000) });
+    const res = await f(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = bdecodeBinary(Buffer.from(await res.arrayBuffer()));
+    const contentLen = Number(res.headers?.get?.("content-length") ?? 0);
+    if (contentLen > MAX_HTTP_SCRAPE_BYTES) {
+      throw new Error(`scrape response too large (${contentLen} bytes)`);
+    }
+    const rawBuf = Buffer.from(await res.arrayBuffer());
+    if (rawBuf.byteLength > MAX_HTTP_SCRAPE_BYTES) {
+      throw new Error(`scrape response too large (${rawBuf.byteLength} bytes)`);
+    }
+    const body = bdecodeBinary(rawBuf);
     if (!(body instanceof Map)) throw new Error("scrape: response is not a dict");
     const failure = body.get("failure reason");
     if (Buffer.isBuffer(failure)) throw new Error("tracker: " + failure.toString("utf8"));
@@ -203,8 +286,7 @@ async function scrapeUdp(
   const u = new URL(announce);
   const port = Number(u.port);
   if (!port) throw new Error("udp tracker URL has no port");
-  const hostname = u.hostname.replace(/^\[|\]$/g, "");
-  const address = isIP(hostname) ? hostname : (await lookup(hostname)).address;
+  const address = await resolveSafeHost(u.hostname, opts);
   const family = isIP(address) === 6 ? "udp6" : "udp4";
   const sock = dgram.createSocket(family);
   const deadline = Date.now() + (opts.timeoutMs ?? 8000);
@@ -335,14 +417,27 @@ export async function scrapeSwarms(
 ): Promise<SwarmScrapeResult[]> {
   const byTracker = new Map<string, Set<string>>();
   for (const t of targets) {
-    for (const tr of t.trackers) {
+    const limited = [...new Set(t.trackers)].slice(0, MAX_TRACKERS_PER_TARGET);
+    for (const tr of limited) {
+      if (!byTracker.has(tr) && byTracker.size >= MAX_UNIQUE_TRACKERS) continue;
       const set = byTracker.get(tr) ?? new Set<string>();
       set.add(t.infoHash.toLowerCase());
       byTracker.set(tr, set);
     }
   }
-  const scrapes = await Promise.all(
-    [...byTracker].map(([tr, hashes]) => scrapeTracker(tr, [...hashes], opts)),
+  const entries = [...byTracker];
+  const scrapes: TrackerScrape[] = new Array(entries.length);
+  let nextIdx = 0;
+  const worker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= entries.length) return;
+      const [tr, hashes] = entries[idx];
+      scrapes[idx] = await scrapeTracker(tr, [...hashes], opts);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SCRAPE_CONCURRENCY, Math.max(1, entries.length)) }, () => worker()),
   );
   const byUrl = new Map(scrapes.map((s) => [s.tracker, s]));
   return targets.map((t) => {
@@ -400,6 +495,8 @@ export interface ScrapeModelsOptions extends ScrapeOptions {
   extraTrackers?: string[];
   /** used when a model publishes no trackers and no extras are given */
   fallbackTrackers?: readonly string[];
+  /** when true, ignore untrusted tracker tags from events and only scrape extraTrackers + fallbackTrackers */
+  allowlistOnly?: boolean;
 }
 
 /** Scrape the swarms of a set of model events. */
@@ -408,7 +505,9 @@ export async function scrapeModels(
   opts: ScrapeModelsOptions = {},
 ): Promise<ModelScrapeReport[]> {
   const targets = models.map((m) => {
-    let trackers = [...new Set([...(m.trackers ?? []), ...(opts.extraTrackers ?? [])])];
+    let trackers = opts.allowlistOnly
+      ? [...new Set([...(opts.extraTrackers ?? []), ...(opts.fallbackTrackers ?? [])])]
+      : [...new Set([...(m.trackers ?? []), ...(opts.extraTrackers ?? [])])];
     if (trackers.length === 0) trackers = [...(opts.fallbackTrackers ?? [])];
     return { model: m, infoHash: m.infoHashHex.toLowerCase(), trackers };
   });

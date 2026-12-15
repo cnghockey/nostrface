@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { parseModelEvent, verifyModelFiles, allVerified } from "@nostrface/core/node";
+import { safeJoin } from "./engine/store.js";
 
 export interface VerifySummary {
   verified: number;
@@ -35,8 +36,19 @@ export async function runVerify(
   }
 
   const root = path.resolve(dir);
+  for (const f of parsed.files) {
+    if (!safeJoin(root, f.name)) {
+      write(
+        JSON.stringify({
+          ok: false,
+          error: `unsafe file path in event: ${f.name}`,
+        }) + "\n",
+      );
+      return 2;
+    }
+  }
   const results = await verifyModelFiles(root, parsed.files, (name) =>
-    path.join(root, name),
+    safeJoin(root, name) ?? path.join(root, "__invalid__"),
   );
 
   const summary: VerifySummary = { verified: 0, tampered: 0, missing: 0, noHashPublished: 0 };
@@ -47,10 +59,11 @@ export async function runVerify(
     else if (r.status === "no-hash-published") summary.noHashPublished++;
   }
 
+  const ok = allVerified(results);
   write(
     JSON.stringify(
       {
-        ok: allVerified(results),
+        ok,
         modelId: parsed.modelId,
         infoHash: parsed.infoHashHex,
         summary,
@@ -60,5 +73,5 @@ export async function runVerify(
       2,
     ) + "\n",
   );
-  return summary.tampered > 0 || summary.missing > 0 ? 1 : 0;
+  return ok ? 0 : 1;
 }

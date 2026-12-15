@@ -43,7 +43,7 @@ import { HEALTH_THRESHOLDS, type ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth, type ModelHealth } from "../lib/health";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
-import { downloadCommandFor, humanSize } from "../lib/format";
+import { downloadCommandFor, humanSize, runCommandFor } from "../lib/format";
 import { Badge, Chip, LoadingLine } from "../components/ui";
 import { TypeBadge } from "../components/HealthBadge";
 
@@ -1360,12 +1360,7 @@ export default function Swarm3D() {
             {selectedNode.m.type !== "dataset" && (
               <button
                 type="button"
-                onClick={() =>
-                  copyText(
-                    "run",
-                    `nf run ${selectedNode.m.modelId}${selectedNode.m.revision ? ` --revision ${selectedNode.m.revision}` : ""}`,
-                  )
-                }
+                onClick={() => copyText("run", runCommandFor(selectedNode.m))}
                 className="w-full flex items-center justify-between gap-2 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-primary hover:text-ink transition-colors cursor-pointer text-left"
                 title="Copy nf run command"
               >

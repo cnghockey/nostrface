@@ -86,6 +86,8 @@ import {
   downloadCommandFor,
   humanSize,
   relativeTime,
+  runCommandFor,
+  sliceCommandFor,
   toNpub,
   truncHex,
 } from "../lib/format";
@@ -614,9 +616,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
                   Or verify SHA-256 on disk &amp; launch local inference in one command (llama-server / mlx_lm / vllm / ollama)
                 </div>
-                <CopyCommand
-                  command={`nf run ${m.modelId}${m.revision ? ` --revision ${m.revision}` : ""}`}
-                />
+                <CopyCommand command={runCommandFor(m)} />
               </div>
             )}
 
@@ -1063,7 +1063,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                       <tbody className="divide-y divide-edge/70 font-mono text-xs">
                         {sliceCoverage.slices.map((row) => {
                           const expanded = expandedSliceId === row.slice.id;
-                          const sliceCmd = `nf pull ${m.modelId} --slice ${row.slice.id} --seed`;
+                          const sliceCmd = sliceCommandFor(m, row.slice.id, true);
                           const seederTone =
                             row.totalSeeders >= 3
                               ? "text-ok"

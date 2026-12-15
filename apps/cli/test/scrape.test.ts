@@ -101,7 +101,7 @@ describe("tracker scrape against a local bittorrent-tracker", () => {
     await fakeAnnounce(tr.http, H1, { seeder: false, port: 7003 });
 
     for (const url of [tr.http, tr.udp]) {
-      const r = await scrapeTracker(url, [H1, H2], { timeoutMs: 3000 });
+      const r = await scrapeTracker(url, [H1, H2], { timeoutMs: 3000, allowLoopback: true });
       expect(r.ok, `${url}: ${r.error}`).toBe(true);
       expect(r.counts.get(H1)).toMatchObject({ seeders: 2, leechers: 1 });
       expect(r.counts.get(H1)!.completed).toBeGreaterThanOrEqual(1);
@@ -120,7 +120,10 @@ describe("tracker scrape against a local bittorrent-tracker", () => {
     for (let i = 0; i < 3; i++) await fakeAnnounce(b.http, H1, { seeder: false, port: 7400 + i });
     const dead = await deadUdp();
 
-    const [r] = await scrapeSwarms([{ infoHash: H1, trackers: [a.udp, b.http, dead] }], { timeoutMs: 1500 });
+    const [r] = await scrapeSwarms(
+      [{ infoHash: H1, trackers: [a.udp, b.http, dead] }],
+      { timeoutMs: 1500, allowLoopback: true },
+    );
     expect(r.seeders).toBe(4);
     expect(r.leechers).toBe(3);
     expect(r.health).toBe("vulnerable");
@@ -142,7 +145,12 @@ describe("ow scrape", () => {
     for (let i = 0; i < 12; i++) await fakeAnnounce(tr.http, m1.infoHash, { seeder: true, port: 7500 + i });
 
     const one = chunks();
-    expect(await runScrape({ modelId: "acme/scrape-one", relays: [relay.url], timeoutMs: 2000 }, one.write)).toBe(0);
+    expect(
+      await runScrape(
+        { modelId: "acme/scrape-one", relays: [relay.url], timeoutMs: 2000, allowLoopback: true },
+        one.write,
+      ),
+    ).toBe(0);
     const r1 = JSON.parse(one.out.join(""));
     expect(r1.count).toBe(1);
     expect(r1.results[0]).toMatchObject({
@@ -161,12 +169,16 @@ describe("ow scrape", () => {
     let captured = "";
     (process.stdout as any).write = (s: string) => ((captured += s), true);
     let code: number;
+    const prevAllowLoopback = process.env.NF_SCRAPE_ALLOW_LOOPBACK;
+    process.env.NF_SCRAPE_ALLOW_LOOPBACK = "1";
     try {
       code = await main([
         "scrape", "--all", "--relay", relay.url, "--timeout", "2s",
         "--publish", "--nsec", nip19.nsecEncode(sk),
       ]);
     } finally {
+      if (prevAllowLoopback === undefined) delete process.env.NF_SCRAPE_ALLOW_LOOPBACK;
+      else process.env.NF_SCRAPE_ALLOW_LOOPBACK = prevAllowLoopback;
       (process.stdout as any).write = origWrite;
     }
     expect(code).toBe(0);

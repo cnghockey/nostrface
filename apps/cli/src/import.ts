@@ -8,6 +8,7 @@
  * OpenWeights' local SHA-256 verification and Web-of-Trust boundaries intact.
  */
 import { readFile } from "node:fs/promises";
+import { getPublicKey } from "nostr-tools";
 import {
   RelayPool,
   createModelEvent,
@@ -665,11 +666,18 @@ async function runImport6529(
   const pool = new RelayPool(opts.relays, { timeoutMs: 25_000 });
   await pool.connect();
   try {
-    const rawEvents = await pool.query({ kinds: [2003], limit: 5000 });
+    const secretKey = opts.nsec ? decodeSecretKey(opts.nsec) : null;
+    const operatorPubkey = secretKey ? getPublicKey(secretKey) : null;
+    const rawEvents = await pool.query({
+      kinds: [2003],
+      ...(operatorPubkey ? { authors: [operatorPubkey] } : {}),
+      limit: 5000,
+    });
     const latestByHash = new Map<string, ParsedModelEvent>();
     for (const raw of rawEvents) {
       const p = parseModelEvent(raw);
       if (!p) continue;
+      if (operatorPubkey && p.event.pubkey !== operatorPubkey) continue;
       const k = p.infoHashHex.toLowerCase();
       const prev = latestByHash.get(k);
       if (!prev || p.event.created_at > prev.event.created_at) latestByHash.set(k, p);
@@ -751,7 +759,7 @@ async function runImport6529(
       return 0;
     }
 
-    const secretKey = decodeSecretKey(opts.nsec!);
+    if (!secretKey) throw new Error("--nsec is required unless --dry-run");
     let published = 0;
     let skippedExisting = 0;
     const errors: { modelId: string; error: string }[] = [];
@@ -786,7 +794,10 @@ async function runImport6529(
             ipfsCids: [...new Set([...ev.ipfsCids, pin.filesCid])],
             categories: [...new Set([...ev.categories, "ipfs-6529"])],
             description: ev.description,
-            createdAt: Math.max(Math.floor(Date.now() / 1000), ev.event.created_at + 1),
+            createdAt: (() => {
+              const now = Math.floor(Date.now() / 1000);
+              return ev.event.created_at >= now ? Math.min(now + 5, ev.event.created_at + 1) : now;
+            })(),
           },
           secretKey,
         );

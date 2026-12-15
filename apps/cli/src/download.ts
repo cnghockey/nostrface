@@ -122,9 +122,13 @@ export interface DownloadInput {
 /** Hosts that receive `Authorization: Bearer $HF_TOKEN` (gated repos). */
 const HF_HOSTS = new Set(["huggingface.co", "hf.co"]);
 
-function authHeadersFor(url: string): Record<string, string> {
+export function authHeadersFor(url: string): Record<string, string> {
   try {
-    const host = new URL(url).hostname;
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      return {};
+    }
+    const host = parsed.hostname.toLowerCase();
     const token = hfToken();
     if (token && HF_HOSTS.has(host)) return { authorization: `Bearer ${token}` };
   } catch {

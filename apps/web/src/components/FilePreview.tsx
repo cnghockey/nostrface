@@ -23,10 +23,31 @@ import {
 import type { ParsedModelEvent } from "@nostrface/core";
 import type { CatalogIndex } from "../lib/feed";
 import { Badge, Button, LoadingLine } from "./ui";
-import { humanSize } from "../lib/format";
+import { humanSize, shellQuote } from "../lib/format";
 import { detectSyntaxLang, highlightLine, syntaxLangLabel } from "../lib/syntax";
 
 export const MAX_PREVIEW_BYTES = 524_288; // 512 KiB
+const MAX_MARKDOWN_CHARS = 128_000;
+const MAX_MARKDOWN_LINES = 2_500;
+const MAX_CELL_DEPTH = 16;
+
+/** Linear-time GFM table separator check (avoids overlapping quantifier backtracking). */
+function isGfmTableSeparator(line: string): boolean {
+  if (line.length === 0 || line.length > 2000) return false;
+  let hasPipe = false;
+  let hasDash = false;
+  for (let idx = 0; idx < line.length; idx++) {
+    const ch = line.charCodeAt(idx);
+    if (ch === 124) {
+      hasPipe = true;
+    } else if (ch === 45) {
+      hasDash = true;
+    } else if (ch !== 58 && ch !== 32 && ch !== 9) {
+      return false;
+    }
+  }
+  return hasPipe && hasDash;
+}
 
 const PREVIEW_EXTS = new Set([
   ".md",
@@ -590,7 +611,12 @@ function renderResolvedLinkNode(
 function renderSafeCellChildren(
   el: Element,
   ctx?: MarkdownLinkContext,
+  depth = 0,
 ): ReactNode[] {
+  if (depth > MAX_CELL_DEPTH) {
+    const txt = el.textContent ?? "";
+    return txt ? [txt] : [];
+  }
   const out: ReactNode[] = [];
   let k = 0;
   for (const child of Array.from(el.childNodes)) {
@@ -605,13 +631,13 @@ function renderSafeCellChildren(
       } else if (tag === "strong" || tag === "b") {
         out.push(
           <strong key={`b-${k++}`} className="font-semibold text-ink">
-            {renderSafeCellChildren(c, ctx)}
+            {renderSafeCellChildren(c, ctx, depth + 1)}
           </strong>,
         );
       } else if (tag === "em" || tag === "i") {
         out.push(
           <em key={`i-${k++}`} className="italic">
-            {renderSafeCellChildren(c, ctx)}
+            {renderSafeCellChildren(c, ctx, depth + 1)}
           </em>,
         );
       } else if (tag === "code") {
@@ -633,7 +659,7 @@ function renderSafeCellChildren(
       } else if (tag === "sup") {
         out.push(<sup key={`sup-${k++}`}>{c.textContent ?? ""}</sup>);
       } else if (tag === "div" || tag === "p" || tag === "span" || tag === "small") {
-        const inner = renderSafeCellChildren(c, ctx);
+        const inner = renderSafeCellChildren(c, ctx, depth + 1);
         if (inner.length > 0) {
           if (tag === "div" || tag === "p") {
             out.push(
@@ -805,8 +831,22 @@ export function SafeMarkdown({
   text: string;
   linkContext?: MarkdownLinkContext;
 }) {
-  const { body } = useMemo(() => stripFrontmatter(text), [text]);
-  const lines = useMemo(() => body.split(/\r?\n/), [body]);
+  const { body, truncated } = useMemo(() => {
+    const capped =
+      text.length > MAX_MARKDOWN_CHARS ? text.slice(0, MAX_MARKDOWN_CHARS) : text;
+    const stripped = stripFrontmatter(capped);
+    return {
+      body: stripped.body,
+      truncated: text.length > MAX_MARKDOWN_CHARS,
+    };
+  }, [text]);
+  const { lines, lineTruncated } = useMemo(() => {
+    const all = body.split(/\r?\n/);
+    if (all.length > MAX_MARKDOWN_LINES) {
+      return { lines: all.slice(0, MAX_MARKDOWN_LINES), lineTruncated: true };
+    }
+    return { lines: all, lineTruncated: false };
+  }, [body]);
 
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -893,7 +933,7 @@ export function SafeMarkdown({
     if (
       line.includes("|") &&
       i + 1 < lines.length &&
-      /^\s*\|?[\s:-]+\|[\s|:-]+\s*$/.test(lines[i + 1])
+      isGfmTableSeparator(lines[i + 1])
     ) {
       const splitRow = (r: string) =>
         r
@@ -999,7 +1039,17 @@ export function SafeMarkdown({
     }
   }
 
-  return <div className="max-w-none">{blocks}</div>;
+  return (
+    <div className="max-w-none">
+      {blocks}
+      {(truncated || lineTruncated) && (
+        <p className="mt-3 font-mono text-[11px] text-ink-faint border-t border-edge pt-2">
+          Model card truncated for safe rendering ({MAX_MARKDOWN_CHARS.toLocaleString()} chars /{" "}
+          {MAX_MARKDOWN_LINES.toLocaleString()} lines limit).
+        </p>
+      )}
+    </div>
+  );
 }
 
 function ShaBadge({ state }: { state: PreviewState }) {
@@ -1141,7 +1191,7 @@ export function CodeFileViewer({
 
       {state.status === "onion-blocked" && (
         <div className="p-4 font-mono text-xs text-ink-dim">
-          Remote file preview is disabled on <code className="text-ink">.onion</code> to prevent clearnet leaks. Pull locally via <code className="text-primary">nf pull {model.modelId}</code>.
+          Remote file preview is disabled on <code className="text-ink">.onion</code> to prevent clearnet leaks. Pull locally via <code className="text-primary">nf pull {shellQuote(model.modelId)}</code>.
         </div>
       )}
 

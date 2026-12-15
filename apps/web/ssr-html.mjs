@@ -153,6 +153,12 @@ function renderShell({ active, body, isOnion, onionHost, relayUrl }) {
 </div>`;
 }
 
+function shellQuote(arg) {
+  const s = String(arg ?? "");
+  if (s.length > 0 && /^[A-Za-z0-9._/@:+-]+$/.test(s) && !s.startsWith("-")) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
 function renderArchiveCard(a) {
   const magnet = magnetForArchive(a);
   const chips = [
@@ -168,7 +174,7 @@ function renderArchiveCard(a) {
   <div class="nf-ssr-sub">${escapeHtml(a.modelId)}</div>
   <div class="nf-ssr-chips">${chips.map((c) => `<span class="nf-ssr-chip">${escapeHtml(c)}</span>`).join("")}</div>
   <div>${asciiBar(a.seeders)} <span class="nf-ssr-sub">seeders · ${a.leechers} leechers</span></div>
-  <code class="nf-ssr-cmd"><b>$</b> ${escapeHtml(`nf pull ${a.modelId} --seed`)}</code>
+  <code class="nf-ssr-cmd"><b>$</b> ${escapeHtml(`nf pull ${shellQuote(a.modelId)} --seed`)}</code>
   <div class="nf-ssr-actions">
     <a class="nf-ssr-btn" href="${escapeHtml(magnet)}">Magnet</a>
     <a class="nf-ssr-btn2" href="/model/${encodeURIComponent(a.infoHashHex)}">Details &rarr;</a>
@@ -298,7 +304,7 @@ export function renderModelSsr(a, opts) {
     <a class="nf-ssr-btn2" href="/cli">Install nf CLI</a>
   </div>
   <div class="nf-ssr-sub" style="margin-top:14px">CLI PULL &amp; AUTO-SEED</div>
-  <code class="nf-ssr-cmd"><b>$</b> ${escapeHtml(`nf pull ${a.modelId} --seed`)}</code>
+  <code class="nf-ssr-cmd"><b>$</b> ${escapeHtml(`nf pull ${shellQuote(a.modelId)} --seed`)}</code>
   <div class="nf-ssr-sub" style="margin-top:12px">RAW MAGNET URI</div>
   <code class="nf-ssr-cmd">${escapeHtml(magnet)}</code>
 </div>

@@ -1525,7 +1525,10 @@ function clientIp(req) {
 }
 
 function checkSharedSecret(req) {
-  if (!ARCHIVER_SECRET) return true;
+  if (!ARCHIVER_SECRET) {
+    // Fail closed whenever bound beyond loopback (prevents unauthenticated queue abuse)
+    return HOST === "127.0.0.1" || HOST === "::1";
+  }
   const got = String(req.headers["x-archiver-secret"] || "");
   const a = Buffer.from(got);
   const b = Buffer.from(ARCHIVER_SECRET);
