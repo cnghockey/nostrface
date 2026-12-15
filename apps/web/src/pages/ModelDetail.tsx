@@ -116,7 +116,9 @@ function detailTabFromHash(hash: string): DetailTab {
 }
 
 function resolveFromCache(infoHash: string): ParsedModelEvent | null {
-  return infoHash ? getCachedModel(infoHash) ?? null : null;
+  if (!infoHash) return null;
+  const cached = getCachedModel(infoHash);
+  return cached && cached.event.sig ? cached : null;
 }
 
 export default function ModelDetail({ routeType }: { routeType?: "model" | "dataset" } = {}) {
@@ -196,22 +198,40 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [routeKey]);
 
-  const feedFilter: { tagFilter: Record<string, string[]> } | undefined = resolved
-    ? undefined
-    : effectiveHash
-      ? { tagFilter: { x: [effectiveHash] } }
-      : targetModelId
-        ? { tagFilter: { d: [targetModelId] } }
-        : undefined;
+  const hasQueryTarget = Boolean(effectiveHash || targetModelId);
+  const tagFilter: Record<string, string[]> | undefined = effectiveHash
+    ? { x: [effectiveHash] }
+    : targetModelId
+      ? { d: [targetModelId] }
+      : undefined;
+  const feedOptions = {
+    enabled: !resolved && hasQueryTarget,
+    tagFilter,
+  };
 
-  const { models, status } = useModelFeed(feedFilter);
+  const { models, status } = useModelFeed(feedOptions);
   useEffect(() => {
     if (resolved || models.length === 0) return;
-    const matching = routeType ? models.filter((x) => x.type === routeType) : models;
-    const pool = matching.length > 0 ? matching : models;
+    // Never accept unsigned /api/stats.json summaries or mismatched events on ModelDetail
+    const signedMatches = models.filter((x) => {
+      if (!x.event.sig) return false;
+      if (effectiveHash) {
+        return (
+          x.infoHashHex.toLowerCase() === effectiveHash ||
+          x.infoHashV2?.toLowerCase() === effectiveHash
+        );
+      }
+      if (targetModelId) {
+        return x.modelId.toLowerCase() === targetModelId.toLowerCase();
+      }
+      return true;
+    });
+    if (signedMatches.length === 0) return;
+    const matching = routeType ? signedMatches.filter((x) => x.type === routeType) : signedMatches;
+    const pool = matching.length > 0 ? matching : signedMatches;
     const best = [...pool].sort((a, b) => b.event.created_at - a.event.created_at)[0];
     if (best) setResolved(best);
-  }, [models, resolved, routeType]);
+  }, [models, resolved, routeType, effectiveHash, targetModelId]);
 
   const sg = useSocialGraph();
   const [showHiddenComments, setShowHiddenComments] = useState(false);

@@ -426,6 +426,8 @@ function parseAll(events: Event[]): ParsedModelEvent[] {
 }
 
 export interface UseModelFeedOptions {
+  /** Set false to pause relay/edge subscriptions (e.g. when a cached full event is already loaded). */
+  enabled?: boolean;
   /** Explicit dev preview of the public list, isolated from relay and event caches. */
   previewPublicCatalog?: boolean;
   /** narrow the REQ by a tag, e.g. { x: [infohashHex] } */
@@ -458,9 +460,11 @@ export function useModelFeed(
   const rawRef = useRef<Event[]>([]);
   const modelsRef = useRef<ParsedModelEvent[]>([]);
 
+  const enabled = options.enabled !== false;
   const limit = options.limit ?? feedPageLimit();
   const tagKey = JSON.stringify(options.tagFilter ?? null);
   const cacheKey = `models:${FEED_CACHE_VERSION}:${tagKey}`;
+  const committedTagKeyRef = useRef<string>(tagKey);
 
   const baseFilter = (): Record<string, unknown> => {
     const filter: Record<string, unknown> = { kinds: [2003] };
@@ -480,6 +484,7 @@ export function useModelFeed(
     if (rawRef.current.length > 0 && rawRef.current.length <= 400) {
       cacheSet(cacheKey, rawRef.current);
     }
+    committedTagKeyRef.current = tagKey;
     setModels(next);
     return next;
   };
@@ -488,6 +493,15 @@ export function useModelFeed(
     let cancelled = false;
     setError(null);
     setHasMore(false);
+
+    if (!enabled) {
+      modelsRef.current = [];
+      rawRef.current = [];
+      committedTagKeyRef.current = tagKey;
+      setModels([]);
+      setStatus("open");
+      return;
+    }
 
     if (import.meta.env.DEV && options.previewPublicCatalog) {
       const controller = new AbortController();
@@ -531,11 +545,13 @@ export function useModelFeed(
     if (initialModels.length > 0) {
       modelsRef.current = initialModels;
       rawRef.current = initialModels.filter((p) => Boolean(p.event.sig)).map((p) => p.event);
+      committedTagKeyRef.current = tagKey;
       setModels(initialModels);
       setStatus("degraded");
     } else {
       modelsRef.current = [];
       rawRef.current = [];
+      committedTagKeyRef.current = tagKey;
       setModels([]);
       setStatus("connecting");
     }
@@ -695,7 +711,7 @@ export function useModelFeed(
       pool.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tagKey, limit, options.previewPublicCatalog]);
+  }, [enabled, tagKey, limit, options.previewPublicCatalog]);
 
   const loadOlder = async (): Promise<number> => {
     if (loadingOlder) return 0;
@@ -730,7 +746,8 @@ export function useModelFeed(
     }
   };
 
-  return { models, status, connectedRelays, error, hasMore, loadingOlder, loadOlder };
+  const visibleModels = enabled && committedTagKeyRef.current === tagKey ? models : [];
+  return { models: visibleModels, status, connectedRelays, error, hasMore, loadingOlder, loadOlder };
 }
 
 // ---------------------------------------------------------------------------
