@@ -53,7 +53,7 @@ import { runModel, type RuntimeChoice } from "./run.js";
 import { runScrape } from "./scrape.js";
 import { runImport, type ImportSource } from "./import.js";
 import type { SeedPolicy } from "./download.js";
-import type { EngineOptions } from "./engine/types.js";
+import type { EngineKind, EngineOptions } from "./engine/types.js";
 import { parseDuration } from "@nostrface/relay/scrape";
 import { writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
@@ -63,12 +63,12 @@ import { parseArgs, flag, flagAll, hasFlag, relayList, type ParsedArgs } from ".
 const USAGE = [
   "usage (NostrFace CLI — https://nostrface.co):",
   "  nf pull|download <org/name> [--dir ./org/name] [--slice s00] [--revision sha] [--author npub]... [--relay ws://a | --relays a,b]",
-  "       [--no-p2p] [--no-dht] [--tracker url]... [--peer-timeout 15s] [--upload-limit 10M] [--download-limit 50M] [--bt-port 51413] [--max-conns 55] [--seed [--seed-ratio N] [--seed-time 1h]]",
+  "       [--engine webtorrent|spill|none] [--spill-socket PATH] [--no-p2p] [--no-dht] [--tracker url]... [--peer-timeout 15s] [--upload-limit 10M] [--download-limit 50M] [--bt-port 51413] [--max-conns 55] [--seed [--seed-ratio N] [--seed-time 1h]]",
   "  nf run <org/name|infohash> [--dir ./models] [--runtime auto|llama-server|llama-cli|mlx-lm|vllm|ollama] [--file quant.gguf] [--port 8080] [--chat] [--dry-run] [-- <runtime args>]",
-  "  nf seed <dir> --id <org/name> [--torrent f.torrent] [--name N] [--piece-length N] [--upload-limit 10M] [--bt-port 51413] [--max-conns 55] [--seed-ratio N] [--seed-time 1h]",
-  "  nf seed-hf-cache [cacheDir] [--publish --nsec nsec1...] [--dry-run] [--filter substr] [--type model|dataset] [--limit N] [--upload-limit 10M] [--bt-port 51413] [--seed-ratio N] [--seed-time 1h]",
+  "  nf seed <dir> --id <org/name> [--torrent f.torrent] [--name N] [--piece-length N] [--engine webtorrent|spill] [--spill-socket PATH] [--upload-limit 10M] [--bt-port 51413] [--max-conns 55] [--seed-ratio N] [--seed-time 1h]",
+  "  nf seed-hf-cache [cacheDir] [--publish --nsec nsec1...] [--dry-run] [--filter substr] [--type model|dataset] [--limit N] [--engine webtorrent|spill] [--spill-socket PATH] [--upload-limit 10M] [--bt-port 51413] [--seed-ratio N] [--seed-time 1h]",
   "  nf pledge [--disk 50G] [--upload-limit 5M] [--dir <path>] [--bt-port 51413] [--max-conns 40] [--yes] [--dry-run] [--reconfigure] [--startup | --no-startup] [--no-cross-seed] [--uninstall]",
-  "  nf cross-seed [--auto] [--dir <path>]... [--staging-dir <path>] [--dry-run] [--watch 30m | --daemon] [--filter substr] [--type model|dataset] [--limit N] [--upload-limit 10M] [--bt-port 51413] [--max-conns 55] [--seed-ratio N] [--seed-time 1h]",
+  "  nf cross-seed [--auto] [--dir <path>]... [--staging-dir <path>] [--dry-run] [--watch 30m | --daemon] [--filter substr] [--type model|dataset] [--limit N] [--engine webtorrent|spill] [--spill-socket PATH] [--upload-limit 10M] [--bt-port 51413] [--max-conns 55] [--seed-ratio N] [--seed-time 1h]",
   "  nf publish <dir> --id org/name [--type model|dataset] [meta flags] [--tracker url]... [--no-default-trackers] [--relays ws://...] [--nsec nsec1...]",
   "  nf search <query> [--relay ws://a | --relays a,b]",
   "  nf info <org/model> [--relay ws://a | --relays a,b]",
@@ -140,6 +140,21 @@ function parseByteRate(raw: string, flagName: string): number {
 
 function engineOptions(args: ParsedArgs): EngineOptions {
   const opts: EngineOptions = { dht: !hasFlag(args, "no-dht") };
+  const eng = flag(args, "engine");
+  if (eng !== undefined) {
+    const normalized = eng.trim().toLowerCase();
+    if (normalized !== "webtorrent" && normalized !== "spill" && normalized !== "none") {
+      throw new Error(`--engine must be one of webtorrent, spill, or none (got "${eng}")`);
+    }
+    opts.engine = normalized as EngineKind;
+  }
+  const spillSock = flag(args, "spill-socket");
+  if (spillSock !== undefined) {
+    if (spillSock === "true" || !spillSock.trim()) {
+      throw new Error("--spill-socket needs a socket path");
+    }
+    opts.spillSocket = spillSock;
+  }
   const up = flag(args, "upload-limit");
   if (up !== undefined) {
     if (up === "true") throw new Error("--upload-limit needs a value (e.g. 5M, 10MB, 500K)");

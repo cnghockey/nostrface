@@ -94,13 +94,18 @@ pnpm -r rebuild              # ONCE per checkout: fetch native addons (see below
 pnpm -r build                # build every package
 ```
 
-> **Native addons.** The BitTorrent engine (`webtorrent`) loads two native
+> **Native addons.** The default BitTorrent engine (`webtorrent`) loads two native
 > N-API addons, `node-datachannel` (WebRTC) and `utp-native` (uTP). They are
 > allow-listed in `pnpm-workspace.yaml` (`onlyBuiltDependencies`), but pnpm 10
 > does not re-run install scripts on an existing checkout, so run
 > `pnpm -r rebuild` once. If the engine still fails to load, `nf download`
 > warns and falls back to web seeds; `NF_ENGINE=none` disables the engine
 > entirely (web seeds only, no BitTorrent sockets opened).
+>
+> **Alternative engine (`spill`).** To avoid Node native addons and get full
+> BEP-52 v2 + hybrid swarm support, pass `--engine spill` or set
+> `NF_ENGINE=spill` (requires a running [`spill`](https://spill.rs) >= 0.8.4
+> daemon; override the socket path with `--spill-socket` or `SPILL_SOCKET`).
 
 Start a local relay (self-hosted, durable):
 

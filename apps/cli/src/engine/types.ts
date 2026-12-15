@@ -86,10 +86,14 @@ export interface ScrapeCountsResult {
   completed: number;
 }
 
+export type EngineKind = "webtorrent" | "spill" | "none";
+
 export interface TorrentEngine {
   readonly name: string;
-  /** transports active in this process (e.g. tcp, utp, dht, trackers, webrtc) */
+  /** transports active in this process (e.g. tcp, utp, dht, trackers, webrtc, v2) */
   readonly transports: string[];
+  /** true when the engine natively speaks BEP-52 v2 / hybrid swarms (dual-xt magnets) */
+  readonly supportsV2?: boolean;
   fetch(opts: FetchOptions): Promise<FetchResult>;
   /** seed already-present data; resolves once the local data is verified */
   seed(opts: SeedOptions): Promise<SeedSession & { complete: boolean; missingPieces: number }>;
@@ -98,6 +102,10 @@ export interface TorrentEngine {
 }
 
 export interface EngineOptions {
+  /** BitTorrent backend selection (overrides NF_ENGINE / OW_ENGINE) */
+  engine?: EngineKind;
+  /** Unix control socket path for the spill daemon (overrides SPILL_SOCKET) */
+  spillSocket?: string;
   /** DHT (default true) */
   dht?: boolean;
   /** local service discovery (default false — leaks on LAN) */
