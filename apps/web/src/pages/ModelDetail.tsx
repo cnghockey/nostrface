@@ -88,7 +88,8 @@ import {
 } from "../components/FilePreview";
 import ArchivePendingCard from "../components/ArchivePendingCard";
 import ModelLineageGraph from "../components/ModelLineageGraph";
-import { useZap, ZapButton } from "../components/ZapButton";
+import { SeederZap, useZap, ZapButton } from "../components/ZapButton";
+import { rankSeeders } from "../lib/seeders";
 import { resolveHealth } from "../lib/health";
 import { buildModelLineage } from "../lib/lineage";
 import { displayWebSeedsFor } from "../lib/webseed";
@@ -1643,7 +1644,8 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             <div role="tabpanel" className="space-y-4">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <p className="font-mono text-xs text-ink-dim">
-                  Self-announced kind-2005 seeding pledges for this infohash.
+                  Self-announced kind-2005 seeding pledges for this infohash. Seeders you follow come first.
+                  Anyone can sign a pledge, so the others are self-claimed.
                 </p>
                 <Button variant="secondary" size="sm" onClick={seedThis}>
                   <Radio className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1654,34 +1656,57 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 <p className="font-mono text-xs text-ink-faint">
                   No "I'm seeding this" announcements yet — be the first.
                 </p>
-              ) : (
-                <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5">
-                  {statuses.map((s) => {
-                    const sRel = getSocialRelation(s.event.pubkey);
-                    return (
-                      <li
-                        key={s.event.id}
-                        className="py-2.5 flex items-center justify-between gap-2 font-mono text-xs"
-                      >
-                        <span className="inline-flex items-center gap-2 flex-wrap">
-                          <span className="text-ok font-semibold">▲ SEEDING</span>
-                          <PublisherBadge pubkey={s.event.pubkey} relation={sRel} compact />
-                          {s.slices && s.slices.length > 0 ? (
-                            s.slices.map((sid) => (
-                              <Badge key={sid} tone="info">
-                                {sid}
-                              </Badge>
-                            ))
-                          ) : (
-                            <Badge tone="verified">FULL</Badge>
-                          )}
-                        </span>
-                        <span className="text-ink-faint">{relativeTime(s.event.created_at)}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+              ) : (() => {
+                const ranked = rankSeeders(statuses, (pubkey) => ({
+                  trusted: getSocialRelation(pubkey).isTrustedAuthority,
+                  hidden: shouldHideAuthor(pubkey),
+                }));
+                return (
+                  <div className="space-y-2">
+                    {ranked.seeders.length > 0 && (
+                      <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5">
+                        {ranked.seeders.map(({ status: s, trusted }) => {
+                          const sRel = getSocialRelation(s.event.pubkey);
+                          return (
+                            <li
+                              key={s.event.id}
+                              className="py-2.5 flex items-center justify-between gap-2 font-mono text-xs"
+                            >
+                              <span className="inline-flex items-center gap-2 flex-wrap">
+                                <span className="text-ok font-semibold">▲ SEEDING</span>
+                                <PublisherBadge pubkey={s.event.pubkey} relation={sRel} compact />
+                                {s.slices && s.slices.length > 0 ? (
+                                  s.slices.map((sid) => (
+                                    <Badge key={sid} tone="info">
+                                      {sid}
+                                    </Badge>
+                                  ))
+                                ) : (
+                                  <Badge tone="verified">FULL</Badge>
+                                )}
+                                {trusted ? (
+                                  <Badge tone="wot">TRUSTED</Badge>
+                                ) : (
+                                  <Badge tone="claimed">SELF-CLAIMED</Badge>
+                                )}
+                              </span>
+                              <span className="inline-flex items-center gap-2">
+                                <span className="text-ink-faint">{relativeTime(s.event.created_at)}</span>
+                                <SeederZap status={s.event} trusted={trusted} />
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                    {ranked.hidden > 0 && (
+                      <p className="font-mono text-[11px] text-ink-faint">
+                        {ranked.hidden} seeder{ranked.hidden === 1 ? "" : "s"} hidden by mute / overmute filter
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
