@@ -343,17 +343,40 @@ export async function startRelay(
   options: RelayOptions = {},
 ): Promise<RelayHandle> {
   let stored: Event[] = [];
-  // load persisted events at startup
+  let loadedCompacted = false;
+  // load persisted events at startup (events were already signature-verified at ingest;
+  // deduplicate by id + compact tracker-scrape history so restarts stay sub-second)
   if (options.dataPath && existsSync(options.dataPath)) {
     try {
       const raw = JSON.parse(readFileSync(options.dataPath, "utf8"));
       if (Array.isArray(raw)) {
-        stored = compactTrackerScrapes(
-          raw.filter(
-            (e) =>
-              e && typeof e.id === "string" && typeof e.kind === "number" && verifyEvent(e),
-          ),
-        );
+        const verifyOnLoad = process.env.NF_VERIFY_ON_LOAD === "1";
+        const nowSec = Math.floor(Date.now() / 1000);
+        const seenIds = new Set<string>();
+        const cleaned: Event[] = [];
+        for (const e of raw) {
+          if (
+            !e ||
+            typeof e.id !== "string" ||
+            typeof e.pubkey !== "string" ||
+            typeof e.sig !== "string" ||
+            typeof e.kind !== "number" ||
+            typeof e.created_at !== "number" ||
+            !Array.isArray(e.tags)
+          ) {
+            continue;
+          }
+          if (seenIds.has(e.id)) continue;
+          if (!Number.isFinite(e.created_at) || e.created_at > nowSec + MAX_FUTURE_SKEW_SEC) {
+            continue;
+          }
+          if (e.kind === 2003 && !parseModelEvent(e)) continue;
+          if (verifyOnLoad && !verifyEvent(e)) continue;
+          seenIds.add(e.id);
+          cleaned.push(e);
+        }
+        stored = compactTrackerScrapes(cleaned);
+        if (stored.length < raw.length) loadedCompacted = true;
       }
     } catch {
       // corrupt file: start empty rather than crash
@@ -389,7 +412,9 @@ export async function startRelay(
     }, 500);
     persistTimer.unref();
   };
-  persistNow(); // normalize persisted file on startup
+  if (loadedCompacted || (options.dataPath && !existsSync(options.dataPath))) {
+    persistNow(); // compact persisted file on startup only when changed
+  }
 
   const trustedHealthPubkeys = new Set<string>();
   if (options.scrape?.secretKey) {
