@@ -139,7 +139,9 @@ async function smoke(): Promise<Record<string, unknown>> {
 
   const publishResult = await pool.publish(event);
   const found = await pool.query({ kinds: [2003] });
-  const parsed = found.map(parseModelEvent).filter((p): p is NonNullable<typeof p> => p !== null);
+  const parsed = found
+    .map((e) => parseModelEvent(e))
+    .filter((p): p is NonNullable<typeof p> => p !== null);
 
   pool.close();
   await relay.close();
@@ -294,7 +296,9 @@ async function p2p(): Promise<Record<string, unknown>> {
     await pool.connect();
     const healthEvents = await pool.query({ kinds: [SWARM_HEALTH_KIND] });
     pool.close();
-    const parsedHealth = healthEvents.map(parseSwarmHealthEvent).filter((h) => h !== null);
+    const parsedHealth = healthEvents
+      .map((e) => parseSwarmHealthEvent(e))
+      .filter((h) => h !== null);
     const h = parsedHealth.find((x) => x!.event.id === scr.publish.ids[0])!;
     check(h, "health: event found on relay and parsed");
     check(

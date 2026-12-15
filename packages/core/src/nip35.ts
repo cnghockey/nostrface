@@ -270,8 +270,37 @@ export function parseModelEvent(
 
   // NIP-35 `title` wins; legacy events carry the title in `t`
   const title = first("title") ?? first("t");
-  const modelId = first("d");
-  const infoHashHex = first("x");
+  const openfaceRepo = byTag("openface_repo")[0];
+  const ofType = openfaceRepo?.[1]?.trim().toLowerCase();
+  const ofRepoId = openfaceRepo?.[2]?.trim();
+  const ofSubset = openfaceRepo?.[3]?.trim();
+  const ofRevision = openfaceRepo?.[4]?.trim();
+  const modelId = ofRepoId
+    ? ofSubset
+      ? `${ofRepoId}--${ofSubset}`
+      : ofRepoId
+    : first("d");
+
+  let infoHashV2: string | undefined;
+  for (const t of byTag("i")) {
+    const v = t[1]?.toLowerCase();
+    if (v?.startsWith("btmh:1220") && HEX64.test(v.slice(9))) {
+      infoHashV2 = v.slice(9);
+      break;
+    }
+  }
+  if (!infoHashV2) {
+    // OpenFace v0.4.3 NIP-35 syndication emits ["btmh", "1220<64-hex>"]
+    for (const t of byTag("btmh")) {
+      const v = t[1]?.toLowerCase();
+      if (v?.startsWith("1220") && HEX64.test(v.slice(4))) {
+        infoHashV2 = v.slice(4);
+        break;
+      }
+    }
+  }
+
+  const infoHashHex = first("x") ?? infoHashV2;
   if (!title || !modelId || !infoHashHex) return null;
   if (!HEX_INFOHASH.test(infoHashHex)) return null;
 
@@ -288,23 +317,20 @@ export function parseModelEvent(
     const size = Number(rawSize);
     if (!Number.isSafeInteger(size) || size < 0) return null;
     const f: ParsedModelFile = { name, size };
-    const sha256 = sha256ByName.get(name);
+    // OpenFace NIP-35 embeds sha256 as file[4] alongside separate ["sha256", name, hex] tags
+    const inlineSha = t[4]?.toLowerCase();
+    const sha256 =
+      sha256ByName.get(name) ?? (inlineSha && HEX64.test(inlineSha) ? inlineSha : undefined);
     if (sha256) f.sha256 = sha256;
     const pr = t[3]?.toLowerCase();
     if (pr && HEX64.test(pr)) f.piecesRoot = pr;
     files.push(f);
   }
 
-  let infoHashV2: string | undefined;
-  for (const t of byTag("i")) {
-    const v = t[1]?.toLowerCase();
-    if (v?.startsWith("btmh:1220") && HEX64.test(v.slice(9))) {
-      infoHashV2 = v.slice(9);
-      break;
-    }
-  }
-
-  const type: ModelType = first("type") === "dataset" ? "dataset" : "model";
+  const type: ModelType =
+    first("type") === "dataset" || (!first("type") && ofType === "dataset")
+      ? "dataset"
+      : "model";
 
   const sizeTag = first("size");
   const rawTotal =
@@ -314,9 +340,14 @@ export function parseModelEvent(
   if (!Number.isSafeInteger(rawTotal) || rawTotal < 0) return null;
   const totalSize = rawTotal;
 
+  const FLAT_HF_RESOLVE_RE =
+    /^https:\/\/huggingface\.co\/(?:datasets\/)?[^/]+\/[^/]+\/resolve\/[^/]+\/?$/i;
   const webSeedEntries: WebSeed[] = byTag("webseed")
     .filter((t) => Boolean(t[1]))
-    .map((t) => ({ url: t[1], flat: t[2] === "flat" }));
+    .map((t) => ({
+      url: t[1],
+      flat: t[2] === "flat" || FLAT_HF_RESOLVE_RE.test(t[1]),
+    }));
 
   const ipfsCids = [
     ...new Set(
@@ -326,19 +357,23 @@ export function parseModelEvent(
     ),
   ];
 
+  const explicitFormats = [
+    ...new Set(
+      byTag("format")
+        .map((t) => t[1]?.toLowerCase())
+        .filter((s): s is string => Boolean(s)),
+    ),
+  ];
+  const formats =
+    explicitFormats.length > 0 ? explicitFormats : detectFormats(files.map((f) => f.name));
+
   const out: ParsedModelEvent = {
     event,
     title,
     modelId,
     infoHashHex: infoHashHex.toLowerCase(),
     type,
-    formats: [
-      ...new Set(
-        byTag("format")
-          .map((t) => t[1]?.toLowerCase())
-          .filter((s): s is string => Boolean(s)),
-      ),
-    ],
+    formats,
     totalSize,
     trackers: [...new Set(byTag("tracker").map((t) => t[1]).filter(Boolean))],
     license: first("license"),
@@ -353,11 +388,15 @@ export function parseModelEvent(
     description: event.content,
   };
   if (infoHashV2) out.infoHashV2 = infoHashV2;
-  const revision = first("revision");
+  const revision = first("revision") ?? (ofRevision || undefined);
   if (revision && SAFE_REVISION.test(revision) && !revision.includes("..")) {
     out.revision = revision;
   }
-  const upstream = first("upstream");
+  const upstream =
+    first("upstream") ??
+    (ofRepoId
+      ? `https://huggingface.co/${type === "dataset" ? "datasets/" : ""}${ofRepoId}`
+      : undefined);
   if (upstream) out.upstream = upstream;
   return out;
 }

@@ -123,4 +123,51 @@ describe("NIP-35 kind-2003 create/parse", () => {
     expect(urls.length).toBeGreaterThanOrEqual(2);
     expect(urls[0]).toContain(`/ipfs/${cid}/sub/model.gguf`);
   });
+
+  it("natively parses OpenFace v0.4.3 NIP-35 kind:2003 syndication events", () => {
+    const v1 = "74315edc8eadb7c1473b4d10134190175f932a36";
+    const v2 = "d0ec013e7d72f63c5e181f81e1d0defffdb2a0343fb1d72621c678af412d0815";
+    const pr = "aa".repeat(32);
+    const sha = "bb".repeat(32);
+    const rev = "3ef64303abd0e81681d257437fc35d1ab0d49519";
+    const ofEvent = finalizeEvent(
+      {
+        kind: MODEL_EVENT_KIND,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ["x", v1],
+          ["btmh", "1220" + v2],
+          ["title", "unsloth/Qwen4-35B-A3B-GGUF"],
+          ["size", "123456"],
+          ["d", `model:unsloth/Qwen4-35B-A3B-GGUF::${rev}`],
+          ["openface_repo", "model", "unsloth/Qwen4-35B-A3B-GGUF", "", rev],
+          ["tracker", "udp://tracker.opentrackr.org:1337/announce"],
+          ["webseed", `https://openface.co/ws/model/unsloth/Qwen4-35B-A3B-GGUF/${rev}/`],
+          ["webseed", `https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/${rev}/`],
+          ["t", "openface"],
+          ["t", "gguf"],
+          ["file", "Qwen4-Q4_K_M.gguf", "123456", pr, sha],
+        ],
+        content: "OpenFace syndicated model",
+      },
+      secretKey,
+    );
+
+    const parsed = parseModelEvent(ofEvent);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.modelId).toBe("unsloth/Qwen4-35B-A3B-GGUF");
+    expect(parsed!.type).toBe("model");
+    expect(parsed!.revision).toBe(rev);
+    expect(parsed!.infoHashHex).toBe(v1);
+    expect(parsed!.infoHashV2).toBe(v2);
+    expect(parsed!.formats).toEqual(["gguf"]);
+    expect(parsed!.upstream).toBe("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF");
+    expect(parsed!.files).toEqual([
+      { name: "Qwen4-Q4_K_M.gguf", size: 123456, piecesRoot: pr, sha256: sha },
+    ]);
+    expect(parsed!.webSeedEntries).toEqual([
+      { url: `https://openface.co/ws/model/unsloth/Qwen4-35B-A3B-GGUF/${rev}/`, flat: false },
+      { url: `https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/${rev}/`, flat: true },
+    ]);
+  });
 });
