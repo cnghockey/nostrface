@@ -1,5 +1,5 @@
 /**
- * NIP-57 Zap button for a model's publisher. With a zap-capable LNURL server
+ * NIP-57 Zap button for a model's publisher or one of its seeders. With a zap-capable LNURL server
  * it opens a dialog: amount, signed zap request, WebLN payment or a locally
  * rendered QR code. Otherwise it stays the plain `lightning:<lud16>` link.
  */
@@ -9,6 +9,7 @@ import { encode } from "uqr";
 import type { Event } from "nostr-tools";
 import { isNip07Available } from "@nostrface/core";
 import { Button } from "./ui";
+import { fetchPublisherLightning } from "../lib/feed";
 import {
   fetchZapEndpoint,
   fetchZapTally,
@@ -21,7 +22,7 @@ import {
 
 const PRESETS_SATS = [21, 100, 1000, 10000];
 
-/** The publisher's NIP-57 endpoint and the checked receipt total for one model event. */
+/** The recipient's NIP-57 endpoint and the checked receipt total for one event (a model or a seeding status). */
 export function useZap(target: Event | undefined, lud16: string | null | undefined) {
   const [endpoint, setEndpoint] = useState<ZapEndpoint | null>(null);
   const [tally, setTally] = useState<ZapTally | null>(null);
@@ -99,6 +100,8 @@ export function ZapButton({
   tally,
   onZapped,
   size = "md",
+  recipient = "the publisher",
+  warning,
 }: {
   target: Event;
   lud16: string;
@@ -106,6 +109,10 @@ export function ZapButton({
   tally: ZapTally | null;
   onZapped: () => void;
   size?: "sm" | "md";
+  /** Who gets the sats, as in "Zap the publisher". */
+  recipient?: string;
+  /** Shown in the dialog, e.g. for a self-claimed seeder. */
+  warning?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
@@ -141,7 +148,7 @@ export function ZapButton({
         type="button"
         onClick={() => setOpen(true)}
         className={btn}
-        title={`Zap the publisher (${lud16})`}
+        title={`Zap ${recipient} (${lud16})`}
       >
         <Zap className={icon} aria-hidden="true" />
         Zap
@@ -156,6 +163,8 @@ export function ZapButton({
           target={target}
           endpoint={endpoint}
           tally={tally}
+          recipient={recipient}
+          warning={warning}
           onClose={() => {
             setOpen(false);
             onZapped();
@@ -171,12 +180,16 @@ function ZapDialog({
   target,
   endpoint,
   tally,
+  recipient,
+  warning,
   onClose,
   onPaid,
 }: {
   target: Event;
   endpoint: ZapEndpoint;
   tally: ZapTally | null;
+  recipient: string;
+  warning?: string;
   onClose: () => void;
   onPaid: () => void;
 }) {
@@ -224,7 +237,7 @@ function ZapDialog({
       className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[10vh] bg-black/70"
       role="dialog"
       aria-modal="true"
-      aria-label="Zap the publisher"
+      aria-label={`Zap ${recipient}`}
       onClick={onClose}
     >
       <div
@@ -235,9 +248,10 @@ function ZapDialog({
           <div>
             <div className="flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-warn">
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              Zap the publisher
+              Zap {recipient}
             </div>
             <div className="mt-1 font-mono text-[11px] text-ink-faint break-all">{endpoint.lud16}</div>
+            {warning && <div className="mt-1 font-mono text-[11px] text-warn">{warning}</div>}
             {tally && tally.count > 0 && (
               <div className="mt-1 font-mono text-[11px] text-ink-dim">
                 {formatSats(tally.sats)} sats in {tally.count} zap{tally.count === 1 ? "" : "s"} so far
@@ -349,5 +363,41 @@ function ZapDialog({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Zap one seeder for their kind-2005 status. Shows nothing until their kind-0
+ * profile gives a Lightning address. One payment per seeder: NIP-57 has no
+ * invoice that pays several people at once.
+ */
+export function SeederZap({ status, trusted }: { status: Event; trusted: boolean }) {
+  const [lud16, setLud16] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchPublisherLightning(status.pubkey).then((p) => {
+      if (!cancelled) setLud16(p?.lud16 ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [status.pubkey]);
+  const zap = useZap(status, lud16);
+  if (!lud16) return null;
+  return (
+    <ZapButton
+      target={status}
+      lud16={lud16}
+      endpoint={zap.endpoint}
+      tally={zap.tally}
+      onZapped={zap.refreshTally}
+      size="sm"
+      recipient="this seeder"
+      warning={
+        trusted
+          ? undefined
+          : "Self-claimed: nobody you follow vouches that this key seeds the model."
+      }
+    />
   );
 }

@@ -1074,6 +1074,7 @@ export interface PublisherLightning {
 }
 
 const profileCache = new Map<string, PublisherLightning | null>();
+const profileLookups = new Map<string, Promise<PublisherLightning | null>>();
 
 async function verifyNip05(nip05: string, pubkey: string): Promise<boolean> {
   if (typeof window !== "undefined" && window.location.hostname.endsWith(".onion")) {
@@ -1098,7 +1099,25 @@ async function verifyNip05(nip05: string, pubkey: string): Promise<boolean> {
   }
 }
 
-export async function fetchPublisherLightning(
+/**
+ * One kind-0 lookup per pubkey at a time: concurrent callers share it. Two
+ * parallel lookups for one key can finish in either order, and one that reached
+ * fewer relays then cached `null` over the profile the other one found.
+ */
+export function fetchPublisherLightning(
+  pubkey: string,
+): Promise<PublisherLightning | null> {
+  const key = pubkey.toLowerCase();
+  if (profileCache.has(key)) return Promise.resolve(profileCache.get(key) ?? null);
+  let lookup = profileLookups.get(key);
+  if (!lookup) {
+    lookup = loadPublisherLightning(pubkey).finally(() => profileLookups.delete(key));
+    profileLookups.set(key, lookup);
+  }
+  return lookup;
+}
+
+async function loadPublisherLightning(
   pubkey: string,
 ): Promise<PublisherLightning | null> {
   const key = pubkey.toLowerCase();
