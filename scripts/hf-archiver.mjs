@@ -20,8 +20,9 @@
 
 import http from "node:http";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -61,6 +62,10 @@ const PORT = Number(argVal("--port", process.env.ARCHIVER_PORT || "7778"));
 const STATE_PATH = argVal(
   "--state",
   process.env.ARCHIVER_STATE || "/var/lib/nostrface/archiver-queue.json",
+);
+const HASH_CACHE_DIR = argVal(
+  "--hash-cache",
+  process.env.ARCHIVER_HASH_CACHE || "/var/lib/nostrface/hash-cache",
 );
 const SNAPSHOT_URL =
   process.env.ARCHIVER_SNAPSHOT_URL || "http://127.0.0.1:7777/snapshot.json";
@@ -162,6 +167,86 @@ export function shouldExcludePath(normPath) {
 }
 
 // ---------------------------------------------------------------------------
+// Content-addressed LFS shard hash cache (zero weights on disk — hashes only!)
+// Keyed by `<sha256>_<pieceLength>.json`; stores BOTH padded and unpadded v1
+// piece lists + BEP-52 Merkle piecesRoot so identical shards across variants,
+// commit bumps, or restarts resolve in 0 network bytes.
+// ---------------------------------------------------------------------------
+const HEX64_RE = /^[0-9a-f]{64}$/;
+
+function hashCachePath(sha256, pieceLength, cacheDir = HASH_CACHE_DIR) {
+  return path.join(cacheDir, sha256.slice(0, 2), `${sha256}_${pieceLength}.json`);
+}
+
+function readHashCache(expectedSha256, totalSize, pieceLength, padToBoundary, cacheDir = HASH_CACHE_DIR) {
+  if (!cacheDir || !expectedSha256 || !HEX64_RE.test(expectedSha256) || totalSize <= 0) return null;
+  try {
+    const p = hashCachePath(expectedSha256, pieceLength, cacheDir);
+    if (!existsSync(p)) return null;
+    const entry = JSON.parse(readFileSync(p, "utf8"));
+    const expectedPieces = Math.ceil(totalSize / pieceLength);
+    if (
+      entry?.version !== 1 ||
+      entry.sha256 !== expectedSha256 ||
+      entry.length !== totalSize ||
+      entry.pieceLength !== pieceLength ||
+      typeof entry.v1PiecesPaddedHex !== "string" ||
+      typeof entry.v1PiecesUnpaddedHex !== "string" ||
+      entry.v1PiecesPaddedHex.length !== expectedPieces * 40 ||
+      entry.v1PiecesUnpaddedHex.length !== expectedPieces * 40 ||
+      (entry.piecesRoot !== null && !HEX64_RE.test(String(entry.piecesRoot)))
+    ) {
+      return null;
+    }
+    return {
+      length: entry.length,
+      sha256: entry.sha256,
+      piecesRoot: entry.piecesRoot,
+      v1PiecesHex: padToBoundary ? entry.v1PiecesPaddedHex : entry.v1PiecesUnpaddedHex,
+      v1PiecesPaddedHex: entry.v1PiecesPaddedHex,
+      v1PiecesUnpaddedHex: entry.v1PiecesUnpaddedHex,
+      pad: padToBoundary ? padLength(entry.length, pieceLength) : 0,
+      cached: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeHashCache(result, pieceLength, cacheDir = HASH_CACHE_DIR) {
+  if (
+    !cacheDir ||
+    !result ||
+    result.length <= 0 ||
+    !HEX64_RE.test(String(result.sha256 || "")) ||
+    typeof result.v1PiecesPaddedHex !== "string" ||
+    typeof result.v1PiecesUnpaddedHex !== "string"
+  ) {
+    return;
+  }
+  try {
+    const p = hashCachePath(result.sha256, pieceLength, cacheDir);
+    mkdirSync(path.dirname(p), { recursive: true });
+    const tmp = `${p}.tmp.${process.pid}.${randomBytes(4).toString("hex")}`;
+    writeFileSync(
+      tmp,
+      JSON.stringify({
+        version: 1,
+        length: result.length,
+        sha256: result.sha256,
+        pieceLength,
+        piecesRoot: result.piecesRoot,
+        v1PiecesPaddedHex: result.v1PiecesPaddedHex,
+        v1PiecesUnpaddedHex: result.v1PiecesUnpaddedHex,
+      }),
+    );
+    renameSync(tmp, p);
+  } catch (err) {
+    console.error(`[archiver] hash cache write warn: ${err.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Zero-disk BEP-52 hybrid + BEP-47 streaming hasher
 // ---------------------------------------------------------------------------
 async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
@@ -196,22 +281,40 @@ async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
   }
 
   const d = merkle.digest();
-  const pad = padLast ? padLength(d.length, pieceLength) : 0;
-  if (pad > 0) {
-    const zeroChunk = Buffer.alloc(Math.min(pieceLength, 1 << 20));
-    for (let left = pad; left > 0; left -= zeroChunk.length) {
-      feedV1(left >= zeroChunk.length ? zeroChunk : zeroChunk.subarray(0, left));
-    }
-  }
+  const padIfBounded = padLength(d.length, pieceLength);
+
+  // Snapshot unpadded final piece hash before feeding BEP-47 zero padding so a single
+  // streaming pass produces BOTH padded and unpadded v1 piece hashes for the hash cache.
+  const v1PiecesUnpadded = [...v1Pieces];
   if (v1Fill > 0) {
-    v1Pieces.push(v1.digest());
+    v1PiecesUnpadded.push(v1.copy().digest());
   }
+
+  const v1PiecesPadded = [...v1Pieces];
+  if (padIfBounded > 0) {
+    const zeroChunk = Buffer.alloc(Math.min(pieceLength, 1 << 20));
+    let left = padIfBounded;
+    while (left > 0) {
+      const slice = left >= zeroChunk.length ? zeroChunk : zeroChunk.subarray(0, left);
+      v1.update(slice);
+      left -= slice.length;
+    }
+    v1PiecesPadded.push(v1.digest());
+  } else if (v1Fill > 0) {
+    v1PiecesPadded.push(v1.digest());
+  }
+
+  const v1PiecesPaddedHex = Buffer.concat(v1PiecesPadded).toString("hex");
+  const v1PiecesUnpaddedHex = Buffer.concat(v1PiecesUnpadded).toString("hex");
+  const pad = padLast ? padIfBounded : 0;
 
   return {
     length: d.length,
     sha256: sha.digest("hex"),
     piecesRoot: d.piecesRoot ? d.piecesRoot.toString("hex") : null,
-    v1PiecesHex: Buffer.concat(v1Pieces).toString("hex"),
+    v1PiecesHex: padLast ? v1PiecesPaddedHex : v1PiecesUnpaddedHex,
+    v1PiecesPaddedHex,
+    v1PiecesUnpaddedHex,
     pad,
   };
 }
@@ -456,11 +559,41 @@ async function runSelfTest() {
     throw new Error("SELF-TEST FAIL (NIP-35 files sha256/piecesRoot round-trip mismatch)");
   }
 
+  // 4. Content-addressed hash cache round-trip (single pass serves BOTH padded & unpadded!)
+  const tmpCache = path.join(os.tmpdir(), `nf-archiver-selftest-${process.pid}-${randomBytes(4).toString("hex")}`);
+  try {
+    const sampleBuf = patternBuf(600000, 19);
+    const samplePl = 262144;
+    async function* sampleIter() {
+      yield sampleBuf;
+    }
+    const freshUnpadded = await hashSingleFileStream(sampleIter(), samplePl, false);
+    const freshPadded = await hashSingleFileStream(sampleIter(), samplePl, true);
+    writeHashCache(freshUnpadded, samplePl, tmpCache);
+    const hitUnpadded = readHashCache(freshUnpadded.sha256, sampleBuf.length, samplePl, false, tmpCache);
+    const hitPadded = readHashCache(freshUnpadded.sha256, sampleBuf.length, samplePl, true, tmpCache);
+    if (
+      !hitUnpadded ||
+      !hitPadded ||
+      hitUnpadded.v1PiecesHex !== freshUnpadded.v1PiecesHex ||
+      hitUnpadded.pad !== 0 ||
+      hitPadded.v1PiecesHex !== freshPadded.v1PiecesHex ||
+      hitPadded.pad !== freshPadded.pad ||
+      hitPadded.piecesRoot !== freshPadded.piecesRoot ||
+      hitPadded.v1PiecesHex === hitUnpadded.v1PiecesHex
+    ) {
+      throw new Error("SELF-TEST FAIL (content-addressed hash cache padded/unpadded mismatch)");
+    }
+  } finally {
+    rmSync(tmpCache, { recursive: true, force: true });
+  }
+
   console.log(
     JSON.stringify({
       selfTest: "PASS",
       canonicalVectors: vectorSummary,
       single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
+      hashCache: "PASS",
       eventId: signed.id,
     }),
   );
@@ -995,11 +1128,15 @@ async function processJob(job, sk, lane) {
   const results = new Array(files.length);
   let nextIdx = 0;
   let lastProgressSave = Date.now();
+  let streamedBytes = 0;
+  job.cachedFiles = 0;
+  job.cachedBytes = 0;
 
   const onBytes = (n) => {
+    streamedBytes = Math.max(0, streamedBytes + n);
     job.bytesDone = Math.max(0, job.bytesDone + n);
     const dt = Math.max(0.1, (Date.now() - t0) / 1000);
-    job.mbPerSec = Number((job.bytesDone / (1024 * 1024) / dt).toFixed(2));
+    job.mbPerSec = Number((streamedBytes / (1024 * 1024) / dt).toFixed(2));
     if (Date.now() - lastProgressSave > 5000) {
       lastProgressSave = Date.now();
       saveState();
@@ -1012,10 +1149,29 @@ async function processJob(job, sk, lane) {
       if (idx >= files.length) return;
       const f = files[idx];
       job.currentFile = f.path;
+      const padToBoundary = idx < lastNonEmptyIdx;
+
+      // Fast path: content-addressed LFS SHA-256 hash cache (0 bytes downloaded!)
+      const cached = readHashCache(f.lfsSha256, f.size, pieceLength, padToBoundary);
+      if (cached) {
+        results[idx] = { path: f.path, ...cached };
+        job.filesDone += 1;
+        job.cachedFiles += 1;
+        job.cachedBytes += f.size;
+        job.bytesDone += f.size;
+        if (Date.now() - lastProgressSave > 5000) {
+          lastProgressSave = Date.now();
+          saveState();
+        }
+        continue;
+      }
+
       const encPath = f.path.split("/").map(encodeURIComponent).join("/");
       const url = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/${encPath}`;
-      const padToBoundary = idx < lastNonEmptyIdx;
       const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, padToBoundary, onBytes);
+      if (f.lfsSha256 && r.sha256 === f.lfsSha256) {
+        writeHashCache(r, pieceLength);
+      }
       results[idx] = { path: f.path, ...r };
       job.filesDone += 1;
     }
@@ -1114,8 +1270,12 @@ async function processJob(job, sk, lane) {
   saveState();
 
   const dt = Math.max(0.1, (Date.now() - t0) / 1000);
+  const cacheNote =
+    job.cachedBytes > 0
+      ? `, ${(job.cachedBytes / 1024 ** 3).toFixed(2)} GiB cached (${job.cachedFiles} files)`
+      : "";
   console.error(
-    `[archiver] DONE ${job.id} ${repoId} (${(totalBytes / 1024 ** 3).toFixed(2)} GiB in ${dt.toFixed(1)}s) -> ${infoHashV1}`,
+    `[archiver] DONE ${job.id} ${repoId} (${(totalBytes / 1024 ** 3).toFixed(2)} GiB${cacheNote} in ${dt.toFixed(1)}s) -> ${infoHashV1}`,
   );
 }
 
