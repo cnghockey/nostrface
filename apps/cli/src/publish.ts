@@ -20,8 +20,9 @@ import {
   createHybridTorrent,
   createModelEvent,
   detectFormats,
+  packingNameV11,
+  pirateFacePieceLength,
   resolveTrackers,
-  suggestPieceLength,
   type ModelType,
 } from "@nostrface/core/node";
 
@@ -104,8 +105,21 @@ interface DirEntry {
   size: number;
 }
 
-/** Directories never published (VCS + huggingface-cli `--local-dir` cache). */
-const SKIP_DIRS = new Set([".git", ".cache/huggingface"]);
+/** Directories and files never published (Packing Standard v1.1 exclusions). */
+const SKIP_DIRS = new Set([".git", ".cache/huggingface", ".pad", "__pycache__"]);
+const SKIP_FILES = new Set([".gitattributes", ".DS_Store", "Thumbs.db"]);
+
+function isExcludedPath(rel: string): boolean {
+  const parts = rel.split("/");
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg) continue;
+    if (seg.startsWith(".")) return true;
+    if (i < parts.length - 1 && SKIP_DIRS.has(seg)) return true;
+  }
+  const base = parts[parts.length - 1] ?? "";
+  return SKIP_FILES.has(base) || SKIP_DIRS.has(rel);
+}
 
 export async function walkFiles(root: string): Promise<DirEntry[]> {
   const out: DirEntry[] = [];
@@ -116,14 +130,16 @@ export async function walkFiles(root: string): Promise<DirEntry[]> {
       const childRel = rel ? rel + "/" + ent.name : ent.name;
       const childAbs = path.join(abs, ent.name);
       if (ent.isDirectory()) {
-        if (SKIP_DIRS.has(childRel)) continue;
+        if (SKIP_DIRS.has(childRel) || SKIP_DIRS.has(ent.name) || ent.name.startsWith(".")) continue;
         await walk(childAbs, childRel);
         continue;
       }
       if (!ent.isFile() && !ent.isSymbolicLink()) continue;
+      if (SKIP_FILES.has(ent.name) || ent.name.startsWith(".")) continue;
       if (childRel === rootName + ".torrent") continue;
       if (childRel.endsWith(".torrent.part")) continue;
       if (childRel.endsWith(".part")) continue;
+      if (childRel.endsWith(".part.chunks")) continue;
       let st;
       try {
         st = await stat(childAbs);
@@ -172,7 +188,8 @@ export async function runPublish(
     throw new Error("publish: no files in " + input.dir);
   }
   const totalSize = entries.reduce((s, e) => s + e.size, 0);
-  const pieceLength = input.pieceLength ?? suggestPieceLength(totalSize);
+  // Packing Standard v1.1 default piece-length ladder (256 KiB .. 256 MiB)
+  const pieceLength = input.pieceLength ?? pirateFacePieceLength(totalSize);
   if (!isPowerOfTwo(pieceLength) || pieceLength < 16384) {
     throw new Error("publish: --piece-length must be a power of two >= 16384 (BEP-52)");
   }
@@ -193,11 +210,17 @@ export async function runPublish(
     }
     const local = new Set(entries.map((e) => e.rel));
     for (const name of upstream.keys()) {
+      if (isExcludedPath(name)) continue;
       if (!local.has(name)) warnings.push(`${name}: in upstream revision but missing locally`);
     }
   }
 
-  const name = path.basename(root);
+  // Packing Standard v1.1: `<org>--<repo>@<commit_12>` for pinned revisions,
+  // falling back to local folder basename when no revision is provided.
+  const hasCommitRevision = Boolean(input.revision && /^[0-9a-f]{12,40}$/i.test(input.revision.trim()));
+  const name = hasCommitRevision
+    ? packingNameV11(input.modelId, input.revision!)
+    : path.basename(root);
   const trackers = input.trackers ?? resolveTrackers();
   const torrent = await createHybridTorrent({
     name,
@@ -207,6 +230,9 @@ export async function runPublish(
     urlList: input.webSeeds,
     comment: "NostrFace publish " + input.modelId,
     createdBy: "nf-cli/0.2.0",
+    padStyle: "indexed",
+    forceMultiFile: true,
+    padLastFile: entries.length > 1,
     sha256: true,
   });
 

@@ -346,7 +346,11 @@ describe("hf dataset → hybrid publish → flat web seed download", () => {
     expect(p.upstream).toBe(`${endpoint}/datasets/acme/tiny-ds`);
     expect(p.infoHashV2).toBe(result.infoHashV2);
     expect(p.webSeedEntries).toEqual([{ url: hf.webSeed, flat: true }]);
-    expect(p.totalSize).toBe(Object.values(files).reduce((s, b) => s + b.length, 0));
+    expect(p.totalSize).toBe(
+      Object.entries(files)
+        .filter(([name]) => !name.startsWith("."))
+        .reduce((s, [, b]) => s + b.length, 0),
+    );
     expect(p.files.every((f) => /^[0-9a-f]{64}$/.test(f.piecesRoot ?? ""))).toBe(true);
 
     // torrent: hybrid, trackers, flat seed NOT in url-list (not BEP-19)
@@ -367,7 +371,7 @@ describe("hf dataset → hybrid publish → flat web seed download", () => {
     expect(code).toBe(0);
     expect(dres.ok).toBe(true);
     expect(dres.revision).toBe(sha);
-    expect(dres.results).toHaveLength(4);
+    expect(dres.results).toHaveLength(3);
     for (const r of dres.results) {
       expect(r.status).toBe("verified");
       expect(r.url.startsWith(hf.webSeed!)).toBe(true);
@@ -449,7 +453,7 @@ describe("ow publish --type dataset / trackers", () => {
     expect(tags).toContainEqual(["webseed", "http://mirror.example/"]);
     expect(tags.find((t) => t[0] === "title")?.[1]).toBe(path.basename(dir));
     expect(tags.find((t) => t[0] === "t")?.[1]).toBe(path.basename(dir));
-    expect(r.pieceLength).toBe(16384); // auto for a tiny payload
+    expect(r.pieceLength).toBe(262144); // Packing Standard v1.1 minimum (256 KiB)
     const t = bdecode(await readFile(r.torrentPath)) as Record<string, any>;
     expect(t["url-list"]).toEqual(["http://mirror.example/"]);
   });

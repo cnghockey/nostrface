@@ -137,6 +137,37 @@ describe("ow publish", () => {
     expect(result.publish).toEqual({ skipped: true });
     expect(result.magnet.startsWith("magnet:?xt=urn:btih:")).toBe(true);
   });
+
+  it("matches Packing Standard v1.1 conformance vector by default when --revision is set", async () => {
+    const dir = await makeFixtureDir("pf-v11-");
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    await mkdir(path.join(dir, "a"), { recursive: true });
+    await writeFile(path.join(dir, "a.txt"), Buffer.from("hello"));
+    await writeFile(path.join(dir, "a", "b"), Buffer.alloc(16385, 0x78));
+    await writeFile(path.join(dir, ".gitattributes"), "*.bin filter=lfs\n");
+
+    const nsec = nip19.nsecEncode(generateSecretKey());
+    const box = capture();
+    const code = await runPublish(
+      {
+        dir,
+        modelId: "unsloth/Qwen4-35B-A3B-GGUF",
+        revision: "3ef64303abd0e81681d257437fc35d1ab0d49519",
+        relays: [],
+        nsec,
+        webSeeds: [],
+      },
+      box.write,
+    );
+    expect(code).toBe(0);
+    const result = JSON.parse(box.out);
+    expect(result.name).toBe("unsloth--Qwen4-35B-A3B-GGUF@3ef64303abd0");
+    expect(result.pieceLength).toBe(262144);
+    expect(result.infoHash).toBe("74315edc8eadb7c1473b4d10134190175f932a36");
+    expect(result.infoHashV2).toBe(
+      "d0ec013e7d72f63c5e181f81e1d0defffdb2a0343fb1d72621c678af412d0815",
+    );
+  });
 });
 
 describe("ow verify", () => {

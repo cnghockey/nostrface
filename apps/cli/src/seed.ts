@@ -171,8 +171,8 @@ export async function matchTorrent(
     addAttempt(openFacePieceLength(total), true);
     addAttempt(suggestPieceLength(total), false);
   } else {
-    addAttempt(suggestPieceLength(total), true);
     addAttempt(pirateFacePieceLength(total), files.length > 1);
+    addAttempt(suggestPieceLength(total), true);
     addAttempt(openFacePieceLength(total), false);
   }
   const names = nameCandidates(dir, p, opts.name);

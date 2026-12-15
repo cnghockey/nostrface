@@ -337,11 +337,19 @@ export function suggestPieceLength(totalBytes: number): number {
   return pl;
 }
 
-/** PirateFace Canonical Packing Standard v1 piece-length ladder:
+/** PirateFace Canonical Packing Standard v1.1 piece-length ladder:
  *  256 KiB..64 MiB targeting <= 2000 pieces, scaling to 128/256 MiB above 57,000 pieces. */
 export function pirateFacePieceLength(totalBytes: number): number {
   let exp = 18; // 256 KiB
   while (exp < 26 && totalBytes / 2 ** exp > 2000) exp += 1;
   while (totalBytes / 2 ** exp > 57_000 && exp < 28) exp += 1;
   return 2 ** exp;
+}
+
+/** Packing Standard v1.1 repo@revision torrent root name:
+ *  `<org>--<repo>@<commit_12>` (or `<repo>@<commit_12>` when unnamespaced). */
+export function packingNameV11(modelId: string, revision: string): string {
+  const cleanId = modelId.trim().replace(/^\/+|\/+$/g, "").replace(/\//g, "--");
+  const commit12 = revision.trim().toLowerCase().slice(0, 12);
+  return `${cleanId}@${commit12}`;
 }
