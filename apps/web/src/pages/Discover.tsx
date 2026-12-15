@@ -58,15 +58,28 @@ const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
   { value: "name", label: "Name A–Z" },
 ];
 
-export default function Discover() {
+export default function Discover({ forceTree = false }: { forceTree?: boolean } = {}) {
   const [params, setParams] = useSearchParams();
-  const previewPublicCatalog = import.meta.env.DEV && params.get("view") === "tree" && params.get("catalog") === "public";
+  const previewPublicCatalog =
+    import.meta.env.DEV &&
+    (forceTree || params.get("view") === "tree") &&
+    params.get("catalog") === "public";
   const feed = useModelFeed({ previewPublicCatalog });
   const { models, status, connectedRelays, error } = feed;
   const { index } = useSwarmHealth();
   const sg = useSocialGraph();
   const navigate = useNavigate();
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Redirect legacy /discover?view=tree cleanly to /discover/3d
+  useEffect(() => {
+    if (!forceTree && params.get("view") === "tree") {
+      const next = new URLSearchParams(params);
+      next.delete("view");
+      const qs = next.toString();
+      navigate(`/discover/3d${qs ? `?${qs}` : ""}`, { replace: true });
+    }
+  }, [forceTree, params, navigate]);
 
   const type: ModelType = params.get("type") === "dataset" ? "dataset" : "model";
   const pageParam = Math.max(1, Number(params.get("page")) || 1);
@@ -75,17 +88,34 @@ export default function Discover() {
 
   const [queryText, setQueryText] = useState("");
   const [scope, setScope] = useState<WotScope>("all");
-  const view: ViewMode = params.get("view") === "tree" ? "tree"
-    : params.get("view") === "table" ? "table" : "cards";
+  const view: ViewMode =
+    forceTree || params.get("view") === "tree"
+      ? "tree"
+      : params.get("view") === "table"
+        ? "table"
+        : "cards";
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const setNav = (t: ModelType, p: number, s: SortKey = sort, v: ViewMode = view) => {
     const next = new URLSearchParams();
-    if (v !== "cards") next.set("view", v);
     if (t !== "model") next.set("type", t);
+    if (v === "tree") {
+      if (params.get("q")) next.set("q", params.get("q")!);
+      if (params.get("catalog")) next.set("catalog", params.get("catalog")!);
+      if (params.get("mode")) next.set("mode", params.get("mode")!);
+      const qs = next.toString();
+      navigate(`/discover/3d${qs ? `?${qs}` : ""}`);
+      return;
+    }
+    if (v !== "cards") next.set("view", v);
     if (p > 1) next.set("page", String(p));
     if (s !== "newest") next.set("sort", s);
-    setParams(next, { replace: v !== "tree" });
+    const qs = next.toString();
+    if (forceTree) {
+      navigate(`/discover${qs ? `?${qs}` : ""}`);
+    } else {
+      setParams(next, { replace: true });
+    }
   };
 
   // Memoize SocialRelation lookups per unique publisher pubkey for this graph revision

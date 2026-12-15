@@ -669,7 +669,7 @@ ${xmlItems}
 }
 
 function buildSitemapXml(stats: RelayStats | null): string {
-  const staticPaths = ["/", "/discover", "/search", "/swarm", "/swarm/3d", "/cli", "/donate", "/privacy", "/terms"];
+  const staticPaths = ["/", "/discover", "/discover/3d", "/search", "/swarm", "/swarm/3d", "/cli", "/donate", "/privacy", "/terms"];
   const urls: string[] = staticPaths.map(
     (p) => `  <url><loc>https://nostrface.co${p}</loc></url>`,
   );
@@ -1263,6 +1263,7 @@ export default {
     const KNOWN_STATIC_ROUTES = new Set([
       "/",
       "/discover",
+      "/discover/3d",
       "/search",
       "/swarm",
       "/swarm/3d",
@@ -1330,6 +1331,12 @@ export default {
       pageOgImage = `https://nostrface.co/og/p/${encodeURIComponent(profileMatch![1])}.png`;
       pageOgAlt = `${matchedProfile.displayName} — ${matchedProfile.archivesCount} open-weight AI archives on NostrFace`;
       fallbackHtml = renderHomeSsr(stats, ssrOpts);
+    } else if (cleanPath === "/discover/3d") {
+      pageTitle = "3D Model Forest — NostrFace";
+      pageDesc = stats
+        ? `Explore ${stats.totalArchives} open-weight AI archives (${humanSize(stats.totalBytes)}) as a living 3D botanical lineage forest — sunlit meadow by day, bioluminescent Pandora glow by night.`
+        : "Interactive 3D botanical lineage forest of uncensorable open-weight AI models on NostrFace.";
+      fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
     } else if (cleanPath === "/discover" || cleanPath === "/search") {
       if (stats) {
         pageTitle = `Discover ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`;

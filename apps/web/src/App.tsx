@@ -24,7 +24,9 @@ const Swarm3D = lazy(() => import("./pages/Swarm3D"));
 
 export default function App() {
   const { pathname, search } = useLocation();
-  const isFullBleed = pathname === "/swarm/3d" ||
+  const isFullBleed =
+    pathname === "/swarm/3d" ||
+    pathname === "/discover/3d" ||
     (pathname === "/discover" && new URLSearchParams(search).get("view") === "tree");
 
   useEffect(() => {
@@ -39,6 +41,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/discover" element={<Discover />} />
+          <Route path="/discover/3d" element={<Discover forceTree />} />
           <Route path="/search" element={<Search />} />
           <Route path="/model/:infohash" element={<ModelDetail />} />
           <Route path="/p/:id" element={<Profile />} />

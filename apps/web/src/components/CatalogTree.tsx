@@ -44,6 +44,7 @@ import {
 import type { Row } from "../lib/facets";
 import { catalogForest, type LineageRole } from "../lib/lineage";
 import { downloadCommandFor, humanSize } from "../lib/format";
+import { useTheme } from "../lib/theme";
 import { Badge, Chip } from "./ui";
 
 type Forest = ReturnType<typeof catalogForest>;
@@ -742,7 +743,27 @@ function buildBotanicalForest(
 export default function CatalogTree({ rows }: { rows: Row[] }) {
   const [params] = useSearchParams();
   const [webglOk] = useState(detectWebGL);
-  const [daylight, setDaylight] = useState(true);
+  const { resolved: siteTheme } = useTheme();
+  const modeParam = params.get("mode")?.toLowerCase();
+  const [manualMode, setManualMode] = useState<"day" | "night" | null>(() =>
+    modeParam === "day" || modeParam === "light"
+      ? "day"
+      : modeParam === "night" || modeParam === "dark"
+        ? "night"
+        : null,
+  );
+  // Reset local override if the user switches the global site/OS theme
+  const prevSiteThemeRef = useRef(siteTheme);
+  useEffect(() => {
+    if (prevSiteThemeRef.current !== siteTheme) {
+      prevSiteThemeRef.current = siteTheme;
+      setManualMode(null);
+    }
+  }, [siteTheme]);
+  const daylight = manualMode ? manualMode === "day" : siteTheme === "light";
+  const toggleForestLighting = () => {
+    setManualMode(daylight ? "night" : "day");
+  };
   const [familiesOnly, setFamiliesOnly] = useState(false);
   const [query, setQuery] = useState(params.get("q") ?? "");
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
@@ -2111,9 +2132,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
 
             <button
               type="button"
-              onClick={() => setDaylight((v) => !v)}
+              onClick={toggleForestLighting}
               className={`inline-flex items-center gap-1 rounded border backdrop-blur-md px-2.5 py-1.5 font-mono text-[11px] hover:border-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer ${hudBg}`}
-              title="Switch between Sunlit Meadow and Bioluminescent Night"
+              title="Switch between Sunlit Meadow and Pandora Bioluminescent Night (syncs with site theme)"
             >
               {daylight ? <Sun className="w-3 h-3 text-amber-300" /> : <Moon className="w-3 h-3 text-cyan-300" />}
               <span className="hidden sm:inline">{daylight ? "Sunlit" : "Pandora Night"}</span>
