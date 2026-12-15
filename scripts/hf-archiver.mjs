@@ -1407,6 +1407,16 @@ async function enqueueRepo({ repoId, type, revision, subpath = "", source = "use
     error: null,
   };
 
+  // Prune any prior failed records for this same (repoId, type) so a retry
+  // doesn't leave a stale red FAILED card behind in history.
+  state.jobs = state.jobs.filter(
+    (j) =>
+      !(
+        j.status === "failed" &&
+        j.repoId.toLowerCase() === modelId.toLowerCase() &&
+        j.type === type
+      ),
+  );
   state.jobs.unshift(job);
   saveState();
   void kickWorker();

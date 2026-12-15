@@ -29,6 +29,8 @@ import { humanSize } from "../lib/format";
 interface ArchiveJob {
   id: string;
   repoId: string;
+  hfRepoId?: string;
+  subpath?: string | null;
   type: "model" | "dataset";
   revision: string;
   commitSha: string;
@@ -107,6 +109,7 @@ export default function Archive() {
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [copiedBadgeId, setCopiedBadgeId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const copyJobBadge = async (job: ArchiveJob) => {
     const [org, repo] = job.repoId.split("/");
@@ -166,24 +169,24 @@ export default function Archive() {
     return () => clearInterval(id);
   }, [fetchQueue, onion]);
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = urlInput.trim();
-    if (!trimmed) return;
-    setSubmitting(true);
+  const enqueueArchive = async (
+    payload: { url: string; type: "model" | "dataset"; revision: string },
+    opts?: { clearInput?: boolean; retryJobId?: string },
+  ) => {
+    if (opts?.retryJobId) {
+      setRetryingId(opts.retryJobId);
+    } else {
+      setSubmitting(true);
+    }
     setFeedback({
       tone: "info",
-      message: `Checking Hugging Face metadata & catalog for ${trimmed}…`,
+      message: `Checking Hugging Face metadata & catalog for ${payload.url}…`,
     });
     try {
       const res = await fetch(`${apiBase}/api/archive/enqueue`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: trimmed,
-          type: repoType,
-          revision: revision.trim() || "main",
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -209,7 +212,7 @@ export default function Archive() {
           tone: "ok",
           message: `Enqueued ${data.job?.repoId} (${humanSize(data.job?.bytesTotal || 0)}, ${data.job?.filesTotal || 0} files).`,
         });
-        setUrlInput("");
+        if (opts?.clearInput) setUrlInput("");
       }
       void fetchQueue();
     } catch (err) {
@@ -218,7 +221,33 @@ export default function Archive() {
         message: err instanceof Error ? err.message : "Network error submitting job",
       });
     } finally {
-      setSubmitting(false);
+      if (opts?.retryJobId) {
+        setRetryingId((cur) => (cur === opts.retryJobId ? null : cur));
+      } else {
+        setSubmitting(false);
+      }
+    }
+  };
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = urlInput.trim();
+    if (!trimmed) return;
+    await enqueueArchive(
+      { url: trimmed, type: repoType, revision: revision.trim() || "main" },
+      { clearInput: true },
+    );
+  };
+
+  const retryJob = async (job: ArchiveJob) => {
+    const rev = job.revision || "main";
+    const baseRepo = job.hfRepoId || job.repoId;
+    const url = job.subpath
+      ? `https://huggingface.co/${job.type === "dataset" ? "datasets/" : ""}${baseRepo}/tree/${rev}/${job.subpath}`
+      : baseRepo;
+    await enqueueArchive({ url, type: job.type, revision: rev }, { retryJobId: job.id });
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
@@ -226,6 +255,13 @@ export default function Archive() {
   const queued = queue?.queued ?? [];
   const history = queue?.history ?? [];
   const totalShown = actives.length + queued.length + history.length;
+  const supersededKeys = new Set<string>([
+    ...actives.map((j) => `${j.type}:${j.repoId.toLowerCase()}`),
+    ...queued.map((j) => `${j.type}:${j.repoId.toLowerCase()}`),
+    ...history
+      .filter((j) => j.status === "completed")
+      .map((j) => `${j.type}:${j.repoId.toLowerCase()}`),
+  ]);
 
   return (
     <main className="mx-auto max-w-[1040px] px-4 sm:px-6 py-8 sm:py-12 space-y-6">
@@ -546,10 +582,28 @@ export default function Archive() {
                         </span>
                       </div>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded border border-danger/40 bg-danger-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger shrink-0">
-                        <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                        failed
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!onion && !supersededKeys.has(`${job.type}:${job.repoId.toLowerCase()}`) && (
+                          <button
+                            type="button"
+                            disabled={retryingId === job.id || submitting}
+                            onClick={() => void retryJob(job)}
+                            className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary disabled:opacity-50 transition-colors cursor-pointer"
+                            title={`Re-enqueue ${job.repoId}`}
+                          >
+                            {retryingId === job.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin text-primary" aria-hidden="true" />
+                            ) : (
+                              <RefreshCw className="w-3 h-3 text-primary" aria-hidden="true" />
+                            )}
+                            {retryingId === job.id ? "Retrying…" : "Retry"}
+                          </button>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded border border-danger/40 bg-danger-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger">
+                          <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                          failed
+                        </span>
+                      </div>
                     )}
                   </div>
                 );
