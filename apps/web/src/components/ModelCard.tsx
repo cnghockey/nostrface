@@ -10,8 +10,8 @@ import type { ParsedModelEvent } from "@nostrface/core";
 import { createMagnet } from "@nostrface/core";
 import { AsciiHealthBar, Chip, CopyCommand, Panel } from "./ui";
 import { TrustBadge, TypeBadge } from "./HealthBadge";
-import SocialDistanceBadge from "./SocialDistanceBadge";
-import { downloadCommandFor, humanSize, toNpub, truncHex, truncPubkey } from "../lib/format";
+import PublisherBadge from "./PublisherBadge";
+import { downloadCommandFor, humanSize } from "../lib/format";
 import { NO_HEALTH, type ModelHealth } from "../lib/health";
 import { bep19WebSeedsFor } from "../lib/webseed";
 import type { SocialRelation } from "../lib/socialGraph";
@@ -51,7 +51,6 @@ export default function ModelCard({
   const magnet = magnetFor(m);
   const cmd = downloadCommandFor(m, true);
   const publisherPubkey = m.event.pubkey;
-  const publisherNpub = publisherPubkey ? toNpub(publisherPubkey) : "";
 
   const healthLabelTone =
     health.health === "immortal"
@@ -64,13 +63,19 @@ export default function ModelCard({
 
   return (
     <Panel className="ow-bar-host p-4 flex flex-col gap-3 hover:border-edge-strong transition-colors min-w-0">
-      {/* Row 1: Type + Trust & Social Graph badge */}
+      {/* Row 1: Type + Publisher & Social Graph badge */}
       <div className="flex items-center justify-between gap-2">
         <TypeBadge type={m.type} />
-        <div className="inline-flex items-center gap-1.5 min-w-0">
-          {relation && <SocialDistanceBadge relation={relation} size={15} />}
+        {publisherPubkey ? (
+          <PublisherBadge
+            pubkey={publisherPubkey}
+            relation={relation}
+            followed={followed}
+            hashesPublished={hashesPublished}
+          />
+        ) : (
           <TrustBadge hashesPublished={hashesPublished} followed={followed} relation={relation} />
-        </div>
+        )}
       </div>
 
       {/* Row 2: Title + modelId */}
@@ -124,27 +129,7 @@ export default function ModelCard({
         />
       </div>
 
-      {/* Row 5: Infohashes + publisher link */}
-      <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-ink-faint">
-        <span className="truncate" title={m.infoHashHex}>
-          btih:{truncHex(m.infoHashHex, 10, 6)}
-          {m.infoHashV2 && <span className="ml-2 text-info">v2</span>}
-        </span>
-        <div className="inline-flex items-center gap-2 shrink-0">
-          {publisherPubkey && (
-            <Link
-              to={`/p/${publisherNpub}`}
-              className="inline-flex items-center gap-1 text-ink-dim hover:text-primary transition-colors"
-              title={relation ? `${publisherNpub} · ${relation.description}` : publisherNpub}
-            >
-              <span>{truncPubkey(publisherPubkey)}</span>
-            </Link>
-          )}
-          {hashesPublished && <span className="text-ok font-semibold">SHA-256</span>}
-        </div>
-      </div>
-
-      {/* Row 6: Actions */}
+      {/* Row 5: Actions */}
       <div className="flex items-center gap-2 mt-auto pt-1">
         <a
           href={magnet}

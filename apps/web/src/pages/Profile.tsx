@@ -22,7 +22,6 @@ import {
   Zap,
 } from "lucide-react";
 import {
-  fetchProfileNames,
   fetchPublisherLightning,
   useModelFeed,
   useSwarmHealth,
@@ -36,9 +35,13 @@ import {
   toggleLocalMute,
   useSocialGraph,
 } from "../lib/socialGraph";
-import { humanSize, toNpub, truncHex, truncPubkey } from "../lib/format";
+import { humanSize, toNpub, truncHex } from "../lib/format";
+import { useProfile } from "../lib/profiles";
+import { coolName } from "../lib/coolName";
 import { Badge, Button, LoadingLine, Panel } from "../components/ui";
 import ModelCard from "../components/ModelCard";
+import PublisherBadge from "../components/PublisherBadge";
+import UserAvatar from "../components/UserAvatar";
 import SocialDistanceBadge, { SocialDistanceTag } from "../components/SocialDistanceBadge";
 
 function decodeStaticPubkey(id: string): string | null {
@@ -63,9 +66,9 @@ export default function Profile() {
   const [resolvingHandle, setResolvingHandle] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [profile, setProfile] = useState<PublisherLightning | null>(null);
-  const [friendNames, setFriendNames] = useState<Map<string, string>>(new Map());
   const [copied, setCopied] = useState(false);
   const sg = useSocialGraph();
+  const cachedProfile = useProfile(pubkey);
 
   // Resolve npub / hex / @nostrface.co NIP-05 handle
   useEffect(() => {
@@ -134,23 +137,6 @@ export default function Profile() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pubkey, sg.version],
   );
-
-  // Resolve kind:0 names for known friends following this profile
-  const topFriendKey = relation ? relation.followedByFriends.slice(0, 8).join(",") : "";
-  useEffect(() => {
-    if (!topFriendKey) {
-      setFriendNames(new Map());
-      return;
-    }
-    let cancelled = false;
-    const keys = topFriendKey.split(",").filter(Boolean);
-    fetchProfileNames(keys).then((names) => {
-      if (!cancelled) setFriendNames(names);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [topFriendKey]);
 
   const { models, status } = useModelFeed();
   const { index } = useSwarmHealth();
@@ -243,7 +229,9 @@ export default function Profile() {
     );
   }
 
-  const displayTitle = profile?.displayName || profile?.name || truncHex(npub, 16, 8);
+  const explicitTitle = profile?.displayName || profile?.name || cachedProfile?.name || null;
+  const displayTitle = explicitTitle || coolName(pubkey);
+  const displayPicture = profile?.picture || cachedProfile?.picture || null;
   const safeWebsite =
     profile?.website && /^https?:\/\//i.test(profile.website) ? profile.website : null;
 
@@ -253,21 +241,21 @@ export default function Profile() {
       <Panel className="p-5 sm:p-6 space-y-5">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex items-start gap-4 min-w-0">
-            {profile?.picture && /^https:\/\/nostrface\.co\//.test(profile.picture) ? (
-              <img
-                src={profile.picture}
-                alt={displayTitle}
-                className="w-14 h-14 rounded border border-edge-strong shrink-0"
-              />
-            ) : (
-              <div className="w-14 h-14 rounded border border-edge-strong bg-panel-subtle flex items-center justify-center font-mono text-lg font-bold text-primary shrink-0">
-                {displayTitle.slice(0, 2).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              pubkey={pubkey}
+              picture={displayPicture}
+              name={displayTitle}
+              size={56}
+              className="border border-edge-strong"
+            />
 
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+                <h1
+                  className={`font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink ${
+                    explicitTitle ? "" : "italic opacity-85"
+                  }`}
+                >
                   {displayTitle}
                 </h1>
                 {relation && <SocialDistanceBadge relation={relation} size={20} />}
@@ -417,14 +405,12 @@ export default function Profile() {
                   Followed by:
                 </span>
                 {relation.followedByFriends.slice(0, 8).map((friendPk) => (
-                  <Link
+                  <PublisherBadge
                     key={friendPk}
-                    to={`/p/${toNpub(friendPk)}`}
-                    className="rounded border border-edge bg-panel px-2 py-0.5 text-ink-dim hover:border-primary hover:text-primary transition-colors"
-                    title={toNpub(friendPk)}
-                  >
-                    {friendNames.get(friendPk) ?? truncPubkey(friendPk)}
-                  </Link>
+                    pubkey={friendPk}
+                    relation={getSocialRelation(friendPk)}
+                    compact
+                  />
                 ))}
                 {relation.followedByFriendsCount > 8 && (
                   <span className="text-ink-faint">

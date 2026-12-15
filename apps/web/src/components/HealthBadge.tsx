@@ -76,10 +76,12 @@ export function TrustBadge({
   hashesPublished,
   followed,
   relation,
+  publisherName,
 }: {
   hashesPublished: boolean;
   followed?: boolean;
   relation?: SocialRelation | null;
+  publisherName?: string | null;
 }) {
   const isOvermuted = Boolean(relation?.isOvermuted);
   const isDirect = Boolean(
@@ -101,11 +103,13 @@ export function TrustBadge({
   if (isDirect && hashesPublished) {
     return (
       <span
-        className="inline-flex items-center gap-1 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
+        className={`inline-flex items-center gap-1 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok whitespace-nowrap ${
+          publisherName ? "" : "uppercase tracking-wider"
+        }`}
         title={`${relation?.description ?? "Followed publisher"} · SHA-256 hashes published for every file`}
       >
-        <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-        verified
+        <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+        {publisherName || "following"}
       </span>
     );
   }

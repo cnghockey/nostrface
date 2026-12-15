@@ -11,8 +11,8 @@ import type { ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import { loadRelays } from "../lib/store";
-import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
-import { downloadCommandFor, humanSize, toNpub, truncHex } from "../lib/format";
+import { getSocialRelation, shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
+import { downloadCommandFor, humanSize, truncHex } from "../lib/format";
 import {
   AsciiHealthBar,
   Badge,
@@ -24,6 +24,7 @@ import {
 } from "../components/ui";
 import HeroSwarmBackdrop from "../components/HeroSwarmBackdrop";
 import CatalogStatsStrip, { computeCatalogKpi } from "../components/CatalogStatsStrip";
+import PublisherBadge from "../components/PublisherBadge";
 import Swarm3DPreviewCard from "../components/Swarm3DPreviewCard";
 
 type HeroTab = "search" | "seed" | "install";
@@ -814,8 +815,12 @@ export default function Home() {
                 >
                   {sampleEvent.m.title}
                 </Link>
-                <div className="font-mono text-[11px] text-ink-faint truncate" title={toNpub(sampleEvent.m.event.pubkey)}>
-                  {toNpub(sampleEvent.m.event.pubkey)}
+                <div className="pt-0.5">
+                  <PublisherBadge
+                    pubkey={sampleEvent.m.event.pubkey}
+                    relation={getSocialRelation(sampleEvent.m.event.pubkey)}
+                    compact
+                  />
                 </div>
               </div>
 

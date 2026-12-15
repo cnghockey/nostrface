@@ -33,7 +33,7 @@ import {
   StatTile,
 } from "../components/ui";
 import { TypeBadge } from "../components/HealthBadge";
-import { downloadCommandFor, humanSize, relativeTime, truncHex } from "../lib/format";
+import { downloadCommandFor, humanSize, relativeTime } from "../lib/format";
 
 type Scope = "all" | "trusted";
 
@@ -441,8 +441,8 @@ export default function Swarm() {
                           >
                             {r.m.title}
                           </Link>
-                          <div className="font-mono text-[10px] text-ink-faint truncate">
-                            btih:{truncHex(r.m.infoHashHex, 8, 5)}
+                          <div className="font-mono text-[10px] text-ink-faint truncate" title={r.m.modelId}>
+                            {r.m.modelId}
                           </div>
                         </th>
                         <td className="py-2.5 px-2 whitespace-nowrap">
