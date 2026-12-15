@@ -6,19 +6,23 @@
  * 1-click WoT Follow / Mute, Lightning Zap, aggregate swarm stats, and every
  * kind:2003 archive signed by this publisher.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { nip19 } from "nostr-tools";
 import {
   AlertTriangle,
   Check,
   Copy,
   ExternalLink,
+  LayoutGrid,
   Network,
+  Search as SearchIcon,
+  Table2,
   UserCheck,
   UserPlus,
   Users,
   VolumeX,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -29,6 +33,13 @@ import {
 } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import {
+  PAGE_SIZES,
+  paginate,
+  textScore,
+  type FacetType,
+  type Row,
+} from "../lib/facets";
+import {
   fetchProfileSocial,
   getSocialRelation,
   toggleLocalFollow,
@@ -38,11 +49,24 @@ import {
 import { humanSize, toNpub, truncHex } from "../lib/format";
 import { useProfile } from "../lib/profiles";
 import { coolName } from "../lib/coolName";
-import { Badge, Button, LoadingLine, Panel } from "../components/ui";
+import { Badge, Button, LoadingLine, Panel, Segmented } from "../components/ui";
 import ModelCard from "../components/ModelCard";
+import ArchiveTable from "../components/ArchiveTable";
+import Pager from "../components/Pager";
 import PublisherBadge from "../components/PublisherBadge";
 import UserAvatar from "../components/UserAvatar";
 import SocialDistanceBadge, { SocialDistanceTag } from "../components/SocialDistanceBadge";
+
+type ProfileSort = "seeded" | "newest" | "largest" | "smallest" | "name";
+type ProfileView = "cards" | "table";
+
+const PROFILE_SORTS: { value: ProfileSort; label: string }[] = [
+  { value: "seeded", label: "Most Seeded" },
+  { value: "newest", label: "Newest" },
+  { value: "largest", label: "Largest" },
+  { value: "smallest", label: "Smallest" },
+  { value: "name", label: "Name A–Z" },
+];
 
 function decodeStaticPubkey(id: string): string | null {
   const clean = id.trim();
@@ -62,13 +86,61 @@ function decodeStaticPubkey(id: string): string | null {
 
 export default function Profile() {
   const { id = "" } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [pubkey, setPubkey] = useState<string | null>(() => decodeStaticPubkey(id));
   const [resolvingHandle, setResolvingHandle] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [profile, setProfile] = useState<PublisherLightning | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedLn, setCopiedLn] = useState(false);
+  const archivesRef = useRef<HTMLElement>(null);
   const sg = useSocialGraph();
   const cachedProfile = useProfile(pubkey);
+
+  const query = searchParams.get("q") ?? "";
+  const typeRaw = searchParams.get("type");
+  const typeFilter: FacetType =
+    typeRaw === "model" || typeRaw === "dataset" ? typeRaw : "all";
+  const sortRaw = searchParams.get("sort") as ProfileSort | null;
+  const sort: ProfileSort =
+    sortRaw && PROFILE_SORTS.some((s) => s.value === sortRaw) ? sortRaw : "seeded";
+  const view: ProfileView = searchParams.get("view") === "table" ? "table" : "cards";
+  const perRaw = Number(searchParams.get("per"));
+  const per = (PAGE_SIZES as readonly number[]).includes(perRaw) ? perRaw : 25;
+  const pageRaw = Number(searchParams.get("page"));
+  const pageParam = Number.isInteger(pageRaw) && pageRaw > 0 ? pageRaw : 1;
+
+  const updateQuery = (patch: {
+    q?: string;
+    type?: FacetType;
+    sort?: ProfileSort;
+    view?: ProfileView;
+    per?: number;
+    page?: number;
+  }) => {
+    const next = new URLSearchParams(searchParams);
+    const nextQ = patch.q !== undefined ? patch.q : query;
+    const nextType = patch.type !== undefined ? patch.type : typeFilter;
+    const nextSort = patch.sort !== undefined ? patch.sort : sort;
+    const nextView = patch.view !== undefined ? patch.view : view;
+    const nextPer = patch.per !== undefined ? patch.per : per;
+    const nextPage = patch.page !== undefined ? patch.page : pageParam;
+
+    if (nextQ.trim()) next.set("q", nextQ);
+    else next.delete("q");
+    if (nextType !== "all") next.set("type", nextType);
+    else next.delete("type");
+    if (nextSort !== "seeded") next.set("sort", nextSort);
+    else next.delete("sort");
+    if (nextView !== "cards") next.set("view", nextView);
+    else next.delete("view");
+    if (nextPer !== 25) next.set("per", String(nextPer));
+    else next.delete("per");
+    if (nextPage > 1) next.set("page", String(nextPage));
+    else next.delete("page");
+
+    setSearchParams(next, { replace: true });
+  };
 
   // Resolve npub / hex / @nostrface.co NIP-05 handle
   useEffect(() => {
@@ -138,25 +210,63 @@ export default function Profile() {
     [pubkey, sg.version],
   );
 
-  const { models, status } = useModelFeed();
+  const feed = useModelFeed();
+  const { models, status, hasMore, loadingOlder, loadOlder } = feed;
   const { index } = useSwarmHealth();
 
-  const published = useMemo(() => {
+  const published = useMemo<Row[]>(() => {
     if (!pubkey) return [];
     const seen = new Set<string>();
-    const out = [];
+    const out: Row[] = [];
     for (const m of models) {
       if (m.event.pubkey.toLowerCase() !== pubkey) continue;
       const h = m.infoHashHex.toLowerCase();
       if (seen.has(h)) continue;
       seen.add(h);
-      out.push({ m, health: resolveHealth(m, index) });
+      out.push({ m, health: resolveHealth(m, index), social: relation ?? undefined });
     }
-    return out.sort(
-      (a, b) =>
-        b.health.seeders - a.health.seeders || b.m.event.created_at - a.m.event.created_at,
-    );
-  }, [models, index, pubkey]);
+    return out;
+  }, [models, index, pubkey, relation]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim();
+    const out = published.filter((r) => {
+      if (typeFilter !== "all" && r.m.type !== typeFilter) return false;
+      if (q && textScore(r.m, q) <= 0) return false;
+      return true;
+    });
+
+    const byNewest = (a: Row, b: Row) => b.m.event.created_at - a.m.event.created_at;
+    return out.sort((a, b) => {
+      if (q) {
+        const diff = textScore(b.m, q) - textScore(a.m, q);
+        if (diff !== 0) return diff;
+      }
+      switch (sort) {
+        case "newest":
+          return byNewest(a, b);
+        case "largest":
+          return b.m.totalSize - a.m.totalSize || byNewest(a, b);
+        case "smallest":
+          return a.m.totalSize - b.m.totalSize || byNewest(a, b);
+        case "name":
+          return a.m.title.localeCompare(b.m.title) || byNewest(a, b);
+        case "seeded":
+        default:
+          return b.health.seeders - a.health.seeders || byNewest(a, b);
+      }
+    });
+  }, [published, query, typeFilter, sort]);
+
+  const { slice: pageRows, pages, page } = useMemo(
+    () => paginate(filtered, per, pageParam),
+    [filtered, per, pageParam],
+  );
+
+  const handlePageChange = (nextPage: number) => {
+    updateQuery({ page: nextPage });
+    archivesRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const stats = useMemo(() => {
     let modelsCount = 0;
@@ -194,6 +304,17 @@ export default function Profile() {
       await navigator.clipboard.writeText(npub);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* denied */
+    }
+  };
+
+  const copyLud16 = async () => {
+    if (!profile?.lud16) return;
+    try {
+      await navigator.clipboard.writeText(profile.lud16);
+      setCopiedLn(true);
+      setTimeout(() => setCopiedLn(false), 1500);
     } catch {
       /* denied */
     }
@@ -292,6 +413,22 @@ export default function Profile() {
                     {safeWebsite.replace(/^https?:\/\//, "").replace(/\/$/, "")}
                     <ExternalLink className="w-3 h-3" aria-hidden="true" />
                   </a>
+                )}
+                {profile?.lud16 && (
+                  <button
+                    type="button"
+                    onClick={copyLud16}
+                    className="inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-tint/60 px-2 py-0.5 text-warn hover:border-warn transition-colors cursor-pointer"
+                    title={`Click to copy Lightning address ${profile.lud16}`}
+                  >
+                    <Zap className="w-3 h-3" aria-hidden="true" />
+                    <span>{profile.lud16}</span>
+                    {copiedLn ? (
+                      <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3 h-3 opacity-70" aria-hidden="true" />
+                    )}
+                  </button>
                 )}
                 {!profile?.nip05Verified && (
                   <Link
@@ -452,15 +589,112 @@ export default function Profile() {
       </Panel>
 
       {/* Published Archives */}
-      <section className="space-y-4">
+      <section ref={archivesRef} className="space-y-4 scroll-mt-16">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h2 className="font-display text-xl font-bold text-ink">
-            Signed Archives ({published.length})
-          </h2>
+          <div className="flex items-baseline gap-2.5 flex-wrap">
+            <h2 className="font-display text-xl font-bold text-ink">
+              Signed Archives ({published.length.toLocaleString()})
+            </h2>
+            {(query.trim() || typeFilter !== "all") && (
+              <span className="font-mono text-xs text-primary tabular-nums">
+                · {filtered.length.toLocaleString()} matching
+              </span>
+            )}
+          </div>
           <Link to="/discover" className="font-mono text-xs text-primary hover:underline">
             Explore full catalog →
           </Link>
         </div>
+
+        {/* Search, Type Filter, Sort & View Controls */}
+        {published.length > 0 && (
+          <Panel className="p-3 sm:p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <SearchIcon
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-faint"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => updateQuery({ q: e.target.value, page: 1 })}
+                  placeholder={`Filter ${published.length.toLocaleString()} archives by name, org, quant, format, or infohash…`}
+                  aria-label="Filter publisher archives"
+                  className="w-full rounded border border-edge-strong bg-panel-subtle pl-8 pr-8 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => updateQuery({ q: "", page: 1 })}
+                    aria-label="Clear filter"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <Segmented<FacetType>
+                  value={typeFilter}
+                  onChange={(t) => updateQuery({ type: t, page: 1 })}
+                  options={[
+                    { value: "all", label: `All (${published.length})` },
+                    { value: "model", label: `Models (${stats.modelsCount})` },
+                    { value: "dataset", label: `Datasets (${stats.datasetsCount})` },
+                  ]}
+                />
+
+                <label className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-faint">
+                  <span className="sr-only">Sort archives</span>
+                  <select
+                    value={sort}
+                    onChange={(e) => updateQuery({ sort: e.target.value as ProfileSort, page: 1 })}
+                    className="rounded border border-edge-strong bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-primary cursor-pointer"
+                  >
+                    {PROFILE_SORTS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="inline-flex rounded border border-edge-strong bg-panel-subtle p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => updateQuery({ view: "cards" })}
+                    aria-pressed={view === "cards"}
+                    title="Card grid view"
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                      view === "cards"
+                        ? "bg-primary text-on-primary"
+                        : "text-ink-dim hover:text-ink"
+                    }`}
+                  >
+                    <LayoutGrid className="w-3 h-3" aria-hidden="true" />
+                    Cards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateQuery({ view: "table" })}
+                    aria-pressed={view === "table"}
+                    title="Dense table view"
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                      view === "table"
+                        ? "bg-primary text-on-primary"
+                        : "text-ink-dim hover:text-ink"
+                    }`}
+                  >
+                    <Table2 className="w-3 h-3" aria-hidden="true" />
+                    Table
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Panel>
+        )}
 
         {status === "connecting" && published.length === 0 ? (
           <Panel className="p-6">
@@ -470,18 +704,52 @@ export default function Profile() {
           <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
             No kind-2003 model or dataset events found for this publisher on your configured relays.
           </Panel>
+        ) : filtered.length === 0 ? (
+          <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-3">
+            <p>No archives from this publisher match your current filter.</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => updateQuery({ q: "", type: "all", page: 1 })}
+            >
+              Reset filters
+            </Button>
+          </Panel>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {published.map(({ m, health }) => (
-              <ModelCard
-                key={m.event.id}
-                m={m}
-                health={health}
-                followed={isFollowed}
-                relation={relation}
+          <>
+            {view === "table" ? (
+              <ArchiveTable
+                rows={pageRows}
+                follows={isFollowed && pubkey ? new Set([pubkey]) : undefined}
+                getRelation={relation ? () => relation : undefined}
+                label={`${displayTitle} signed archives`}
               />
-            ))}
-          </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {pageRows.map(({ m, health }) => (
+                  <ModelCard
+                    key={m.event.id}
+                    m={m}
+                    health={health}
+                    followed={isFollowed}
+                    relation={relation}
+                  />
+                ))}
+              </div>
+            )}
+
+            <Pager
+              page={page}
+              pages={pages}
+              per={per}
+              total={filtered.length}
+              hasMore={hasMore}
+              loadingOlder={loadingOlder}
+              onPage={handlePageChange}
+              onPer={(nextPer) => updateQuery({ per: nextPer, page: 1 })}
+              onLoadOlder={loadOlder}
+            />
+          </>
         )}
       </section>
 

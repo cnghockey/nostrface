@@ -17,12 +17,14 @@ import {
 import { Button, Panel } from "../components/ui";
 
 const DONATION_BASE_URL = "https://pwa.cash/s/xbtoshi";
+const LIGHTNING_ADDRESS = "nostrface@cake.cash";
 const X_URL = "https://x.com/nostrface";
 
 export default function Donate() {
   const [searchParams] = useSearchParams();
   const [memo, setMemo] = useState(() => (searchParams.get("memo") ?? "").slice(0, 200));
   const [copied, setCopied] = useState(false);
+  const [copiedLn, setCopiedLn] = useState(false);
 
   const donationUrl = useMemo(() => {
     const params = new URLSearchParams({ r: "nostrface" });
@@ -36,6 +38,16 @@ export default function Donate() {
       await navigator.clipboard.writeText(donationUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard denied */
+    }
+  };
+
+  const copyLn = async () => {
+    try {
+      await navigator.clipboard.writeText(LIGHTNING_ADDRESS);
+      setCopiedLn(true);
+      setTimeout(() => setCopiedLn(false), 1500);
     } catch {
       /* clipboard denied */
     }
@@ -113,6 +125,39 @@ export default function Donate() {
             )}
             {copied ? "Copied" : "Copy URL"}
           </Button>
+        </div>
+
+        {/* Lightning / NIP-57 Zap Address */}
+        <div className="rounded border border-warn/35 bg-warn-tint/40 p-3.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-warn">
+              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              Lightning &amp; Nostr Zaps (NIP-57)
+            </span>
+            <span className="text-ink-faint">
+              Also live on every indexed model page via <code className="text-ink">_@nostrface.co</code>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap font-mono text-xs sm:text-sm">
+            <code className="flex-1 min-w-0 truncate rounded border border-edge bg-panel px-3 py-1.5 text-ink">
+              {LIGHTNING_ADDRESS}
+            </code>
+            <Button variant="secondary" size="sm" onClick={copyLn}>
+              {copiedLn ? (
+                <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {copiedLn ? "Copied" : "Copy LN"}
+            </Button>
+            <a
+              href={`lightning:${LIGHTNING_ADDRESS}`}
+              className="inline-flex items-center gap-1.5 rounded border border-warn/50 bg-warn-tint px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-warn hover:bg-warn hover:text-on-primary transition-colors"
+            >
+              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              Zap Wallet
+            </a>
+          </div>
         </div>
 
         {/* Transparent allocation breakdown */}
