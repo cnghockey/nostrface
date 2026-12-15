@@ -911,7 +911,7 @@ function GuidesHubView() {
                             {g.docCode}
                           </span>
                           <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                            FEATURED_PLAYBOOK
+                            START_HERE // FUNDAMENTALS
                           </span>
                         </div>
                         <span className="rounded border border-edge bg-bg/90 px-2 py-0.5 font-mono text-[10px] text-ink-dim">
@@ -931,30 +931,30 @@ function GuidesHubView() {
                       {/* Inline 3-Stage Mini Schematic */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded border border-edge bg-bg/90 p-3.5">
                         <div className="flex items-center gap-2.5">
-                          <Radio className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <HardDrive className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">
-                              1. NOSTR RELAY
+                              1. OPEN WEIGHTS
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">kind:2003 event</div>
+                            <div className="font-mono text-[11px] text-ink-dim">.safetensors &amp; .gguf</div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5">
-                          <Network className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
+                          <Radio className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-info">
-                              2. MAGNET / BEP-52
+                              2. NOSTR NATIVE
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">P2P + 8× WebSeed</div>
+                            <div className="font-mono text-[11px] text-ink-dim">kind:2003 + Web of Trust</div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5">
-                          <HardDrive className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
+                          <Network className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-warn">
-                              3. LOCAL NVME
+                              3. ZERO CHOKEPOINTS
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">SHA-256 verified</div>
+                            <div className="font-mono text-[11px] text-ink-dim">BT v2 + Nsite + Tor</div>
                           </div>
                         </div>
                       </div>
@@ -1070,7 +1070,7 @@ export default function Guides() {
           No Field Manual dossier found for &ldquo;{slug}&rdquo;
         </h1>
         <p className="font-mono text-xs text-ink-dim">
-          Browse all {GUIDES.length} NostrFace Operator Field Manual dossiers (DOC-01 – DOC-12).
+          Browse all {GUIDES.length} NostrFace Operator Field Manual dossiers (DOC-01 – DOC-{String(GUIDES.length).padStart(2, "0")}).
         </p>
         <Link
           to="/guides"

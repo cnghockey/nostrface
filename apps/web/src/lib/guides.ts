@@ -1,11 +1,13 @@
 /**
  * NostrFace Operator Field Manual (`/guides` & `/guides/:slug`).
- * 12 original technical dossiers (`DOC-01` .. `DOC-12`) across 5 mission tracks,
- * designed from the NostrFace v2 Stitch Field Manual screens.
+ * 16 original technical dossiers (`DOC-01` .. `DOC-16`) across 6 mission tracks:
+ * starts with Nostr-native fundamentals (open weights, why decentralization matters,
+ * Nostr, Nsite/Blossom) followed by hands-on CLI, inference, seeding, trust, and OPSEC playbooks.
  */
 
 export type GuideCategory =
   | "all"
+  | "fundamentals"
   | "download"
   | "runtimes"
   | "seeding"
@@ -82,11 +84,12 @@ export interface HeroMissionGoal {
 
 export const GUIDE_CATEGORIES: { id: GuideCategory; code: string; label: string }[] = [
   { id: "all", code: "00", label: "All Dossiers" },
-  { id: "download", code: "01", label: "Download & CLI" },
-  { id: "runtimes", code: "02", label: "Local Inference" },
-  { id: "seeding", code: "03", label: "Swarm Seeding" },
-  { id: "nostr", code: "04", label: "Nostr & Trust" },
-  { id: "opsec", code: "05", label: "Privacy & OPSEC" },
+  { id: "fundamentals", code: "01", label: "Start Here & Nostr" },
+  { id: "download", code: "02", label: "Download & CLI" },
+  { id: "runtimes", code: "03", label: "Local Inference" },
+  { id: "seeding", code: "04", label: "Swarm Seeding" },
+  { id: "nostr", code: "05", label: "Publish, Trust & APIs" },
+  { id: "opsec", code: "06", label: "Privacy & OPSEC" },
 ];
 
 export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
@@ -94,8 +97,8 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "pull",
     label: "Pull Weights",
     slug: "quickstart",
-    docCode: "DOC-01",
-    command: 'nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed',
+    docCode: "DOC-05",
+    command: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed",
     outputLines: [
       { text: "[nostr] resolved kind:2003 signed by _@nostrface.co · OK", tone: "ok" },
       { text: "[bt-v2] hybrid swarm active · peers + 8× BEP-19 WebSeed streams", tone: "info" },
@@ -113,7 +116,7 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "vllm",
     label: "Python / vLLM",
     slug: "python-hf",
-    docCode: "DOC-03",
+    docCode: "DOC-07",
     command: "nf serve --port 8787 & HF_ENDPOINT=http://127.0.0.1:8787 vllm serve Qwen/Qwen3.8-27B",
     outputLines: [
       { text: "[proxy] local HF_ENDPOINT listening on http://127.0.0.1:8787", tone: "ok" },
@@ -132,7 +135,7 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "ollama",
     label: "Ollama GGUF",
     slug: "ollama-llamacpp",
-    docCode: "DOC-04",
+    docCode: "DOC-08",
     command: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ./gguf',
     outputLines: [
       { text: "[filter] matched 1 of 14 files (*Q4_K_M*.gguf) · skipping 92% unused bytes", tone: "info" },
@@ -151,7 +154,7 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "seed",
     label: "Cross-Seed",
     slug: "cross-seed",
-    docCode: "DOC-06",
+    docCode: "DOC-10",
     command: "nf cross-seed --auto --daemon --upload-limit 5M",
     outputLines: [
       { text: "[scan] inspecting ~/.cache/huggingface/hub, ~/.ollama, ~/.cache/lm-studio", tone: "dim" },
@@ -170,7 +173,7 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "publish",
     label: "Publish on Nostr",
     slug: "publish-archive",
-    docCode: "DOC-08",
+    docCode: "DOC-12",
     command: "nf publish ./my-model --id mylab/MyModel-32B --base Qwen/Qwen3.8-27B --seed",
     outputLines: [
       { text: "[pack] Packing Standard v1.1 · UTF-8 sorted · indexed .pad/N · hybrid v1+v2", tone: "info" },
@@ -189,7 +192,7 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
     id: "zaps",
     label: "Zaps & Trust",
     slug: "zaps-bounties",
-    docCode: "DOC-10",
+    docCode: "DOC-14",
     command: "curl -s https://cake.cash/.well-known/lnurlp/nostrface | jq '{allowsNostr,nostrPubkey}'",
     outputLines: [
       { text: "[nip-05] _@nostrface.co verified against /.well-known/nostr.json", tone: "ok" },
@@ -206,28 +209,284 @@ export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
   },
   {
     id: "relay",
-    label: "Tor & Relay",
-    slug: "relay-mirror",
-    docCode: "DOC-12",
+    label: "Nsite & Tor",
+    slug: "what-is-nsite",
+    docCode: "DOC-04",
     command: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
     outputLines: [
       { text: "[nsite] fetched signed kind:34128 manifest from 6 Nostr relays", tone: "ok" },
       { text: "[blossom] verified static app blobs by SHA-256 (zero DNS required)", tone: "info" },
       { text: "[tor] vanity .onion mirror + ws://...v5ityd.onion/relay online", tone: "warn" },
-      { text: "[relay] nf-relay mirrors full catalog in ~60 MB RAM · 0 B model storage", tone: "ok" },
+      { text: "[ready] serving NostrFace locally with zero central web host", tone: "ok" },
     ],
     badges: [
+      { label: "NSITE NIP-5A", tone: "info" },
+      { label: "BLOSSOM SHA-256", tone: "ok" },
       { label: "TOR v3 .ONION", tone: "warn" },
-      { label: "NSITE BLOSSOM", tone: "info" },
-      { label: "~60 MB RAM", tone: "ok" },
     ],
-    statusTag: "CENSORSHIP_PROOF",
+    statusTag: "ZERO_DNS_WEB",
   },
 ];
 
 export const GUIDES: GuideItem[] = [
+  /* =========================================================================
+   * TRACK 01 — START HERE & NOSTR FUNDAMENTALS (DOC-01 .. DOC-04)
+   * ========================================================================= */
   {
     docCode: "DOC-01",
+    slug: "what-are-open-weights",
+    shortTitle: "Open-Weight Models",
+    category: "fundamentals",
+    badge: "Start Here",
+    readTime: "3 MIN READ",
+    title: "What Are Open-Weight AI Models?",
+    summary:
+      "Closed APIs rent you intelligence behind someone else's rules, rate limits, and logging. Open-weight models give you the actual trained neural network files (.safetensors / .gguf) to run, inspect, fine-tune, and keep permanently on your own hardware.",
+    oneLiner: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    schematicTitle: "SCHEMATIC // CLOSED_API_VS_OPEN_WEIGHTS",
+    schematicFigure: "FIG 1.1 // SOVEREIGN_INTELLIGENCE",
+    schematicTransport: "FORMATS: SAFETENSORS · GGUF · MLX",
+    diagramCaption:
+      "When you hold the model weights on your own disk, no company can raise prices, log your prompts, throttle your throughput, or silently lobotomize the model overnight.",
+    highlights: ["OWN YOUR WEIGHTS", "SAFETENSORS & GGUF", "ZERO PROMPT LOGGING", "FORKABLE FOREVER"],
+    featured: true,
+    steps: [
+      {
+        shortLabel: "01 Weights Explained",
+        title: "What is actually inside an open-weight model archive?",
+        body: "An AI model is just a set of learned numbers (**weights / tensors**) plus a small JSON architecture config and tokenizer. Downloading an open-weight release gives you a self-contained folder that runs offline on a laptop, home server, or GPU cluster — forever.",
+        callout: {
+          tone: "info",
+          title: "Open Weights vs. Open Source vs. Closed API",
+          body: "**Closed API** (proprietary): weights never leave the vendor's cloud; can be deprecated or altered anytime. **Open Weights** (DeepSeek, Qwen, Llama, Mistral): full trained weights + config are publicly downloadable and runnable locally. **Full Open Source** (OLMo, Apertus): also releases the entire training dataset and training code.",
+        },
+      },
+      {
+        shortLabel: "02 Formats & Quants",
+        title: "Understanding Safetensors, GGUF, FP8/NVFP4 & MLX",
+        body: "The same base model often spawns dozens of community derivatives — **fine-tunes**, **abliterations / uncensored variants**, and **quantizations** (compressing 16-bit floats down to 8-bit or 4-bit so huge models fit on consumer GPUs and Macs).",
+        commands: [
+          {
+            label: "BROWSE FULL-PRECISION SAFETENSORS (VLLM / SGLANG / TRAINING)",
+            cmd: "https://nostrface.co/search?format=safetensors",
+            note: "Memory-safe tensor format — cannot execute arbitrary Python code like legacy .bin/.pt pickles.",
+          },
+          {
+            label: "BROWSE GGUF QUANTS (LAPTOPS, OLLAMA, LLAMA.CPP)",
+            cmd: "https://nostrface.co/search?format=gguf",
+            note: "Single-file quantized weights tuned for consumer GPUs, CPUs, and Apple Silicon.",
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Why Hold Copies",
+        title: "Why running local weights changes the power dynamic",
+        body: "Once verified weights sit on your NVMe drive, your AI capability cannot be revoked by a terms-of-service update, a billing ban, a geoblock, or an internet outage. You can audit behavior, fine-tune on private data, and keep exact checkpoints reproducible years later.",
+      },
+    ],
+    quickRefTitle: "Common Weight Formats",
+    quickRef: [
+      { flag: ".safetensors", description: "Standard safe tensor format for PyTorch, vLLM, Transformers, and fine-tuning (zero pickle RCE risk)." },
+      { flag: ".gguf", description: "Quantized format for llama.cpp, Ollama, and LM Studio — runs across CPU + GPU + Apple Silicon." },
+      { flag: "Q4_K_M / Q6_K / Q8_0", description: "4-bit to 8-bit quantization grades trading a tiny amount of precision for 2×–4× lower VRAM." },
+      { flag: "FP8 / NVFP4 / MLX", description: "Hardware-native low-bit formats for NVIDIA Hopper/Blackwell GPUs and Apple Silicon MLX." },
+    ],
+    cta: { label: "Explore 1,600+ Open Weights", to: "/discover" },
+  },
+
+  {
+    docCode: "DOC-02",
+    slug: "why-decentralization",
+    shortTitle: "Why Decentralize AI",
+    category: "fundamentals",
+    badge: "Start Here",
+    readTime: "3 MIN READ",
+    title: "Why Decentralize AI Weights? (No Single Point of Takedown)",
+    summary:
+      "Almost all open-weight AI currently depends on a single centralized hub. One corporate policy shift, government takedown, geoblock, or bandwidth paywall can erase years of open research overnight. NostrFace fixes the distribution layer permanently.",
+    oneLiner: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed",
+    schematicTitle: "SCHEMATIC // CENTRALIZED_HUB_VS_NOSTRFACE_MESH",
+    schematicFigure: "FIG 2.1 // ELIMINATING_CHOKEPOINTS",
+    schematicTransport: "ARCHITECTURE: ZERO_SINGLE_POINT_OF_FAILURE",
+    diagramCaption:
+      "Centralized registries combine discovery, identity, storage, and moderation into one kill-switch. NostrFace separates them across open, unstoppable protocols.",
+    highlights: ["NO KILL-SWITCH", "CENSORSHIP-RESISTANT", "NO SILENT EDITS", "COMMUNITY OWNED"],
+    steps: [
+      {
+        shortLabel: "01 The Chokepoint",
+        title: "The hidden fragility of centralized model hubs",
+        body: "When every researcher, fine-tuner, and inference script points at a single corporate domain, open weights are only open *with permission*. Centralized platforms routinely face:",
+        callout: {
+          tone: "warn",
+          title: "Five failure modes of centralized hubs",
+          body: "1. **Takedowns & policy purges** — uncensored, abliterated, or politically sensitive weights vanish without notice. 2. **Geoblocks & sanctions** — entire countries lose access to public weights. 3. **Silent rewrites** — mutable branches let files change under the same URL. 4. **Egress paywalls & rate limits** — free hosting is temporary. 5. **Account bans** — losing one login wipes an entire lab's release history.",
+        },
+      },
+      {
+        shortLabel: "02 Unbundled Stack",
+        title: "How NostrFace unbundles every layer so nothing can be rugged",
+        body: "NostrFace holds **zero model binaries** on any central server. Instead, it stitches together four battle-tested open protocols that anyone can self-host independently:",
+        commands: [
+          {
+            label: "LAYER 1 // DISCOVERY & IDENTITY — NOSTR (KIND:2003 + NIP-05)",
+            cmd: "wss://relay.nostrface.co",
+            note: "Signed model manifests replicate across any number of independent relays (~60 MB RAM each).",
+          },
+          {
+            label: "LAYER 2 // BYTES & VERIFICATION — BITTORRENT V1+V2 (BEP-52 + BEP-19)",
+            cmd: "nf cross-seed --auto --upload-limit 5M",
+            note: "Every downloader can seed back to the swarm; SHA-256 Merkle trees verify every byte.",
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Survival Math",
+        title: "One seeder keeps a model alive forever",
+        body: "As long as a single copy of a model exists on any peer's disk — and its tiny 2 KB signed `kind:2003` event exists on any Nostr relay — the model remains discoverable, verifiable, and downloadable worldwide. Our `/swarm` dashboard tracks live seeder counts and flags endangered (`<3 seeders`) weights so volunteers can rescue them first.",
+      },
+    ],
+    cta: { label: "Inspect Live Swarm Survival", to: "/swarm" },
+  },
+
+  {
+    docCode: "DOC-03",
+    slug: "what-is-nostr",
+    shortTitle: "What Is Nostr?",
+    category: "fundamentals",
+    badge: "Start Here",
+    readTime: "4 MIN READ",
+    title: "What Is Nostr? Keys, Relays, kind:2003 & Web of Trust",
+    summary:
+      "Nostr (Notes and Other Stuff Transmitted by Relays) is an ultra-simple open protocol where your identity is a cryptographic keypair instead of a corporate account — making it the ideal backbone for an uncensorable AI catalog.",
+    oneLiner: "curl -s https://nostrface.co/.well-known/nostr.json",
+    schematicTitle: "SCHEMATIC // NOSTR_PROTOCOL_PRIMITIVES",
+    schematicFigure: "FIG 3.1 // KEYS_RELAYS_AND_EVENTS",
+    schematicTransport: "PROTOCOL: NIP-01 · NIP-05 · NIP-35 · NIP-57",
+    diagramCaption:
+      "You sign small JSON events with your private key (nsec) and push them to any relays you like. Relays cannot forge or edit events — any client verifies signatures locally.",
+    highlights: ["NPUB / NSEC KEYS", "NO PLATFORM LOCK-IN", "NIP-35 KIND:2003", "WEB OF TRUST"],
+    steps: [
+      {
+        shortLabel: "01 Keys & Events",
+        title: "Your identity is a keypair — not a username on someone's server",
+        body: "On Nostr, you never ask permission to create an account. You generate a secp256k1 cryptographic keypair: a public key (`npub1...`, your permanent address) and a private key (`nsec1...`, kept locally in a browser extension like Alby/nos2x or your CLI). Every post, profile, model release, or comment is a tiny JSON **event** signed with your key.",
+        callout: {
+          tone: "ok",
+          title: "Relays are dumb pipes, not gatekeepers",
+          body: "Anyone can run a relay. If one relay goes offline or blocks you, your signed events still live on every other relay — and nobody can impersonate your npub or tamper with your release hashes.",
+        },
+      },
+      {
+        shortLabel: "02 Event Kinds",
+        title: "The 5 Nostr event kinds powering NostrFace",
+        body: "Nostr uses integer `kind` numbers to define event types. NostrFace speaks standard, interoperable NIPs so our catalog works with the entire Nostr ecosystem:",
+        commands: [
+          {
+            label: "INSPECT THE OFFICIAL NOSTRFACE INDEXER IDENTITY",
+            cmd: "https://nostrface.co/p/nostrface",
+            note: "npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c (_@nostrface.co)",
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Web of Trust",
+        title: "Web of Trust replaces centralized moderation",
+        body: "Without a central company deciding which models are 'official', how do you avoid spam or fake weights? **Web of Trust (WoT)**. NostrFace runs `nostr-social-graph` directly in your browser using real `kind:3` follow lists and `kind:10000` mute lists — showing exact hop distance (`Followed by N friends`) and letting you pin trusted publishers with `--author` in the CLI.",
+      },
+    ],
+    quickRefTitle: "Nostr Event Kinds Used by NostrFace",
+    quickRef: [
+      { flag: "kind:2003 (NIP-35)", description: "BitTorrent archive event: repo ID, btih/btmh infohashes, file list, SHA-256 hashes, WebSeeds, base model." },
+      { flag: "kind:0 (NIP-01)", description: "Publisher profile metadata: display name, avatar, NIP-05 handle, and Lightning lud16 address." },
+      { flag: "kind:3 & kind:10000", description: "Follow lists and mute lists powering client-side Web of Trust & overmute spam filtering." },
+      { flag: "kind:9734 / 9735 (NIP-57)", description: "Lightning Zap requests and cryptographically verified Zap payment receipts." },
+      { flag: "kind:30385", description: "Signed swarm health scrape snapshots (live seeder/leecher counts from tracker scrapes)." },
+      { flag: "kind:34128 (NIP-5A)", description: "Nsite static site manifest mapping NostrFace web paths to SHA-256 Blossom blobs." },
+    ],
+    cta: { label: "Explore Your Settings & Relays", to: "/settings" },
+  },
+
+  {
+    docCode: "DOC-04",
+    slug: "what-is-nsite",
+    shortTitle: "What Is Nsite?",
+    category: "fundamentals",
+    badge: "Start Here",
+    readTime: "3 MIN READ",
+    title: "What Is Nsite & Blossom? Zero-DNS Decentralized Web Hosting",
+    summary:
+      "Even a decentralized backend fails if the website frontend can be seized at the domain registrar. Nsite publishes the entire NostrFace web app as SHA-256-verified Blossom blobs indexed by a signed Nostr event — runnable with zero DNS.",
+    oneLiner: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+    schematicTitle: "SCHEMATIC // NSITE_BLOSSOM_ZERO_DNS",
+    schematicFigure: "FIG 4.1 // UNSTOPPABLE_FRONTEND",
+    schematicTransport: "PROTOCOL: NIP-5A (KIND:34128) + BLOSSOM",
+    diagramCaption:
+      "Every HTML, JS, and CSS file of NostrFace is hashed by SHA-256 onto Blossom blob servers and signed into a kind:34128 Nostr manifest — anyone can verify and serve the app locally or via public gateways.",
+    highlights: ["ZERO DNS REQUIRED", "BLOSSOM SHA-256 BLOBS", "KIND:34128 MANIFEST", "TOR .ONION MIRROR"],
+    steps: [
+      {
+        shortLabel: "01 How Nsite Works",
+        title: "Decentralizing the website itself (Blossom + Nostr)",
+        body: "Traditional websites depend on DNS registrars, TLS CAs, and hosting accounts. **Nsite** splits static web hosting into two censorship-resistant pieces: **Blossom** servers store immutable files addressed purely by their `SHA-256` hash, and a signed Nostr **`kind:34128` manifest** maps URL paths (`/index.html`, `/assets/...`) to those hashes. Because the manifest is signed by NostrFace's `npub`, no gateway or server can inject malicious JavaScript without failing verification.",
+      },
+      {
+        shortLabel: "02 Run Locally",
+        title: "Open NostrFace via Nsite gateway, local CLI, or Tor .onion",
+        body: "Every production deploy of `nostrface.co` simultaneously publishes to Cloudflare Edge, our vanity Tor v3 `.onion` mirror, and Nsite across 6 Nostr relays:",
+        tabs: [
+          {
+            id: "nsyte",
+            label: "Local nsyte CLI",
+            description: "Fetches the signed kind:34128 manifest from Nostr relays, downloads & SHA-256 verifies blobs from Blossom, and serves NostrFace on localhost.",
+            commands: [
+              {
+                cmd: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+                note: "Works even if nostrface.co DNS is completely unreachable.",
+              },
+            ],
+          },
+          {
+            id: "gateway",
+            label: "Public Nsite Gateway",
+            description: "Open NostrFace's Nsite directly in any browser via a public Nsite gateway:",
+            commands: [
+              {
+                cmd: "https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nwb.tf/",
+                note: "Verified live Nsite gateway resolved purely from our npub.",
+              },
+            ],
+          },
+          {
+            id: "tor",
+            label: "Tor v3 .onion",
+            description: "Zero-DNS access inside Tor Browser with end-to-end onion routing:",
+            commands: [
+              {
+                cmd: "http://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Self-Host",
+        title: "Why Nsite + Tor + Clearnet = unkillable distribution",
+        body: "Clearnet (`nostrface.co`) gives instant global speed and SEO; **Tor `.onion`** gives anonymous zero-DNS access; **Nsite** lets any user or gateway reconstruct the exact signed frontend straight from Nostr relays + Blossom. Together, there is no single domain or server whose takedown can stop NostrFace.",
+        callout: {
+          tone: "ok",
+          title: "Zero external CDNs in the bundle",
+          body: "NostrFace self-hosts its fonts, icons, and social graph bootstrap locally inside the build so Nsite and Tor mirrors work cleanly with zero third-party requests.",
+        },
+      },
+    ],
+    cta: { label: "View All Open Protocols", to: "/cli" },
+  },
+
+  /* =========================================================================
+   * TRACK 02 — DOWNLOAD & CLI (DOC-05 .. DOC-06)
+   * ========================================================================= */
+  {
+    docCode: "DOC-05",
     slug: "quickstart",
     shortTitle: "Quickstart CLI",
     category: "download",
@@ -238,12 +497,11 @@ export const GUIDES: GuideItem[] = [
       "Install the standalone Rust (`nf`) or Go (`nf-go`) binary with zero runtime dependencies, pull full safetensors or a single GGUF quant over BitTorrent v1+v2 + 8× parallel WebSeeds, and verify every byte against SHA-256.",
     oneLiner: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed",
     schematicTitle: "SCHEMATIC // SWARM_INGEST_TOPOLOGY",
-    schematicFigure: "FIG 1.1 // CLIENT_ROUTING_MODES",
+    schematicFigure: "FIG 5.1 // CLIENT_ROUTING_MODES",
     schematicTransport: "TRANSPORT: BEP-52 + 8x_WEBSEED",
     diagramCaption:
       "One command resolves the signed kind:2003 event from Nostr relays, pulls from BitTorrent peers and stateless BEP-19 WebSeeds simultaneously, and resumes cleanly from .part.chunks bitmaps.",
     highlights: ["RUST NF & GO NF-GO", "BEP-52 HYBRID", "8× PARALLEL WEBSEED", "AUTO-RESUME"],
-    featured: true,
     steps: [
       {
         shortLabel: "01 Install CLI",
@@ -349,7 +607,7 @@ export const GUIDES: GuideItem[] = [
   },
 
   {
-    docCode: "DOC-02",
+    docCode: "DOC-06",
     slug: "bep52-webseed",
     shortTitle: "BEP-52 & WebSeeds",
     category: "download",
@@ -360,7 +618,7 @@ export const GUIDES: GuideItem[] = [
       "Understand how NostrFace merges BitTorrent v1+v2 hybrid swarms, stateless BEP-19 HTTP WebSeeds, and Packing Standard v1.1 so models download at line speed even with zero initial seeders.",
     oneLiner: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214",
     schematicTitle: "SCHEMATIC // HYBRID_TRANSPORT_ENGINE",
-    schematicFigure: "FIG 2.1 // BEP52_AND_BEP19_PIPELINE",
+    schematicFigure: "FIG 6.1 // BEP52_AND_BEP19_PIPELINE",
     schematicTransport: "STANDARD: PACKING_V1.1",
     diagramCaption:
       "Every NostrFace torrent carries both a v1 SHA-1 infohash (universal client compatibility) and a v2 SHA-256 Merkle root (per-file verification), backed by stateless edge WebSeeds.",
@@ -410,8 +668,11 @@ export const GUIDES: GuideItem[] = [
     cta: { label: "Inspect Live Swarms", to: "/swarm" },
   },
 
+  /* =========================================================================
+   * TRACK 03 — LOCAL INFERENCE (DOC-07 .. DOC-09)
+   * ========================================================================= */
   {
-    docCode: "DOC-03",
+    docCode: "DOC-07",
     slug: "python-hf",
     shortTitle: "Python & vLLM Proxy",
     category: "runtimes",
@@ -422,7 +683,7 @@ export const GUIDES: GuideItem[] = [
       "Point existing Python codebases at NostrFace without changing a single import. Run a local P2P-backed Hugging Face mirror or pull straight into local storage for 100% offline inference.",
     oneLiner: "HF_ENDPOINT=http://127.0.0.1:8787 vllm serve Qwen/Qwen3.8-27B",
     schematicTitle: "SCHEMATIC // LOCAL_HF_PROXY_FLOW",
-    schematicFigure: "FIG 3.1 // ZERO_CODE_CHANGE_BRIDGE",
+    schematicFigure: "FIG 7.1 // ZERO_CODE_CHANGE_BRIDGE",
     schematicTransport: "BIND: 127.0.0.1:8787",
     diagramCaption:
       "Standard huggingface_hub, transformers, diffusers, and vLLM clients talk to your local nf serve endpoint over localhost while nf resolves Nostr manifests and verifies SHA-256.",
@@ -504,7 +765,7 @@ export const GUIDES: GuideItem[] = [
   },
 
   {
-    docCode: "DOC-04",
+    docCode: "DOC-08",
     slug: "ollama-llamacpp",
     shortTitle: "Ollama & llama.cpp",
     category: "runtimes",
@@ -515,7 +776,7 @@ export const GUIDES: GuideItem[] = [
       "Pull only the exact GGUF quantization your GPU or Apple Silicon Mac can fit — skipping tens of gigabytes of unused quants — and launch a local OpenAI-compatible server in seconds.",
     oneLiner: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ./gguf',
     schematicTitle: "SCHEMATIC // SELECTIVE_QUANT_PIPELINE",
-    schematicFigure: "FIG 4.1 // SINGLE_QUANT_INGEST",
+    schematicFigure: "FIG 8.1 // SINGLE_QUANT_INGEST",
     schematicTransport: "BANDWIDTH_SAVED: ~90%",
     diagramCaption:
       "Selective glob filtering (--include) downloads only your target GGUF shard from the swarm and hands it straight to llama-server, Ollama, LM Studio, or Apple Silicon MLX.",
@@ -597,7 +858,7 @@ export const GUIDES: GuideItem[] = [
   },
 
   {
-    docCode: "DOC-05",
+    docCode: "DOC-09",
     slug: "airgapped-cluster",
     shortTitle: "Air-Gapped Verify",
     category: "runtimes",
@@ -608,7 +869,7 @@ export const GUIDES: GuideItem[] = [
       "Pull open weights once on an internet-connected staging host, carry the weights plus the signed kind:2003 JSON event across an air gap, and cryptographically verify every tensor shard offline.",
     oneLiner: "nf verify ./DeepSeek-V4.1-Flash-1214 --id deepseek-ai/DeepSeek-V4.1-Flash-1214",
     schematicTitle: "SCHEMATIC // AIRGAP_CUSTODY_CHAIN",
-    schematicFigure: "FIG 5.1 // OFFLINE_MERKLE_VERIFY",
+    schematicFigure: "FIG 9.1 // OFFLINE_MERKLE_VERIFY",
     schematicTransport: "NETWORK: AIR_GAPPED",
     diagramCaption:
       "Because Nostr events are self-authenticating Schnorr-signed JSON payloads, an air-gapped cluster can verify both publisher identity and per-file SHA-256 hashes with zero network access.",
@@ -653,8 +914,11 @@ export const GUIDES: GuideItem[] = [
     cta: { label: "Inspect Verification Model", to: "/guides/verify-trust" },
   },
 
+  /* =========================================================================
+   * TRACK 04 — SWARM SEEDING (DOC-10 .. DOC-11)
+   * ========================================================================= */
   {
-    docCode: "DOC-06",
+    docCode: "DOC-10",
     slug: "cross-seed",
     shortTitle: "Zero-Copy Cross-Seed",
     category: "seeding",
@@ -665,7 +929,7 @@ export const GUIDES: GuideItem[] = [
       "Already have models sitting in ~/.cache/huggingface/hub, Ollama, LM Studio, or local NVMe? Match them cryptographically against NostrFace swarms and seed immediately with 0 GB of duplicate disk.",
     oneLiner: "nf cross-seed --auto --daemon --upload-limit 5M",
     schematicTitle: "SCHEMATIC // ZERO_COPY_CROSS_SEED",
-    schematicFigure: "FIG 6.1 // READ_ONLY_SWARM_ATTACH",
+    schematicFigure: "FIG 10.1 // READ_ONLY_SWARM_ATTACH",
     schematicTransport: "EXTRA_DISK: 0_BYTES",
     diagramCaption:
       "nf cross-seed scans local directories, verifies file sizes & SHA-256 pieces against live kind:2003 manifests, and attaches read-only to matching NostrFace + PirateFace v1.1 swarms.",
@@ -732,7 +996,7 @@ export const GUIDES: GuideItem[] = [
   },
 
   {
-    docCode: "DOC-07",
+    docCode: "DOC-11",
     slug: "seedbox-nas",
     shortTitle: "Seedbox, NAS & RSS",
     category: "seeding",
@@ -743,7 +1007,7 @@ export const GUIDES: GuideItem[] = [
       "Turn spare disk on a VPS, home NAS, or GPU box into an autonomous open-weight guardian. Use nf pledge to auto-rescue endangered (<3 seeder) models, or wire qBittorrent/Prowlarr via RSS 2.0 & Torznab.",
     oneLiner: "nf pledge --disk 500G --upload-limit 20M --yes",
     schematicTitle: "SCHEMATIC // AUTONOMOUS_GUARDIAN_NODE",
-    schematicFigure: "FIG 7.1 // PLEDGE_AND_TORZNAB_LOOP",
+    schematicFigure: "FIG 11.1 // PLEDGE_AND_TORZNAB_LOOP",
     schematicTransport: "FEEDS: NOSTR + RSS + TORZNAB",
     diagramCaption:
       "Pledge a fixed disk & upload budget via nf pledge, or automate qBittorrent, Transmission, and Prowlarr directly from NostrFace's edge-cached /feed.xml and /api/torznab endpoints.",
@@ -758,9 +1022,7 @@ export const GUIDES: GuideItem[] = [
             id: "pledge",
             label: "nf pledge",
             description: "Automatically selects endangered (<3 seeder) archives that fit inside your disk cap.",
-            commands: [
-              { cmd: "nf pledge --disk 500G --upload-limit 20M --yes" },
-            ],
+            commands: [{ cmd: "nf pledge --disk 500G --upload-limit 20M --yes" }],
           },
           {
             id: "docker",
@@ -836,19 +1098,22 @@ sudo systemctl enable --now nostrface-seeder`,
     cta: { label: "Open Pledge Simulator", to: "/swarm" },
   },
 
+  /* =========================================================================
+   * TRACK 05 — PUBLISH, TRUST & APIS (DOC-12 .. DOC-15)
+   * ========================================================================= */
   {
-    docCode: "DOC-08",
+    docCode: "DOC-12",
     slug: "publish-archive",
     shortTitle: "Publish kind:2003",
     category: "nostr",
-    badge: "Nostr & Trust",
+    badge: "Publish & Trust",
     readTime: "4 MIN READ",
     title: "Archive & Publish Signed Releases on Nostr (kind:2003)",
     summary:
       "Archive any public Hugging Face repo with zero local disk via our dual-lane stream-hasher queue, or hash and sign your own local weights as a permanent NIP-35 (kind:2003) Nostr event.",
     oneLiner: "nf publish ./my-model --id mylab/MyModel-32B --base Qwen/Qwen3.8-27B --seed",
     schematicTitle: "SCHEMATIC // ZERO_DISK_ARCHIVE_PIPELINE",
-    schematicFigure: "FIG 8.1 // STREAM_HASH_TO_NOSTR",
+    schematicFigure: "FIG 12.1 // STREAM_HASH_TO_NOSTR",
     schematicTransport: "EVENT: NIP35_KIND_2003",
     diagramCaption:
       "Whether archived via the web queue or published locally with your Nostr key, every release produces a deterministic Packing Standard v1.1 hybrid infohash signed as a kind:2003 event.",
@@ -863,9 +1128,7 @@ sudo systemctl enable --now nostrface-seeder`,
             id: "web",
             label: "1-Click Web Archiver",
             description: "Dual fast (<=125 GiB) + heavy (>125 GiB) lanes stream-hash files in RAM and broadcast signed events.",
-            commands: [
-              { cmd: "https://nostrface.co/archive" },
-            ],
+            commands: [{ cmd: "https://nostrface.co/archive" }],
           },
           {
             id: "cli",
@@ -882,9 +1145,7 @@ sudo systemctl enable --now nostrface-seeder`,
             id: "nip07",
             label: "Browser NIP-07",
             description: "Sign with Alby, nos2x, or Amber directly in the browser — your nsec never touches a server.",
-            commands: [
-              { cmd: "https://nostrface.co/publish" },
-            ],
+            commands: [{ cmd: "https://nostrface.co/publish" }],
           },
         ],
       },
@@ -903,18 +1164,19 @@ sudo systemctl enable --now nostrface-seeder`,
   },
 
   {
-    docCode: "DOC-09",
+    docCode: "DOC-13",
     slug: "verify-trust",
     shortTitle: "3-Layer Trust & WoT",
     category: "nostr",
-    badge: "Nostr & Trust",
+    badge: "Publish & Trust",
     readTime: "4 MIN READ",
     title: "3-Layer Cryptographic Verification, NIP-05 & Web of Trust",
     summary:
       "NostrFace has no trusted central database. Every release is verified across three independent cryptographic layers: Schnorr event signatures, Web of Trust / NIP-05 identity, and BitTorrent v2 SHA-256 Merkle piece trees.",
-    oneLiner: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --author npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+    oneLiner:
+      "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --author npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
     schematicTitle: "SCHEMATIC // THREE_LAYER_TRUST_STACK",
-    schematicFigure: "FIG 9.1 // ZERO_TRUST_VERIFICATION",
+    schematicFigure: "FIG 13.1 // ZERO_TRUST_VERIFICATION",
     schematicTransport: "PROOFS: SCHNORR + WOT + SHA256",
     diagramCaption:
       "No relay operator, CDN, or mirror can swap model weights without breaking at least two independent cryptographic proofs.",
@@ -948,17 +1210,13 @@ sudo systemctl enable --now nostrface-seeder`,
             id: "nip05",
             label: "Claim NIP-05",
             description: "Host /.well-known/nostr.json on your lab's domain (or generate one interactively on /cli#relay).",
-            commands: [
-              { cmd: "curl -s https://nostrface.co/.well-known/nostr.json" },
-            ],
+            commands: [{ cmd: "curl -s https://nostrface.co/.well-known/nostr.json" }],
           },
           {
             id: "wot",
             label: "Web of Trust",
             description: "Connect your NIP-07 key or follow trusted publishers in /settings to scope Discover & Search to your follow graph.",
-            commands: [
-              { cmd: "https://nostrface.co/settings" },
-            ],
+            commands: [{ cmd: "https://nostrface.co/settings" }],
           },
         ],
       },
@@ -974,18 +1232,18 @@ sudo systemctl enable --now nostrface-seeder`,
   },
 
   {
-    docCode: "DOC-10",
+    docCode: "DOC-14",
     slug: "zaps-bounties",
     shortTitle: "NIP-57 Lightning Zaps",
     category: "nostr",
-    badge: "Nostr & Trust",
+    badge: "Publish & Trust",
     readTime: "3 MIN READ",
     title: "Lightning Zaps (NIP-57) & Sovereign Publisher Profiles",
     summary:
       "Receive direct, non-custodial Bitcoin Lightning Zaps on every model or quant you publish on NostrFace — with WebLN, locally rendered QR invoices, and cryptographically verified kind:9735 receipt tallies.",
     oneLiner: "curl -s https://cake.cash/.well-known/lnurlp/nostrface | jq '{allowsNostr,nostrPubkey}'",
     schematicTitle: "SCHEMATIC // NIP57_ZAP_SETTLEMENT",
-    schematicFigure: "FIG 10.1 // NON_CUSTODIAL_ZAP_LOOP",
+    schematicFigure: "FIG 14.1 // NON_CUSTODIAL_ZAP_LOOP",
     schematicTransport: "PROTOCOL: LNURL_PAY + KIND_9735",
     diagramCaption:
       "Adding lud16 to your Nostr kind:0 profile automatically lights up the NIP-57 Zap modal on your profile and every kind:2003 model page you sign — zero platform cut, zero KYC.",
@@ -1018,18 +1276,18 @@ sudo systemctl enable --now nostrface-seeder`,
   },
 
   {
-    docCode: "DOC-11",
+    docCode: "DOC-15",
     slug: "lineage-3d-api",
     shortTitle: "3D Forest & Open APIs",
     category: "nostr",
-    badge: "Nostr & Trust",
+    badge: "Publish & Trust",
     readTime: "3 MIN READ",
     title: "3D Model Lineage Forest, Swarm Galaxy & Open JSON APIs",
     summary:
       "Explore 1,600+ models as a 60fps WebGL botanical forest (sunlit meadow by day, Avatar Pandora bioluminescent night) or query NostrFace's edge-cached JSON, RSS, Torznab, and llms.txt endpoints.",
     oneLiner: "curl -fsSL https://nostrface.co/api/stats.json | jq '{totalArchives,models,datasets,seeders}'",
     schematicTitle: "SCHEMATIC // GRAPH_AND_EDGE_APIS",
-    schematicFigure: "FIG 11.1 // PUBLIC_ENDPOINTS_MAP",
+    schematicFigure: "FIG 15.1 // PUBLIC_ENDPOINTS_MAP",
     schematicTransport: "CACHE: EDGE_CDN + RELAYS",
     diagramCaption:
       "Every visualization and edge API is derived directly from live signed Nostr kind:2003 events — zero proprietary database lock-in.",
@@ -1067,30 +1325,46 @@ sudo systemctl enable --now nostrface-seeder`,
     cta: { label: "Fly Through 3D Model Forest", to: "/discover/3d" },
   },
 
+  /* =========================================================================
+   * TRACK 06 — PRIVACY & OPSEC (DOC-16)
+   * ========================================================================= */
   {
-    docCode: "DOC-12",
+    docCode: "DOC-16",
     slug: "relay-mirror",
-    shortTitle: "Tor, Nsite & Relays",
+    shortTitle: "Tor & Sovereign Relays",
     category: "opsec",
     badge: "Privacy & OPSEC",
     readTime: "5 MIN READ",
-    title: "Tor v3 .onion, Nsite & Sovereign Relay Mirrors",
+    title: "Run a Sovereign Nostr Relay & Tor v3 .onion Mirror",
     summary:
-      "NostrFace stores zero model binaries on web or relay servers. Mirror the entire 1,600+ model catalog on a $4/mo VPS (~60 MB RAM), browse & query over Tor v3 .onion, or run the frontend locally via Nsite with zero DNS.",
-    oneLiner: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+      "NostrFace stores zero model binaries on web or relay servers. Mirror the entire 1,600+ model catalog on a $4/mo VPS (~60 MB RAM), expose a Tor v3 .onion relay, and lock down OPSEC for private pulls.",
+    oneLiner: "node server/relay/dist/index.js --host=127.0.0.1 --port=7777 --data=/var/lib/nostrface/events.json",
     schematicTitle: "SCHEMATIC // MULTI_TRANSPORT_RESILIENCE",
-    schematicFigure: "FIG 12.1 // ZERO_DNS_MIRRORS",
+    schematicFigure: "FIG 16.1 // SOVEREIGN_RELAY_AND_TOR",
     schematicTransport: "OPSEC: CLEARNET + TOR + NSITE",
     diagramCaption:
       "Signed kind:2003 JSON metadata (~60 MB RAM) mirrors cleanly across clearnet wss:// relays, Tor v3 hidden services (.onion), and Nsite Blossom gateways — impossible to take down via DNS.",
-    highlights: ["TOR V3 .ONION", "NSITE BLOSSOM", "~60 MB RAM RELAY", "ZERO WEIGHT STORAGE"],
+    highlights: ["~60 MB RAM RELAY", "TOR V3 .ONION", "ZERO WEIGHT STORAGE", "IP OPSEC"],
     opsec: true,
     steps: [
       {
-        shortLabel: "01 Mirrors & Relays",
-        title: "Run a sovereign relay, browse via Tor .onion, or launch Nsite",
-        body: "Pick your transport layer — every one speaks identical self-authenticating Nostr events:",
+        shortLabel: "01 Deploy Relay",
+        title: "Run a sovereign relay or sync the full signed catalog",
+        body: "Pick your transport layer — every node speaks identical self-authenticating Nostr events:",
         tabs: [
+          {
+            id: "relay",
+            label: "Run nf-relay",
+            description: "Lightweight NIP-01 + NIP-35 relay (~60 MB RAM, hardened maxPayload & per-REQ caps).",
+            commands: [
+              {
+                cmd: "git clone https://github.com/nostrface/nostrface.git && cd nostrface && pnpm install && pnpm --filter @nostrface/relay build",
+              },
+              {
+                cmd: "node server/relay/dist/index.js --host=127.0.0.1 --port=7777 --data=/var/lib/nostrface/events.json --scrape-interval=15m",
+              },
+            ],
+          },
           {
             id: "tor",
             label: "Tor v3 .onion",
@@ -1107,30 +1381,6 @@ sudo systemctl enable --now nostrface-seeder`,
             ],
           },
           {
-            id: "nsite",
-            label: "Nsite (Zero-DNS)",
-            description: "Fetch the verified static NostrFace web app straight from Nostr + Blossom blobs.",
-            commands: [
-              {
-                cmd: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
-                note: "Gateway preview: https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nwb.tf/",
-              },
-            ],
-          },
-          {
-            id: "relay",
-            label: "Run nf-relay",
-            description: "Lightweight NIP-01 + NIP-35 relay (~60 MB RAM, hardened maxPayload & per-REQ caps).",
-            commands: [
-              {
-                cmd: "git clone https://github.com/nostrface/nostrface.git && cd nostrface && pnpm install && pnpm --filter @nostrface/relay build",
-              },
-              {
-                cmd: "node server/relay/dist/index.js --host=127.0.0.1 --port=7777 --data=/var/lib/nostrface/events.json --scrape-interval=15m",
-              },
-            ],
-          },
-          {
             id: "snapshot",
             label: "Offline Catalog Backup",
             commands: [
@@ -1143,7 +1393,7 @@ sudo systemctl enable --now nostrface-seeder`,
         ],
       },
       {
-        shortLabel: "02 OPSEC Notes",
+        shortLabel: "02 OPSEC Hygiene",
         title: "OPSEC hygiene for private pulls & publishing",
         body: "BitTorrent peer swarms expose your IP to other peers in the swarm. If you need IP privacy while downloading, use `--no-p2p` over a VPN/Tor SOCKS5 proxy, or seed from an isolated cloud box.",
         callout: {

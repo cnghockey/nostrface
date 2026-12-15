@@ -47,6 +47,140 @@ export default function GuideDiagram({
 
 function renderSvg(slug: string) {
   switch (slug) {
+    case "what-are-open-weights":
+      return (
+        <svg viewBox="0 0 820 210" className="w-full h-auto block" role="img" aria-label="Closed API versus sovereign open weights comparison">
+          <rect x="1" y="1" width="818" height="208" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          {/* Left: Closed API */}
+          <rect x="24" y="24" width="366" height="162" rx="6" fill="var(--ow-panel)" stroke="var(--ow-danger)" strokeDasharray="5 3" />
+          <text x="44" y="50" fill="var(--ow-danger)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">CLOSED API // RENTED INTELLIGENCE</text>
+          <text x="44" y="78" fill="var(--ow-ink)" fontSize="14" fontWeight="700">Proprietary Cloud Black Box</text>
+          <text x="44" y="106" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10.5">✗ Weights hidden behind paywall</text>
+          <text x="44" y="128" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10.5">✗ Prompts logged · rate-limited · revocable</text>
+          <text x="44" y="150" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10.5">✗ Silent model swaps &amp; sunset dates</text>
+          <text x="44" y="172" fill="var(--ow-danger)" fontFamily="var(--font-mono)" fontSize="10">Dependency: 100% vendor permission</text>
+
+          {/* Right: Open Weights */}
+          <rect x="430" y="24" width="366" height="162" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="450" y="50" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">OPEN WEIGHTS // SOVEREIGN HARDWARE</text>
+          <text x="450" y="78" fill="var(--ow-ink)" fontSize="14" fontWeight="700">.safetensors · .gguf · MLX on Your Disk</text>
+          <text x="450" y="106" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5">✓ Runs 100% offline — zero prompt logging</text>
+          <text x="450" y="128" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="10.5">✓ Quantize, abliterate, fine-tune freely</text>
+          <text x="450" y="150" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="10.5">✓ Exact SHA-256 checkpoint reproducible forever</text>
+          <text x="450" y="172" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10">Ownership: permanent on your NVMe / GPU</text>
+        </svg>
+      );
+
+    case "why-decentralization":
+      return (
+        <svg viewBox="0 0 820 214" className="w-full h-auto block" role="img" aria-label="Centralized model hub single point of failure versus NostrFace decentralized mesh">
+          <rect x="1" y="1" width="818" height="212" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          {/* Left: Centralized Hub */}
+          <rect x="24" y="24" width="318" height="166" rx="6" fill="var(--ow-panel)" stroke="var(--ow-danger)" />
+          <text x="183" y="48" textAnchor="middle" fill="var(--ow-danger)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">CENTRALIZED HUB (SINGLE CHOKEPOINT)</text>
+          <rect x="78" y="66" width="210" height="54" rx="5" fill="var(--ow-danger-tint)" stroke="var(--ow-danger)" />
+          <text x="183" y="89" textAnchor="middle" fill="var(--ow-danger)" fontSize="12.5" fontWeight="700">1 Domain · 1 Company</text>
+          <text x="183" y="108" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">DNS + Auth + Storage + Moderation</text>
+          <text x="183" y="144" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">1 takedown / geoblock / ban</text>
+          <text x="183" y="164" textAnchor="middle" fill="var(--ow-danger)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">→ Entire archive goes dark</text>
+
+          {/* Arrow */}
+          <line x1="348" y1="107" x2="394" y2="107" stroke="var(--ow-primary)" strokeWidth="2" />
+          <polygon points="394,102 404,107 394,112" fill="var(--ow-primary)" />
+
+          {/* Right: NostrFace Unbundled Mesh */}
+          <rect x="410" y="24" width="386" height="166" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="603" y="48" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">NOSTRFACE MESH (ZERO KILL-SWITCH)</text>
+          <rect x="428" y="62" width="166" height="50" rx="5" fill="var(--ow-bg)" stroke="var(--ow-primary)" />
+          <text x="511" y="83" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">Nostr Relays</text>
+          <text x="511" y="100" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">Signed kind:2003</text>
+
+          <rect x="612" y="62" width="166" height="50" rx="5" fill="var(--ow-bg)" stroke="var(--ow-info)" />
+          <text x="695" y="83" textAnchor="middle" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">BitTorrent v1+v2</text>
+          <text x="695" y="100" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">Global peer swarms</text>
+
+          <rect x="428" y="124" width="166" height="50" rx="5" fill="var(--ow-bg)" stroke="var(--ow-warn)" />
+          <text x="511" y="145" textAnchor="middle" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">Nsite + Tor .onion</text>
+          <text x="511" y="162" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">Zero-DNS frontends</text>
+
+          <rect x="612" y="124" width="166" height="50" rx="5" fill="var(--ow-bg)" stroke="var(--ow-ok)" />
+          <text x="695" y="145" textAnchor="middle" fill="var(--ow-ok)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">SHA-256 + WoT</text>
+          <text x="695" y="162" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">Client-side verify</text>
+        </svg>
+      );
+
+    case "what-is-nostr":
+      return (
+        <svg viewBox="0 0 820 206" className="w-full h-auto block" role="img" aria-label="Nostr keypair, relays, and local verification diagram">
+          <rect x="1" y="1" width="818" height="204" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          <rect x="24" y="38" width="194" height="130" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="121" y="64" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">YOUR KEYPAIR</text>
+          <text x="121" y="92" textAnchor="middle" fill="var(--ow-ink)" fontSize="13.5" fontWeight="700">npub / nsec</text>
+          <text x="121" y="116" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">No signup · No email</text>
+          <text x="121" y="138" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Signs kind:2003 / 0 / 3</text>
+
+          <line x1="218" y1="103" x2="288" y2="103" stroke="var(--ow-primary)" strokeWidth="2" />
+          <polygon points="288,98 298,103 288,108" fill="var(--ow-primary)" />
+          <text x="255" y="90" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="9.5">Schnorr sig</text>
+
+          <rect x="300" y="28" width="218" height="150" rx="6" fill="var(--ow-panel)" stroke="var(--ow-info)" />
+          <text x="409" y="54" textAnchor="middle" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">OPEN RELAY POOL</text>
+          <rect x="320" y="68" width="178" height="24" rx="4" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+          <text x="409" y="84" textAnchor="middle" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="10">wss://relay.nostrface.co</text>
+          <rect x="320" y="98" width="178" height="24" rx="4" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+          <text x="409" y="114" textAnchor="middle" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="10">wss://relay2.nostrface.co</text>
+          <rect x="320" y="128" width="178" height="24" rx="4" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+          <text x="409" y="144" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">+ any community / .onion</text>
+
+          <line x1="518" y1="103" x2="588" y2="103" stroke="var(--ow-info)" strokeWidth="2" />
+          <polygon points="588,98 598,103 588,108" fill="var(--ow-info)" />
+
+          <rect x="600" y="34" width="196" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-warn)" />
+          <text x="698" y="60" textAnchor="middle" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">ANY CLIENT</text>
+          <text x="698" y="88" textAnchor="middle" fill="var(--ow-ink)" fontSize="13" fontWeight="700">Local Verification</text>
+          <text x="698" y="112" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Web · nf · nf-go · ROS</text>
+          <text x="698" y="134" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10">Checks sig + WoT + NIP-05</text>
+          <text x="698" y="154" textAnchor="middle" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="10">+ NIP-57 Lightning Zaps</text>
+        </svg>
+      );
+
+    case "what-is-nsite":
+      return (
+        <svg viewBox="0 0 820 206" className="w-full h-auto block" role="img" aria-label="Nsite and Blossom zero-DNS web hosting diagram">
+          <rect x="1" y="1" width="818" height="204" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          <rect x="24" y="44" width="184" height="118" rx="6" fill="var(--ow-panel)" stroke="var(--ow-edge-strong)" />
+          <text x="116" y="70" textAnchor="middle" fill="var(--ow-ink-faint)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">WEB APP BUILD</text>
+          <text x="116" y="98" textAnchor="middle" fill="var(--ow-ink)" fontSize="13.5" fontWeight="700">dist/ Static Files</text>
+          <text x="116" y="122" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">HTML · JS · CSS · Fonts</text>
+          <text x="116" y="144" textAnchor="middle" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10">Zero external CDNs</text>
+
+          <path d="M208 84 L280 58" fill="none" stroke="var(--ow-primary)" strokeWidth="1.8" />
+          <path d="M208 122 L280 148" fill="none" stroke="var(--ow-info)" strokeWidth="1.8" />
+
+          <rect x="282" y="24" width="234" height="68" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" />
+          <text x="399" y="50" textAnchor="middle" fill="var(--ow-primary)" fontSize="12.5" fontWeight="700">Blossom Blob Servers</text>
+          <text x="399" y="72" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Content-addressed by SHA-256</text>
+
+          <rect x="282" y="114" width="234" height="68" rx="6" fill="var(--ow-panel)" stroke="var(--ow-info)" />
+          <text x="399" y="140" textAnchor="middle" fill="var(--ow-info)" fontSize="12.5" fontWeight="700">Nostr Manifest (kind:34128)</text>
+          <text x="399" y="162" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Signed path → SHA-256 map</text>
+
+          <path d="M516 58 L586 96" fill="none" stroke="var(--ow-primary)" strokeWidth="1.8" />
+          <path d="M516 148 L586 110" fill="none" stroke="var(--ow-info)" strokeWidth="1.8" />
+
+          <rect x="588" y="34" width="208" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-warn)" strokeWidth="1.5" />
+          <text x="692" y="60" textAnchor="middle" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="10" fontWeight="700">ZERO-DNS ACCESS</text>
+          <text x="692" y="88" textAnchor="middle" fill="var(--ow-ink)" fontSize="13" fontWeight="700">nsyte run &lt;npub&gt;</text>
+          <text x="692" y="112" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">+ Public Nsite Gateways</text>
+          <text x="692" y="134" textAnchor="middle" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">+ Tor v3 .onion Mirror</text>
+          <text x="692" y="156" textAnchor="middle" fill="var(--ow-ok)" fontFamily="var(--font-mono)" fontSize="10">Tamper-proof UI forever</text>
+        </svg>
+      );
+
     case "quickstart":
       return (
         <svg viewBox="0 0 820 226" className="w-full h-auto block" role="img" aria-label="NostrFace CLI routing modes">

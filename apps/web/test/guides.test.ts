@@ -8,14 +8,18 @@ import {
   HERO_MISSION_GOALS,
 } from "../src/lib/guides";
 
-describe("Operator Field Manual (12 dossiers)", () => {
-  it("contains 12 unique dossiers with sequential DOC codes, valid categories, one-liners, and CTAs", () => {
+describe("Operator Field Manual (16 dossiers)", () => {
+  it("starts with fundamentals and contains 16 unique dossiers with sequential DOC codes", () => {
     const validCategories = new Set(
       GUIDE_CATEGORIES.filter((c) => c.id !== "all").map((c) => c.id),
     );
     const seenSlugs = new Set<string>();
     const seenCodes = new Set<string>();
-    expect(GUIDES.length).toBeGreaterThanOrEqual(12);
+    expect(GUIDES.length).toBeGreaterThanOrEqual(16);
+    expect(GUIDES[0].slug).toBe("what-are-open-weights");
+    expect(GUIDES[1].slug).toBe("why-decentralization");
+    expect(GUIDES[2].slug).toBe("what-is-nostr");
+    expect(GUIDES[3].slug).toBe("what-is-nsite");
 
     GUIDES.forEach((g, idx) => {
       const expectedCode = `DOC-${String(idx + 1).padStart(2, "0")}`;
@@ -47,7 +51,8 @@ describe("Operator Field Manual (12 dossiers)", () => {
   });
 
   it("finds dossiers case-insensitively, supports tor-opsec alias, and returns null for unknown slugs", () => {
-    expect(findGuide("quickstart")?.docCode).toBe("DOC-01");
+    expect(findGuide("what-are-open-weights")?.docCode).toBe("DOC-01");
+    expect(findGuide("quickstart")?.docCode).toBe("DOC-05");
     expect(findGuide("  QUICKSTART ")?.slug).toBe("quickstart");
     expect(findGuide("tor-opsec")?.slug).toBe("relay-mirror");
     expect(findGuide("non-existent-guide")).toBeNull();
