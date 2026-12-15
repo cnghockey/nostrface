@@ -305,10 +305,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
   };
 
   return (
-    <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-6 sm:py-8">
-      <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
-        {/* Left Sticky Rail (240px — Stitch Playbook Reader layout) */}
-        <aside className="w-full lg:w-[240px] shrink-0 lg:sticky lg:top-20 space-y-5">
+    <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        {/* Left Sticky Rail (260px — matches Hub & Search sidebar) */}
+        <aside className="w-full lg:w-[260px] shrink-0 lg:sticky lg:top-20 space-y-5">
           <Link
             to="/guides"
             className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim hover:text-primary transition-colors"
@@ -409,7 +409,7 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
         </aside>
 
         {/* Right Main Reader Column */}
-        <article className="flex-1 min-w-0 max-w-[880px] w-full space-y-6">
+        <article className="flex-1 min-w-0 w-full space-y-6">
           {/* Dossier Header */}
           <Panel className="p-5 sm:p-6 space-y-4">
             <div className="inline-flex items-center gap-2 rounded border border-edge-strong bg-bg/90 px-2.5 py-1 font-mono text-[11px]">
@@ -646,7 +646,7 @@ function GuidesHubView() {
   }, [activeCat, query]);
 
   return (
-    <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
       {/* Top Split Mission Control Hero (Stitch Field Manual Hub) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Left: Mission Title & Goal Selector */}

@@ -322,7 +322,7 @@ export default function Profile() {
 
   if (resolvingHandle) {
     return (
-      <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-10">
+      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-10">
         <Panel className="p-6">
           <LoadingLine text={`resolving @nostrface.co NIP-05 handle "${id}"…`} />
         </Panel>
@@ -332,7 +332,7 @@ export default function Profile() {
 
   if (!pubkey || resolveError) {
     return (
-      <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-10 space-y-4">
+      <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-10 space-y-4">
         <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-2">
           <p>{resolveError ?? "Invalid publisher identifier."}</p>
           <p className="text-ink-faint">
@@ -357,7 +357,7 @@ export default function Profile() {
     profile?.website && /^https?:\/\//i.test(profile.website) ? profile.website : null;
 
   return (
-    <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
       {/* Publisher Header Card */}
       <Panel className="p-5 sm:p-6 space-y-5">
         <div className="flex items-start justify-between gap-4 flex-wrap">
