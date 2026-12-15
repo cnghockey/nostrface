@@ -595,22 +595,23 @@ function buildBotanicalForest(
       branchMatrices.push(mat4.clone());
       branchTreeIds.push(treeIdx);
 
-      // Attach lush painted botanical leaves near outer branches
-      if (level >= Math.max(1, maxLevels - 1)) {
-        terminalTips.push(end.clone());
+      // Attach lush painted botanical leaves across outer canopy boughs
+      const leafStartLevel = leafCount >= 6 ? Math.max(1, maxLevels - 2) : Math.max(1, maxLevels - 1);
+      if (level >= leafStartLevel) {
+        if (level >= Math.max(1, maxLevels - 1)) terminalTips.push(end.clone());
         const baseDensity =
           leafCount === 1
-            ? 4 + Math.floor(rand() * 2)
+            ? 5 + Math.floor(rand() * 3)
             : leafCount >= 8
-              ? 5 + Math.floor(rand() * 3)
-              : 4 + Math.floor(rand() * 2);
-        const leafSize = (leafCount === 1 ? 0.85 : 0.92) * Math.min(1.45, Math.max(0.65, treeScale));
+              ? 9 + Math.floor(rand() * 4)
+              : 7 + Math.floor(rand() * 3);
+        const leafSize = (leafCount === 1 ? 0.9 : 1.04) * Math.min(1.5, Math.max(0.68, treeScale));
         addFoliageLeaves(
           end,
           direction,
           leafSize,
           baseDensity,
-          0.85 * Math.min(1.4, treeScale),
+          0.95 * Math.min(1.45, treeScale),
           leafHue,
           leafLightness,
           topRadius,
@@ -1486,19 +1487,19 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         for (const pIdx of pt.nodeIndices) {
           const pn = data.nodes[pIdx];
           colorTmp.setHex(PANDORA_COLOR[pn.role]);
-          const strands = pt.leafCount >= 6 ? 3 : 2;
+          const strands = pt.leafCount >= 6 ? 5 : 3;
           for (let s = 0; s < strands; s++) {
             const ang = (s / strands) * Math.PI * 2 + tRand() * 1.2;
-            const ox = Math.cos(ang) * pn.radius * 0.55;
-            const oz = Math.sin(ang) * pn.radius * 0.55;
-            const drop = Math.min(pn.pos.y - 0.4, 1.15 + tRand() * 1.65);
-            if (drop < 0.4) continue;
+            const ox = Math.cos(ang) * pn.radius * 0.65;
+            const oz = Math.sin(ang) * pn.radius * 0.65;
+            const drop = Math.min(pn.pos.y - 0.35, 1.85 + tRand() * 2.1);
+            if (drop < 0.45) continue;
             const ph = tRand() * Math.PI * 2;
             // Top anchor (bright) -> Bottom tip (soft fade)
             tendrilPositions.push(pn.pos.x + ox, pn.pos.y, pn.pos.z + oz);
-            tendrilPositions.push(pn.pos.x + ox * 1.35, pn.pos.y - drop, pn.pos.z + oz * 1.35);
+            tendrilPositions.push(pn.pos.x + ox * 1.4, pn.pos.y - drop, pn.pos.z + oz * 1.4);
             tendrilColors.push(colorTmp.r, colorTmp.g, colorTmp.b, colorTmp.r, colorTmp.g, colorTmp.b);
-            tendrilAlphas.push(0.85, 0.02);
+            tendrilAlphas.push(0.9, 0.02);
             tendrilPhases.push(ph, ph);
           }
         }
@@ -1563,10 +1564,10 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
             void main() {
               float r = length(vUv - 0.5) * 2.0;
               if (r > 1.0) discard;
-              float ring = exp(-pow((r - 0.58) * 5.0, 2.0)) * 0.42;
-              float glow = pow(max(0.0, 1.0 - r), 2.2) * 0.35;
-              vec3 col = mix(vec3(0.18, 0.85, 0.95), vec3(0.55, 0.35, 1.0), r);
-              gl_FragColor = vec4(col, (ring + glow) * 0.85);
+              float moss = pow(max(0.0, 1.0 - r), 2.8) * 0.24;
+              float ring = exp(-pow((r - 0.62) * 7.0, 2.0)) * 0.11;
+              vec3 col = mix(vec3(0.08, 0.55, 0.62), vec3(0.32, 0.16, 0.68), r);
+              gl_FragColor = vec4(col, moss + ring);
             }
           `,
           transparent: true,
