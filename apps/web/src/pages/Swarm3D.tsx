@@ -30,6 +30,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  GitBranch,
   List,
   Pause,
   Play,
@@ -42,6 +43,7 @@ import {
 import { HEALTH_THRESHOLDS, type ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth, type ModelHealth } from "../lib/health";
+import { isLineageRelated } from "../lib/lineage";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { downloadCommandFor, humanSize, runCommandFor } from "../lib/format";
 import { Badge, Chip, LoadingLine } from "../components/ui";
@@ -355,6 +357,11 @@ export default function Swarm3D() {
   const selectedOrgSiblings = useMemo(() => {
     if (!selectedNode?.org) return 0;
     return nodes.filter((n) => n.org === selectedNode.org).length;
+  }, [nodes, selectedNode]);
+
+  const selectedLineageRelatives = useMemo(() => {
+    if (!selectedNode) return 0;
+    return nodes.filter((n) => isLineageRelated(selectedNode.m, n.m)).length;
   }, [nodes, selectedNode]);
 
   const flyToNode = useCallback((node: SwarmNode) => {
@@ -951,19 +958,34 @@ export default function Swarm3D() {
         pktAttr.needsUpdate = true;
       }
 
-      // Update dynamic org-family constellation arcs
+      // Update dynamic lineage-family + org constellation arcs
       const cAttr = constGeo.getAttribute("position") as THREE.BufferAttribute;
       let segCount = 0;
-      if (focusEntry && focusEntry.node.org) {
+      if (focusEntry) {
         const org = focusEntry.node.org;
         const p0 = focusEntry.group.position;
+        const connected = new Set<typeof focusEntry>();
+        // Prioritize cross-org model lineage relatives first (base/derivatives/quants)
         for (const e of entries) {
-          if (e === focusEntry || e.node.org !== org) continue;
+          if (e === focusEntry) continue;
+          if (!isLineageRelated(focusEntry.node.m, e.node.m)) continue;
           if (segCount >= MAX_CONSTELLATION_SEGS) break;
+          connected.add(e);
           const p1 = e.group.position;
           cAttr.setXYZ(segCount * 2, p0.x, p0.y, p0.z);
           cAttr.setXYZ(segCount * 2 + 1, p1.x, p1.y, p1.z);
           segCount++;
+        }
+        // Fill remaining budget with same-org constellation siblings
+        if (org) {
+          for (const e of entries) {
+            if (e === focusEntry || connected.has(e) || e.node.org !== org) continue;
+            if (segCount >= MAX_CONSTELLATION_SEGS) break;
+            const p1 = e.group.position;
+            cAttr.setXYZ(segCount * 2, p0.x, p0.y, p0.z);
+            cAttr.setXYZ(segCount * 2 + 1, p1.x, p1.y, p1.z);
+            segCount++;
+          }
         }
       }
       constGeo.setDrawRange(0, segCount * 2);
@@ -1301,9 +1323,19 @@ export default function Swarm3D() {
                 >
                   {BUCKET_LABEL[selectedNode.bucket]}
                 </Badge>
+                {selectedLineageRelatives > 0 && (
+                  <Link
+                    to={`/model/${selectedNode.m.infoHashHex}#lineage`}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] text-primary hover:underline"
+                    title="Open Model Lineage Graph"
+                  >
+                    <GitBranch className="w-2.5 h-2.5" aria-hidden="true" />
+                    {selectedLineageRelatives} lineage {selectedLineageRelatives === 1 ? "relative" : "relatives"}
+                  </Link>
+                )}
                 {selectedOrgSiblings > 1 && (
-                  <span className="font-mono text-[10px] text-primary">
-                    {selectedOrgSiblings} in {selectedNode.org} constellation
+                  <span className="font-mono text-[10px] text-ink-faint">
+                    {selectedOrgSiblings} in {selectedNode.org}
                   </span>
                 )}
               </div>

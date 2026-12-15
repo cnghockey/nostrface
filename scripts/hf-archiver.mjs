@@ -25,6 +25,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -76,12 +77,16 @@ const PUBLISH_RELAYS = (
   .map((s) => s.trim())
   .filter(Boolean);
 
-const FILE_CONCURRENCY = Math.max(1, Math.min(6, Number(process.env.ARCHIVER_CONCURRENCY || "3")));
-const RANGE_PREFETCH = Math.max(1, Math.min(8, Number(process.env.ARCHIVER_PREFETCH || "4")));
-const RANGE_CHUNK_BYTES = Math.max(1, Number(process.env.ARCHIVER_CHUNK_MB || "8")) * 1024 * 1024;
+const FILE_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.ARCHIVER_CONCURRENCY || "4")));
+const RANGE_PREFETCH = Math.max(1, Math.min(12, Number(process.env.ARCHIVER_PREFETCH || "6")));
+const RANGE_CHUNK_BYTES = Math.max(1, Number(process.env.ARCHIVER_CHUNK_MB || "16")) * 1024 * 1024;
+const HASH_WORKER_COUNT = Math.max(
+  0,
+  Math.min(8, Number(process.env.ARCHIVER_WORKERS || String(Math.min(4, os.cpus().length)))),
+);
 const FAST_LANE_MAX_BYTES = Number(
-  process.env.ARCHIVER_FAST_MAX_BYTES || String(20 * 1024 ** 3),
-); // 20 GiB
+  process.env.ARCHIVER_FAST_MAX_BYTES || String(125 * 1024 ** 3),
+); // 125 GiB (lets 50–110 GB models run in parallel alongside 480 GB heavy jobs)
 const ARCHIVER_SECRET = (process.env.ARCHIVER_SECRET || "").trim();
 
 const MAX_USER_REPO_BYTES = Number(process.env.ARCHIVER_MAX_BYTES || String(1024 ** 4)); // 1 TiB
@@ -925,6 +930,38 @@ function detectArchitecture(meta) {
   return undefined;
 }
 
+function detectBaseModel(meta, selfRepoId) {
+  const cleanSelf = String(selfRepoId || "").trim().toLowerCase();
+  const normalize = (raw) => {
+    const s = String(raw || "")
+      .trim()
+      .replace(/^https?:\/\/huggingface\.co\//i, "")
+      .replace(/^(?:base_model:)?(?:quantized:|finetune:|adapter:|merge:)?/i, "")
+      .replace(/\/+$/, "");
+    if (!s || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(s)) return null;
+    if (s.toLowerCase() === cleanSelf) return null;
+    return s;
+  };
+  const bm = meta?.cardData?.base_model;
+  if (typeof bm === "string") {
+    const hit = normalize(bm);
+    if (hit) return hit;
+  } else if (Array.isArray(bm)) {
+    for (const item of bm) {
+      const hit = normalize(item);
+      if (hit) return hit;
+    }
+  }
+  const tags = Array.isArray(meta?.tags) ? meta.tags : [];
+  for (const t of tags) {
+    if (typeof t === "string" && t.toLowerCase().startsWith("base_model:")) {
+      const hit = normalize(t);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Relay catalog lookup (in-memory 60s cached index -> O(1) instant dedup!)
 // ---------------------------------------------------------------------------
@@ -1020,8 +1057,104 @@ async function fetchRangeChunkWithRetries(url, start, end, maxRetries = 8) {
   throw lastErr;
 }
 
+// Multi-core worker_threads pool for >32 MiB files (saturates all vCPUs on Contabo)
+const WORKER_SCRIPT = path.join(__dirname, "hf-hash-worker.mjs");
+const hashWorkerPool = {
+  workers: [],
+  idle: [],
+  waiters: [],
+  nextTaskId: 1,
+};
+
+function acquireHashWorker() {
+  if (hashWorkerPool.idle.length > 0) {
+    return Promise.resolve(hashWorkerPool.idle.pop());
+  }
+  if (hashWorkerPool.workers.length < HASH_WORKER_COUNT && existsSync(WORKER_SCRIPT)) {
+    const w = new Worker(WORKER_SCRIPT, { execArgv: [] });
+    w.unref();
+    hashWorkerPool.workers.push(w);
+    return Promise.resolve(w);
+  }
+  return new Promise((resolve) => hashWorkerPool.waiters.push(resolve));
+}
+
+function releaseHashWorker(w, failed = false) {
+  if (failed) {
+    hashWorkerPool.workers = hashWorkerPool.workers.filter((x) => x !== w);
+    try {
+      void w.terminate();
+    } catch {
+      /* ignore */
+    }
+    if (hashWorkerPool.waiters.length > 0) {
+      const next = hashWorkerPool.waiters.shift();
+      void acquireHashWorker().then(next);
+    }
+    return;
+  }
+  if (hashWorkerPool.waiters.length > 0) {
+    hashWorkerPool.waiters.shift()(w);
+  } else {
+    hashWorkerPool.idle.push(w);
+  }
+}
+
+async function streamFileViaWorker(url, totalSize, expectedSha256, pieceLength, padLast, onBytes) {
+  const w = await acquireHashWorker();
+  const id = hashWorkerPool.nextTaskId++;
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      w.off("message", onMsg);
+      w.off("error", onErr);
+      w.off("exit", onExit);
+    };
+    const onMsg = (msg) => {
+      if (!msg || msg.id !== id) return;
+      if (msg.type === "progress") {
+        if (onBytes && msg.bytes > 0) onBytes(msg.bytes);
+      } else if (msg.type === "done") {
+        cleanup();
+        releaseHashWorker(w, false);
+        resolve(msg.result);
+      } else if (msg.type === "error") {
+        cleanup();
+        releaseHashWorker(w, false);
+        reject(new Error(msg.error || "worker hash error"));
+      }
+    };
+    const onErr = (err) => {
+      cleanup();
+      releaseHashWorker(w, true);
+      reject(err);
+    };
+    const onExit = (code) => {
+      cleanup();
+      releaseHashWorker(w, true);
+      reject(new Error(`hash worker exited unexpectedly (${code})`));
+    };
+    w.on("message", onMsg);
+    w.on("error", onErr);
+    w.on("exit", onExit);
+    w.postMessage({
+      id,
+      url,
+      totalSize,
+      expectedSha256,
+      pieceLength,
+      padLast,
+      chunkBytes: RANGE_CHUNK_BYTES,
+      prefetch: RANGE_PREFETCH,
+      headers: hfHeaders(),
+    });
+  });
+}
+
 async function streamFileZeroDisk(url, totalSize, expectedSha256, pieceLength, padLast, onBytes) {
   if (totalSize > 32 * 1024 * 1024) {
+    if (HASH_WORKER_COUNT > 0 && existsSync(WORKER_SCRIPT)) {
+      return streamFileViaWorker(url, totalSize, expectedSha256, pieceLength, padLast, onBytes);
+    }
     const totalChunks = Math.ceil(totalSize / RANGE_CHUNK_BYTES);
     async function* orderedChunks() {
       const inflight = new Map();
@@ -1367,6 +1500,7 @@ async function processJob(job, sk, lane) {
     architecture: detectArchitecture(meta),
     quantization: detectQuantization(modelId, files),
     params: detectParams(hfRepoId, meta),
+    baseModel: detectBaseModel(meta, modelId),
     formats: detectFormats(files.map((f) => f.path)),
     description:
       typeof meta?.cardData?.summary === "string" && meta.cardData.summary.trim()

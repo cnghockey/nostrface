@@ -56,6 +56,7 @@ interface HttpStatsArchive {
   architecture: string | null;
   quantization: string | null;
   params: string | null;
+  baseModel?: string | null;
   revision?: string | null;
   upstream?: string | null;
   pubkey?: string;
@@ -145,6 +146,7 @@ function summaryToParsedModel(a: HttpStatsArchive): ParsedModelEvent {
     ["type", a.type],
   ];
   if (a.infoHashV2) tags.push(["i", `btmh:1220${a.infoHashV2.toLowerCase()}`]);
+  if (a.baseModel) tags.push(["base_model", a.baseModel]);
   if (a.seeders > 0) tags.push(["seeders", String(a.seeders)]);
   if (a.leechers > 0) tags.push(["leechers", String(a.leechers)]);
   return {
@@ -171,6 +173,7 @@ function summaryToParsedModel(a: HttpStatsArchive): ParsedModelEvent {
     architecture: a.architecture || undefined,
     quantization: a.quantization || undefined,
     params: a.params || undefined,
+    baseModel: a.baseModel || undefined,
     files: a.hashesPublished
       ? [{ name: "manifest", size: a.totalSize, sha256: "verified" }]
       : [],

@@ -283,6 +283,7 @@ function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<stri
       architecture: m.architecture ?? null,
       quantization: m.quantization ?? null,
       params: m.params ?? null,
+      baseModel: m.baseModel ?? null,
       revision: m.revision ?? null,
       upstream: m.upstream ?? null,
       pubkey: m.event.pubkey,

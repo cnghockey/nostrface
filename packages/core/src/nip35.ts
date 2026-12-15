@@ -110,6 +110,8 @@ export interface ModelPublishInput {
   quantization?: string;
   /** parameter count label, e.g. "70B" */
   params?: string;
+  /** upstream base model id, e.g. "deepseek-ai/DeepSeek-V4.1-Flash-1214" */
+  baseModel?: string;
   files: ModelFile[];
   /** BEP-19 web seeds (`["webseed", url]`) */
   webSeeds?: string[];
@@ -164,6 +166,7 @@ export function buildModelTags(input: ModelPublishInput): string[][] {
   if (input.architecture) tags.push(["architecture", input.architecture]);
   if (input.quantization) tags.push(["quantization", input.quantization]);
   if (input.params) tags.push(["params", input.params]);
+  if (input.baseModel) tags.push(["base_model", input.baseModel]);
   for (const f of input.files) {
     const ft = ["file", f.name, String(f.size)];
     if (f.piecesRoot) {
@@ -234,6 +237,8 @@ export interface ParsedModelEvent {
   architecture?: string;
   quantization?: string;
   params?: string;
+  /** base model lineage from `["base_model", "<org/repo>"]` */
+  baseModel?: string;
   files: ParsedModelFile[];
   /** every web seed URL (flat and BEP-19), in tag order */
   webSeeds: string[];
@@ -380,6 +385,7 @@ export function parseModelEvent(
     architecture: first("architecture"),
     quantization: first("quantization"),
     params: first("params"),
+    baseModel: first("base_model"),
     files,
     webSeeds: webSeedEntries.map((w) => w.url),
     webSeedEntries,

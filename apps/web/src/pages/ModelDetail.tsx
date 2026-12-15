@@ -4,7 +4,7 @@
  * CLI download/seed + MAGNET/SEED/ZAP action bar, 2-col Swarm Health & Hybrid Torrent cards,
  * accessible tabs (Files | Comments | Seeding | Reports & Event), plus README + comments.
  */
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Activity,
@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Flag,
+  GitBranch,
   Magnet,
   Network,
   Radio,
@@ -79,8 +80,10 @@ import {
   resolvePreviewUrl,
 } from "../components/FilePreview";
 import ArchivePendingCard from "../components/ArchivePendingCard";
+import ModelLineageGraph from "../components/ModelLineageGraph";
 import { useZap, ZapButton } from "../components/ZapButton";
 import { resolveHealth } from "../lib/health";
+import { buildModelLineage } from "../lib/lineage";
 import { displayWebSeedsFor } from "../lib/webseed";
 import {
   downloadCommandFor,
@@ -92,13 +95,14 @@ import {
   truncHex,
 } from "../lib/format";
 
-type DetailTab = "card" | "files" | "slices" | "comments" | "seeding" | "reports";
+type DetailTab = "card" | "files" | "lineage" | "slices" | "comments" | "seeding" | "reports";
 type DownloadTab = "cli" | "bittorrent" | "webseeds";
 
-const DETAIL_TABS = new Set<DetailTab>(["card", "files", "slices", "comments", "seeding", "reports"]);
+const DETAIL_TABS = new Set<DetailTab>(["card", "files", "lineage", "slices", "comments", "seeding", "reports"]);
 function detailTabFromHash(hash: string): DetailTab {
   const clean = hash.replace(/^#/, "").trim().toLowerCase();
   if (clean === "overview") return "card";
+  if (clean === "graph" || clean === "family") return "lineage";
   if (clean === "swarm") return "slices";
   if (DETAIL_TABS.has(clean as DetailTab)) return clean as DetailTab;
   return "card";
@@ -210,6 +214,11 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const { statuses } = useSeedingStatus(resolved?.infoHashHex ?? "");
   const { index: healthIndex } = useSwarmHealth();
   const cachedPublisherProfile = useProfile(resolved?.event.pubkey);
+
+  const lineage = useMemo(() => {
+    if (!resolved) return null;
+    return buildModelLineage(resolved, catalog.byModelId.values());
+  }, [resolved, catalog]);
 
   const [lightning, setLightning] = useState<PublisherLightning | null>(null);
   useEffect(() => {
@@ -541,6 +550,17 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
             </a>
           )}
+          {lineage && (lineage.totalNodes >= 2 || lineage.externalBaseModel) && (
+            <button
+              type="button"
+              onClick={() => setTab("lineage")}
+              className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary-tint px-2 py-0.5 font-mono text-[10px] font-medium text-primary hover:border-primary transition-colors cursor-pointer"
+              title="View Model Lineage Graph"
+            >
+              <GitBranch className="w-2.5 h-2.5" aria-hidden="true" />
+              lineage: {lineage.totalMatched}
+            </button>
+          )}
         </div>
       </Panel>
 
@@ -841,6 +861,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             options={[
               { value: "card", label: "Model Card" },
               { value: "files", label: `Files (${m.files.length})` },
+              {
+                value: "lineage",
+                label:
+                  lineage && lineage.totalMatched > 1
+                    ? `Lineage (${lineage.totalMatched})`
+                    : "Lineage",
+              },
               { value: "slices", label: `Swarm & Slices (${slices.length})` },
               { value: "comments", label: `Comments (${comments.length})` },
               { value: "seeding", label: `Seeding (${statuses.length})` },
@@ -860,6 +887,12 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   setTab("files");
                 }}
               />
+            </div>
+          )}
+
+          {tab === "lineage" && lineage && (
+            <div role="tabpanel">
+              <ModelLineageGraph lineage={lineage} healthIndex={healthIndex} />
             </div>
           )}
 

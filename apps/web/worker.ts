@@ -47,6 +47,7 @@ interface ArchiveSummary {
   architecture: string | null;
   quantization: string | null;
   params: string | null;
+  baseModel?: string | null;
   revision?: string | null;
   upstream?: string | null;
   pubkey?: string;
@@ -521,6 +522,152 @@ function buildLlmsTxt(stats: RelayStats | null): string {
   return lines.join("\n") + "\n";
 }
 
+function xmlEscape(s: string): string {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function magnetForSummary(a: ArchiveSummary): string {
+  const parts = [`xt=urn:btih:${encodeURIComponent(a.infoHashHex.toLowerCase())}`];
+  if (a.infoHashV2 && /^[0-9a-f]{64}$/i.test(a.infoHashV2)) {
+    parts.push(`xt=urn:btmh:1220${encodeURIComponent(a.infoHashV2.toLowerCase())}`);
+  }
+  parts.push(`dn=${encodeURIComponent(a.modelId || a.title)}`);
+  if (a.totalSize > 0) parts.push(`xl=${a.totalSize}`);
+  parts.push("tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce");
+  parts.push("tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce");
+  return `magnet:?${parts.join("&")}`;
+}
+
+function buildRssFeedXml(stats: RelayStats | null, params: URLSearchParams): string {
+  const typeFilter = (params.get("type") || "").toLowerCase();
+  const endangeredOnly = params.get("endangered") === "1" || params.get("endangered") === "true";
+  const limit = Math.max(1, Math.min(200, Number(params.get("limit") || "50") || 50));
+  let items = [...(stats?.archives ?? [])];
+  if (typeFilter === "model" || typeFilter === "dataset") {
+    items = items.filter((a) => a.type === typeFilter);
+  }
+  if (endangeredOnly) {
+    items = items.filter((a) => a.seeders < 3);
+  }
+  items.sort((a, b) => b.createdAt - a.createdAt);
+  items = items.slice(0, limit);
+
+  const xmlItems = items
+    .map((a) => {
+      const magnet = magnetForSummary(a);
+      const link = `https://nostrface.co/model/${encodeURIComponent(a.infoHashHex)}`;
+      const pubDate = new Date((a.createdAt || Math.floor(Date.now() / 1000)) * 1000).toUTCString();
+      const desc = `${a.modelId} (${a.type}, ${humanSize(a.totalSize)}, ${a.filesCount} files, ${a.seeders} seeders)`;
+      return `  <item>
+    <title>${xmlEscape(a.modelId || a.title)}</title>
+    <link>${xmlEscape(link)}</link>
+    <guid isPermaLink="false">${xmlEscape(a.infoHashHex.toLowerCase())}</guid>
+    <pubDate>${xmlEscape(pubDate)}</pubDate>
+    <description>${xmlEscape(desc)}</description>
+    <enclosure url="${xmlEscape(magnet)}" length="${Math.max(0, a.totalSize)}" type="application/x-bittorrent" />
+  </item>`;
+    })
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>NostrFace Open-Weight AI Archives</title>
+  <link>https://nostrface.co/</link>
+  <description>Censorship-resistant open-weight AI models and datasets indexed on Nostr NIP-35 (kind:2003) and distributed via BEP-52 hybrid BitTorrent.</description>
+  <atom:link href="https://nostrface.co/feed.xml" rel="self" type="application/rss+xml" />
+${xmlItems}
+</channel>
+</rss>
+`;
+}
+
+function buildTorznabXml(stats: RelayStats | null, params: URLSearchParams): string {
+  const t = (params.get("t") || "caps").toLowerCase();
+  if (t === "caps") {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<caps>
+  <server version="1.0" title="NostrFace" strapline="Uncensorable Open-Weight AI Archive (Nostr NIP-35 + BEP-52)" url="https://nostrface.co/" />
+  <limits max="200" default="50" />
+  <registration available="no" open="no" />
+  <searching>
+    <search available="yes" supportedParams="q" />
+    <tv-search available="no" supportedParams="" />
+    <movie-search available="no" supportedParams="" />
+  </searching>
+  <categories>
+    <category id="8000" name="Other">
+      <subcat id="8010" name="AI Models" />
+      <subcat id="8020" name="AI Datasets" />
+    </category>
+  </categories>
+</caps>
+`;
+  }
+  const q = (params.get("q") || "").trim().toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  const limit = Math.max(1, Math.min(200, Number(params.get("limit") || "50") || 50));
+  const offset = Math.max(0, Number(params.get("offset") || "0") || 0);
+  const cat = (params.get("cat") || "").trim();
+
+  let items = [...(stats?.archives ?? [])];
+  if (cat === "8010") items = items.filter((a) => a.type === "model");
+  else if (cat === "8020") items = items.filter((a) => a.type === "dataset");
+  if (tokens.length > 0) {
+    items = items.filter((a) => {
+      const hay = `${a.modelId} ${a.title} ${a.type} ${a.formats.join(" ")} ${a.quantization ?? ""} ${a.infoHashHex}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
+  }
+  items.sort((a, b) => b.seeders - a.seeders || b.createdAt - a.createdAt);
+  const total = items.length;
+  const page = items.slice(offset, offset + limit);
+
+  const xmlItems = page
+    .map((a) => {
+      const magnet = magnetForSummary(a);
+      const link = `https://nostrface.co/model/${encodeURIComponent(a.infoHashHex)}`;
+      const pubDate = new Date((a.createdAt || Math.floor(Date.now() / 1000)) * 1000).toUTCString();
+      const subcat = a.type === "dataset" ? "8020" : "8010";
+      return `    <item>
+      <title>${xmlEscape(a.modelId || a.title)}</title>
+      <guid isPermaLink="true">${xmlEscape(link)}</guid>
+      <link>${xmlEscape(magnet)}</link>
+      <comments>${xmlEscape(link)}</comments>
+      <pubDate>${xmlEscape(pubDate)}</pubDate>
+      <size>${Math.max(0, a.totalSize)}</size>
+      <enclosure url="${xmlEscape(magnet)}" length="${Math.max(0, a.totalSize)}" type="application/x-bittorrent" />
+      <torznab:attr name="category" value="8000" />
+      <torznab:attr name="category" value="${subcat}" />
+      <torznab:attr name="size" value="${Math.max(0, a.totalSize)}" />
+      <torznab:attr name="infohash" value="${xmlEscape(a.infoHashHex.toLowerCase())}" />
+      <torznab:attr name="magneturl" value="${xmlEscape(magnet)}" />
+      <torznab:attr name="seeders" value="${Math.max(0, a.seeders)}" />
+      <torznab:attr name="peers" value="${Math.max(0, a.seeders + a.leechers)}" />
+      <torznab:attr name="downloadvolumefactor" value="0" />
+      <torznab:attr name="uploadvolumefactor" value="1" />
+    </item>`;
+    })
+    .join("\n");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:torznab="http://torznab.com/schemas/2015/feed">
+  <channel>
+    <title>NostrFace Torznab</title>
+    <link>https://nostrface.co/</link>
+    <description>NostrFace decentralized open-weight AI Torznab feed</description>
+    <torznab:response offset="${offset}" total="${total}" />
+${xmlItems}
+  </channel>
+</rss>
+`;
+}
+
 function buildSitemapXml(stats: RelayStats | null): string {
   const staticPaths = ["/", "/discover", "/search", "/swarm", "/swarm/3d", "/cli", "/donate", "/privacy", "/terms"];
   const urls: string[] = staticPaths.map(
@@ -734,6 +881,28 @@ export default {
         headers: {
           "Content-Type": "application/xml; charset=utf-8",
           "Cache-Control": "public, max-age=300",
+        },
+      });
+    }
+
+    if (pathname === "/feed.xml") {
+      const stats = await fetchRelayJson<RelayStats>("/stats.json", 120, ctx);
+      return new Response(buildRssFeedXml(stats, url.searchParams), {
+        headers: {
+          "Content-Type": "application/rss+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=120, stale-while-revalidate=600",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
+    if (pathname === "/api/torznab") {
+      const stats = await fetchRelayJson<RelayStats>("/stats.json", 120, ctx);
+      return new Response(buildTorznabXml(stats, url.searchParams), {
+        headers: {
+          "Content-Type": "application/xml; charset=utf-8",
+          "Cache-Control": "public, max-age=120, stale-while-revalidate=600",
+          "Access-Control-Allow-Origin": "*",
         },
       });
     }

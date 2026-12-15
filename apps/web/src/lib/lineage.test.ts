@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import type { ParsedModelEvent } from "@nostrface/core";
+import {
+  buildModelLineage,
+  classifyLineageRole,
+  extractFamilyStem,
+  isLineageRelated,
+} from "./lineage";
+
+function mockModel(
+  modelId: string,
+  hashChar: string,
+  extra: Partial<ParsedModelEvent> = {},
+): ParsedModelEvent {
+  const hash = hashChar.repeat(40);
+  return {
+    event: {
+      id: `evt-${hashChar}`,
+      pubkey: "a".repeat(64),
+      created_at: 1700000000,
+      kind: 2003,
+      tags: [["d", modelId], ["x", hash]],
+      content: "",
+      sig: "",
+    },
+    title: modelId,
+    modelId,
+    infoHashHex: hash,
+    type: "model",
+    formats: ["safetensors"],
+    totalSize: 100_000_000_000,
+    trackers: [],
+    files: [],
+    webSeeds: [],
+    webSeedEntries: [],
+    ipfsCids: [],
+    categories: [],
+    description: "",
+    ...extra,
+  };
+}
+
+describe("lineage family stem & classification", () => {
+  it("extracts consistent stems across DeepSeek-V4.1 variants", () => {
+    expect(extractFamilyStem("deepseek-ai/DeepSeek-V4.1-Flash-1214")).toBe(
+      "deepseek-v4.1-flash-1214",
+    );
+    expect(
+      extractFamilyStem("OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored"),
+    ).toBe("deepseek-v4.1-flash-1214");
+    expect(
+      extractFamilyStem("t6833vu4/DeepSeek-V4.1-Flash-1214-Uncensored"),
+    ).toBe("deepseek-v4.1-flash-1214");
+  });
+
+  it("extracts consistent stems across Qwen4-35B-A3B variants and subsets", () => {
+    expect(extractFamilyStem("Qwen/Qwen4-35B-A3B")).toBe("qwen4-35b-a3b");
+    expect(extractFamilyStem("RadixArk/Qwen4-35B-A3B-NVFP4")).toBe("qwen4-35b-a3b");
+    expect(extractFamilyStem("ALDRISE/Qwen4-35B-A3B-ALDRISE-SM121")).toBe("qwen4-35b-a3b");
+    expect(
+      extractFamilyStem("huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF--unsloth-UD-Q8_K_XL"),
+    ).toBe("qwen4-35b-a3b");
+    expect(extractFamilyStem("ukisai/Swift-Qwen4-35B-A3B")).toBe("qwen4-35b-a3b");
+  });
+
+  it("builds a 3-tier lineage graph with base, derivatives, and quants", () => {
+    const base = mockModel("Qwen/Qwen4-35B-A3B", "1", { totalSize: 106e9 });
+    const swift = mockModel("ukisai/Swift-Qwen4-35B-A3B", "2", {
+      baseModel: "Qwen/Qwen4-35B-A3B",
+      totalSize: 106e9,
+    });
+    const nvfp4 = mockModel("RadixArk/Qwen4-35B-A3B-NVFP4", "3", {
+      quantization: "NVFP4",
+      totalSize: 47e9,
+    });
+    const gguf = mockModel(
+      "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF--unsloth-UD-Q8_K_XL",
+      "4",
+      { formats: ["gguf"], totalSize: 58e9 },
+    );
+    const unrelated = mockModel("deepseek-ai/DeepSeek-V4.1-Flash-1214", "9", {
+      totalSize: 475e9,
+    });
+
+    const lineage = buildModelLineage(base, [base, swift, nvfp4, gguf, unrelated]);
+    expect(lineage.totalNodes).toBe(4);
+    expect(lineage.base.map((n) => n.model.modelId)).toEqual(["Qwen/Qwen4-35B-A3B"]);
+    expect(lineage.derivatives.map((n) => n.model.modelId)).toEqual([
+      "ukisai/Swift-Qwen4-35B-A3B",
+    ]);
+    expect(lineage.derivatives[0].reasons).toContain("base_model");
+    expect(lineage.quants.map((n) => n.model.modelId).sort()).toEqual([
+      "RadixArk/Qwen4-35B-A3B-NVFP4",
+      "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF--unsloth-UD-Q8_K_XL",
+    ]);
+    expect(isLineageRelated(base, gguf)).toBe(true);
+    expect(isLineageRelated(base, unrelated)).toBe(false);
+  });
+
+  it("links models sharing >=10 MiB cryptographic weight SHA-256 hashes", () => {
+    const sharedHash = "f".repeat(64);
+    const a = mockModel("orgA/CustomBase-70B", "a", {
+      files: [{ name: "model-00001.safetensors", size: 4_000_000_000, sha256: sharedHash }],
+    });
+    const b = mockModel("orgB/TotallyDifferentName-v2", "b", {
+      files: [{ name: "model-00001.safetensors", size: 4_000_000_000, sha256: sharedHash }],
+    });
+
+    const lineage = buildModelLineage(a, [a, b]);
+    expect(lineage.totalNodes).toBe(2);
+    const found = [...lineage.base, ...lineage.derivatives, ...lineage.quants].find(
+      (n) => n.model.modelId === "orgB/TotallyDifferentName-v2",
+    );
+    expect(found?.reasons).toContain("shared_weights");
+    expect(found?.sharedWeightFiles).toBe(1);
+  });
+
+  it("surfaces unarchived external baseModel when declared via NIP-35 tag", () => {
+    const child = mockModel("OpenUncensored/DeepSeek-V4.1-Flash-1214-Uncensored", "c", {
+      baseModel: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    });
+    const lineage = buildModelLineage(child, [child]);
+    expect(lineage.externalBaseModel).toBe("deepseek-ai/DeepSeek-V4.1-Flash-1214");
+    expect(classifyLineageRole(child, false)).toBe("derivative");
+  });
+});
