@@ -933,6 +933,121 @@ function handleBep19WebSeed(request: Request, pathname: string): Response | null
   });
 }
 
+function escapeBadgeXml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildReadmeBadgeSvg(rightLabel: string, rightBg: string, titleText: string): string {
+  const leftLabel = "NostrFace";
+  const leftWidth = 86;
+  const charPx = 6.6;
+  const rightWidth = Math.max(68, Math.round(rightLabel.length * charPx + 18));
+  const totalWidth = leftWidth + rightWidth;
+  const rightCenterX = leftWidth + rightWidth / 2;
+  const safeRight = escapeBadgeXml(rightLabel);
+  const safeTitle = escapeBadgeXml(titleText);
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="20" role="img" aria-label="${safeTitle}">
+  <title>${safeTitle}</title>
+  <linearGradient id="nf-s" x2="0" y2="100%">
+    <stop offset="0" stop-color="#fff" stop-opacity=".08"/>
+    <stop offset="1" stop-opacity=".14"/>
+  </linearGradient>
+  <clipPath id="nf-r"><rect width="${totalWidth}" height="20" rx="3" fill="#fff"/></clipPath>
+  <g clip-path="url(#nf-r)">
+    <rect width="${leftWidth}" height="20" fill="#0d1114"/>
+    <rect x="${leftWidth}" width="${rightWidth}" height="20" fill="${rightBg}"/>
+    <rect width="${totalWidth}" height="20" fill="url(#nf-s)"/>
+  </g>
+  <g transform="translate(6,3)">
+    <rect width="14" height="14" rx="2.5" fill="#39ff88"/>
+    <rect x="2" y="2" width="10" height="10" rx="1.2" fill="#0d1114"/>
+    <rect x="4" y="4.5" width="2" height="2" fill="#39ff88"/>
+    <rect x="8" y="4.5" width="2" height="2" fill="#39ff88"/>
+    <rect x="4.5" y="9" width="5" height="1.3" fill="#39ff88"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
+    <text x="53" y="14.5" fill="#e6ede8" font-weight="600">${leftLabel}</text>
+    <text x="${rightCenterX}" y="14.5" fill="#ffffff" font-weight="600">${safeRight}</text>
+  </g>
+</svg>`;
+}
+
+async function handleReadmeBadge(
+  pathname: string,
+  ctx: ExecutionCtx,
+): Promise<Response | null> {
+  if (!pathname.startsWith("/badge/") || !pathname.endsWith(".svg")) return null;
+  const raw = pathname.slice("/badge/".length, -".svg".length);
+  const segs = raw.split("/").filter(Boolean).map((s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  });
+  if (segs.length === 0 || segs.length > 3) return null;
+
+  const stats = await fetchRelayJson<RelayStats>("/stats.json", 120, ctx);
+  let match: ArchiveSummary | undefined;
+
+  if (segs.length === 1 && /^[0-9a-f]{40,64}$/i.test(segs[0])) {
+    const h = segs[0].toLowerCase();
+    match = stats?.archives.find(
+      (a) => a.infoHashHex.toLowerCase() === h || a.infoHashV2?.toLowerCase() === h,
+    );
+  } else {
+    let targetType: "model" | "dataset" | null = null;
+    let idPair: string | null = null;
+    if (segs.length === 3 && /^(models?|datasets?)$/i.test(segs[0])) {
+      targetType = segs[0].toLowerCase().startsWith("dataset") ? "dataset" : "model";
+      idPair = `${segs[1]}/${segs[2]}`.toLowerCase();
+    } else if (segs.length === 2) {
+      idPair = `${segs[0]}/${segs[1]}`.toLowerCase();
+    }
+    if (idPair && stats) {
+      const candidates = stats.archives.filter(
+        (a) =>
+          a.modelId.toLowerCase() === idPair &&
+          (!targetType || a.type === targetType),
+      );
+      candidates.sort((a, b) => b.seeders - a.seeders || b.createdAt - a.createdAt);
+      match = candidates[0];
+    }
+  }
+
+  let rightLabel = "not archived";
+  let rightBg = "#4b5563";
+  let titleText = "NostrFace: not archived";
+
+  if (match) {
+    if (match.seeders > 0) {
+      const sWord = match.seeders === 1 ? "seeder" : "seeders";
+      rightLabel = `archived · ${match.seeders} ${sWord}`;
+      rightBg = match.seeders >= 10 ? "#087a3e" : "#0e7490";
+    } else {
+      rightLabel = `archived · ${humanSize(match.totalSize)}`;
+      rightBg = "#087a3e";
+    }
+    titleText = `NostrFace: ${match.modelId} (${rightLabel})`;
+  }
+
+  return new Response(buildReadmeBadgeSvg(rightLabel, rightBg, titleText), {
+    status: 200,
+    headers: {
+      "Content-Type": "image/svg+xml; charset=utf-8",
+      "Cache-Control": "public, max-age=300, stale-while-revalidate=600",
+      "Access-Control-Allow-Origin": "*",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionCtx): Promise<Response> {
     const url = new URL(request.url);
@@ -958,6 +1073,10 @@ export default {
     // Stateless BEP-19 WebSeed adapter (/ws/<model|dataset>/<org>/<repo>/<rev>/<torrent>/<path>)
     const wsRes = handleBep19WebSeed(request, pathname);
     if (wsRes) return wsRes;
+
+    // Live README SVG Badge (/badge/<infohash>.svg or /badge/<org>/<repo>.svg)
+    const badgeRes = await handleReadmeBadge(pathname, ctx);
+    if (badgeRes) return badgeRes;
 
     if (pathname === "/llms.txt") {
       const stats = await fetchRelayJson<RelayStats>("/stats.json", 120, ctx);
@@ -1279,6 +1398,7 @@ export default {
     const cleanPath = pathname.replace(/\/+$/, "") || "/";
     const RESERVED_FIRST_SEGS = new Set([
       "api",
+      "badge",
       "og",
       "ws",
       "model",

@@ -17,6 +17,7 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  ShieldAlert,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -1072,15 +1073,108 @@ function ShaBadge({ state }: { state: PreviewState }) {
   return <Badge tone="info">Unpinned</Badge>;
 }
 
-/** Inline SHA-256 verified code/config file viewer for the Files tab. */
+export interface PythonAuditFinding {
+  line: number;
+  severity: "high" | "medium" | "low";
+  rule: string;
+  label: string;
+  snippet: string;
+}
+
+const PY_AUDIT_RULES: {
+  rule: string;
+  severity: "high" | "medium" | "low";
+  label: string;
+  re: RegExp;
+  allow?: RegExp;
+}[] = [
+  {
+    rule: "process-exec",
+    severity: "high",
+    label: "Shell / process execution",
+    re: /\b(?:subprocess\.(?:run|Popen|call|check_call|check_output)|os\.(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?)|pty\.spawn)\s*\(/,
+  },
+  {
+    rule: "dynamic-exec",
+    severity: "high",
+    label: "Dynamic eval / exec",
+    re: /(?:^|[^.\w])(?:eval|exec|__import__)\s*\(/,
+  },
+  {
+    rule: "unsafe-deserialize",
+    severity: "high",
+    label: "Unsafe pickle / torch.load",
+    re: /\b(?:pickle\.loads?|cPickle\.loads?|marshal\.loads?|dill\.loads?|cloudpickle\.loads?|torch\.load|yaml\.load)\s*\(/,
+    allow: /(?:weights_only\s*=\s*True|Loader\s*=\s*(?:yaml\.)?SafeLoader|yaml\.safe_load)/,
+  },
+  {
+    rule: "network-io",
+    severity: "medium",
+    label: "Network / HTTP call",
+    re: /\b(?:urllib\.request|requests\.(?:get|post|put|delete|head|request|Session)|http\.client|socket\.(?:socket|create_connection)|httpx\.|aiohttp\.|ftplib\.|smtplib\.)/,
+  },
+  {
+    rule: "destructive-fs",
+    severity: "medium",
+    label: "Destructive FS / sensitive path",
+    re: /\bshutil\.rmtree\s*\(|(?:\/etc\/passwd|~\/\.ssh|\/root\/\.ssh|\.aws\/credentials)/,
+  },
+  {
+    rule: "env-access",
+    severity: "low",
+    label: "Environment variable read",
+    re: /\bos\.(?:environ|getenv)\b/,
+  },
+];
+
+/**
+ * Lightweight static red-flag scanner for Hugging Face `--trust-remote-code` Python files.
+ * Skips pure `#` comment lines and deduplicates by (line, rule).
+ */
+export function auditPythonSource(code: string): PythonAuditFinding[] {
+  const findings: PythonAuditFinding[] = [];
+  const rawLines = code.split("\n");
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    // Strip inline trailing comment outside quotes (best-effort)
+    const codePart = trimmed.replace(/\s+#.*$/, "");
+    for (const r of PY_AUDIT_RULES) {
+      if (r.re.test(codePart) && (!r.allow || !r.allow.test(codePart))) {
+        findings.push({
+          line: i + 1,
+          severity: r.severity,
+          rule: r.rule,
+          label: r.label,
+          snippet: trimmed.slice(0, 90),
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+/** Return previewable `.py` files from a model manifest (sorted alphabetically). */
+export function findPreviewablePythonFiles(
+  files: { name: string; size: number; sha256?: string }[],
+): { name: string; size: number; sha256?: string }[] {
+  return files
+    .filter((f) => f.name.toLowerCase().endsWith(".py") && isPreviewableFile(f.name, f.size))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Inline SHA-256 verified code/config file viewer for the Files tab (with .py Security Audit). */
 export function CodeFileViewer({
   model,
   file,
   onClose,
+  onSelectFile,
 }: {
   model: ParsedModelEvent;
   file: { name: string; size: number; sha256?: string };
   onClose: () => void;
+  onSelectFile?: (file: { name: string; size: number; sha256?: string }) => void;
 }) {
   const [state, setState] = useState<PreviewState>({ status: "loading" });
   const [prettyJson, setPrettyJson] = useState(true);
@@ -1088,8 +1182,10 @@ export function CodeFileViewer({
 
   const hfUrl = useMemo(() => resolvePreviewUrl(model, file.name), [model, file.name]);
   const isJson = file.name.toLowerCase().endsWith(".json");
+  const isPython = file.name.toLowerCase().endsWith(".py");
   const syntaxLang = useMemo(() => detectSyntaxLang(file.name), [file.name]);
   const langLabel = syntaxLangLabel(syntaxLang);
+  const pyFiles = useMemo(() => findPreviewablePythonFiles(model.files), [model.files]);
 
   useEffect(() => {
     if (!hfUrl) {
@@ -1123,6 +1219,27 @@ export function CodeFileViewer({
     () => lines.map((ln) => highlightLine(ln, syntaxLang)),
     [lines, syntaxLang],
   );
+  const pyFindings = useMemo(
+    () => (isPython && state.status === "ready" ? auditPythonSource(renderedText) : []),
+    [isPython, state.status, renderedText],
+  );
+  const findingsByLine = useMemo(() => {
+    const map = new Map<number, PythonAuditFinding[]>();
+    for (const f of pyFindings) {
+      const list = map.get(f.line) ?? [];
+      list.push(f);
+      map.set(f.line, list);
+    }
+    return map;
+  }, [pyFindings]);
+
+  const highCount = pyFindings.filter((f) => f.severity === "high").length;
+  const medCount = pyFindings.filter((f) => f.severity === "medium").length;
+
+  const jumpToLine = (lineNum: number) => {
+    const el = document.getElementById(`nf-code-line-${lineNum}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
 
   const copyText = async () => {
     try {
@@ -1183,6 +1300,31 @@ export function CodeFileViewer({
         </div>
       </div>
 
+      {isPython && pyFiles.length > 1 && onSelectFile && (
+        <div className="flex items-center gap-1.5 flex-wrap px-3.5 py-2 border-b border-edge bg-panel/70 font-mono text-[11px]">
+          <span className="text-[10px] uppercase tracking-widest text-ink-faint mr-1">
+            Python files ({pyFiles.length}):
+          </span>
+          {pyFiles.map((pf) => {
+            const active = pf.name === file.name;
+            return (
+              <button
+                key={pf.name}
+                type="button"
+                onClick={() => onSelectFile(pf)}
+                className={`rounded border px-2 py-0.5 transition-colors cursor-pointer ${
+                  active
+                    ? "border-primary bg-primary-tint text-primary font-semibold"
+                    : "border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-ink"
+                }`}
+              >
+                {pf.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {state.status === "loading" && (
         <div className="p-4">
           <LoadingLine text={`Fetching & SHA-256 verifying ${file.name}…`} />
@@ -1206,17 +1348,83 @@ export function CodeFileViewer({
               Warning: upstream bytes ({state.actualSha256?.slice(0, 12)}…) differ from the publisher&apos;s signed kind-2003 SHA-256 ({file.sha256?.slice(0, 12)}…).
             </div>
           )}
+          {isPython && (
+            <div
+              className={`px-3.5 py-2.5 border-b font-mono text-[11px] space-y-2 ${
+                highCount > 0
+                  ? "bg-danger-tint/60 border-danger/40 text-danger"
+                  : pyFindings.length > 0
+                    ? "bg-warn-tint/60 border-warn/40 text-warn"
+                    : "bg-ok-tint/50 border-ok/35 text-ok"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  {pyFindings.length === 0 ? (
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  {pyFindings.length === 0
+                    ? `Python Audit: 0 static red flags in ${file.name}`
+                    : `Python Audit: ${pyFindings.length} static finding${pyFindings.length === 1 ? "" : "s"} (${highCount} high · ${medCount} medium)`}
+                </span>
+                <span className="text-[10px] text-ink-dim">
+                  Static scan only — always inspect before using --trust-remote-code
+                </span>
+              </div>
+              {pyFindings.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {pyFindings.slice(0, 10).map((f, i) => (
+                    <button
+                      key={`${f.line}-${f.rule}-${i}`}
+                      type="button"
+                      onClick={() => jumpToLine(f.line)}
+                      className={`rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+                        f.severity === "high"
+                          ? "border-danger/50 bg-panel text-danger hover:bg-danger hover:text-on-primary"
+                          : "border-warn/50 bg-panel text-warn hover:bg-warn hover:text-on-primary"
+                      }`}
+                      title={`Line ${f.line}: ${f.snippet}`}
+                    >
+                      L{f.line} · {f.label}
+                    </button>
+                  ))}
+                  {pyFindings.length > 10 && (
+                    <span className="text-[10px] text-ink-dim">
+                      +{pyFindings.length - 10} more highlighted below
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="max-h-[460px] overflow-auto font-mono text-xs leading-relaxed">
             <table className="w-full border-collapse">
               <tbody>
-                {highlightedLines.map((nodes, idx) => (
-                  <tr key={idx} className="hover:bg-panel-elevated/40">
-                    <td className="select-none text-right pr-3 pl-3 py-0.5 text-ink-faint/60 border-r border-edge/50 align-top tabular-nums w-10">
-                      {idx + 1}
-                    </td>
-                    <td className="pl-3 pr-4 py-0.5 text-ink whitespace-pre">{nodes}</td>
-                  </tr>
-                ))}
+                {highlightedLines.map((nodes, idx) => {
+                  const lineFindings = findingsByLine.get(idx + 1);
+                  const rowTint = lineFindings
+                    ? lineFindings.some((f) => f.severity === "high")
+                      ? "bg-danger-tint/45"
+                      : "bg-warn-tint/45"
+                    : "hover:bg-panel-elevated/40";
+                  return (
+                    <tr key={idx} id={`nf-code-line-${idx + 1}`} className={rowTint}>
+                      <td className="select-none text-right pr-3 pl-3 py-0.5 text-ink-faint/60 border-r border-edge/50 align-top tabular-nums w-10">
+                        {idx + 1}
+                      </td>
+                      <td className="pl-3 pr-4 py-0.5 text-ink whitespace-pre">
+                        {nodes}
+                        {lineFindings && (
+                          <span className="ml-3 rounded border border-warn/40 bg-panel px-1.5 py-0.5 text-[10px] text-warn">
+                            {lineFindings.map((f) => f.label).join(" · ")}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

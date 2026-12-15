@@ -6,17 +6,23 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { nip19 } from "nostr-tools";
 import {
   Activity,
+  Award,
   Check,
+  Code2,
   Copy,
   Download,
   ExternalLink,
   Flag,
   GitBranch,
+  Link2,
   Magnet,
   Network,
   Radio,
+  RefreshCw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Terminal,
@@ -75,6 +81,7 @@ import { coolName } from "../lib/coolName";
 import {
   CodeFileViewer,
   ModelCardViewer,
+  findPreviewablePythonFiles,
   isOnionBrowser,
   isPreviewableFile,
   resolvePreviewUrl,
@@ -138,7 +145,22 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   );
   const [previewFile, setPreviewFile] = useState<{ name: string; size: number; sha256?: string } | null>(null);
   const [expandedSliceId, setExpandedSliceId] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [badgeOpen, setBadgeOpen] = useState(false);
+  const [hfCheck, setHfCheck] = useState<
+    | { status: "idle" }
+    | { status: "checking" }
+    | { status: "up-to-date"; sha: string }
+    | { status: "update-available"; sha: string; lastModified?: string }
+    | { status: "rescued"; code: number }
+    | { status: "error"; message: string }
+  >({ status: "idle" });
   const previewAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setHfCheck({ status: "idle" });
+    setShareOpen(false);
+  }, [routeKey]);
 
   useEffect(() => {
     if (!previewFile || tab !== "files") return;
@@ -219,6 +241,36 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     if (!resolved) return null;
     return buildModelLineage(resolved, catalog.byModelId.values());
   }, [resolved, catalog]);
+
+  const pyFiles = useMemo(
+    () => (resolved ? findPreviewablePythonFiles(resolved.files) : []),
+    [resolved],
+  );
+
+  const neventStr = useMemo(() => {
+    if (!resolved) return "";
+    try {
+      return nip19.neventEncode({
+        id: resolved.event.id,
+        author: resolved.event.pubkey,
+        relays: ["wss://relay.nostrface.co", "wss://relay2.nostrface.co"],
+      });
+    } catch {
+      return resolved.event.id;
+    }
+  }, [resolved]);
+
+  const variantSiblings = useMemo(() => {
+    if (!lineage || lineage.totalNodes < 2) return [];
+    const seen = new Set<string>();
+    const all = [...lineage.base, ...lineage.derivatives, ...lineage.quants];
+    return all.filter((n) => {
+      const k = n.model.infoHashHex.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [lineage]);
 
   const [lightning, setLightning] = useState<PublisherLightning | null>(null);
   useEffect(() => {
@@ -369,6 +421,56 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     ? m.modelId.split("/", 2)
     : ["", m.modelId];
 
+  const hasHfRepoId = Boolean(orgPart && namePart && !orgPart.includes(" ") && !namePart.includes(" "));
+  const canonicalUrl = hasHfRepoId
+    ? `https://nostrface.co/${m.type === "dataset" ? "datasets/" : ""}${orgPart}/${namePart}`
+    : `https://nostrface.co/model/${m.infoHashHex.toLowerCase()}`;
+  const badgePath = hasHfRepoId
+    ? `/badge/${m.type === "dataset" ? "datasets" : "models"}/${encodeURIComponent(orgPart)}/${encodeURIComponent(namePart)}.svg`
+    : `/badge/${encodeURIComponent(m.infoHashHex.toLowerCase())}.svg`;
+  const badgeFullUrl = `https://nostrface.co${badgePath}`;
+  const badgeMarkdown = `[![Archived on NostrFace](${badgeFullUrl})](${canonicalUrl})`;
+  const badgeHtml = `<a href="${canonicalUrl}"><img src="${badgeFullUrl}" alt="Archived on NostrFace" height="20" /></a>`;
+
+  const checkHfUpstream = async () => {
+    if (!hasHfRepoId || isOnionBrowser()) return;
+    setHfCheck({ status: "checking" });
+    try {
+      const prefix = m.type === "dataset" ? "datasets" : "models";
+      const res = await fetch(
+        `https://huggingface.co/api/${prefix}/${encodeURIComponent(orgPart)}/${encodeURIComponent(namePart)}`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (res.status === 404 || res.status === 401 || res.status === 403) {
+        setHfCheck({ status: "rescued", code: res.status });
+        return;
+      }
+      if (!res.ok) {
+        setHfCheck({ status: "error", message: `HF returned HTTP ${res.status}` });
+        return;
+      }
+      const data = (await res.json()) as { sha?: string; lastModified?: string };
+      const latestSha = typeof data.sha === "string" ? data.sha.trim() : "";
+      if (!latestSha) {
+        setHfCheck({ status: "error", message: "Upstream commit SHA unavailable" });
+        return;
+      }
+      if (m.revision && latestSha.toLowerCase().startsWith(m.revision.toLowerCase().slice(0, 12))) {
+        setHfCheck({ status: "up-to-date", sha: latestSha });
+      } else {
+        setHfCheck({ status: "update-available", sha: latestSha, lastModified: data.lastModified });
+      }
+    } catch {
+      setHfCheck({ status: "error", message: "Could not reach huggingface.co" });
+    }
+  };
+
+  const openPythonAudit = () => {
+    if (pyFiles.length === 0) return;
+    setPreviewFile(pyFiles[0]);
+    setTab("files");
+  };
+
   return (
     <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-5">
       {/* Header Panel */}
@@ -396,10 +498,126 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
             <span>/</span>
             <span className="text-ink-dim">{namePart}</span>
           </nav>
-          <span>
-            NOSTR KIND {m.event.kind} · EVENT {truncHex(m.event.id, 6, 4)}
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span>
+              NOSTR KIND {m.event.kind} · EVENT {truncHex(m.event.id, 6, 4)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShareOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                shareOpen
+                  ? "border-primary bg-primary-tint text-primary"
+                  : "border-edge-strong bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary"
+              }`}
+              title="Share link, Nostr nevent, or magnet URI"
+            >
+              <Share2 className="w-3 h-3" aria-hidden="true" />
+              Share
+            </button>
+            <button
+              type="button"
+              onClick={() => setBadgeOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                badgeOpen
+                  ? "border-primary bg-primary-tint text-primary"
+                  : "border-edge-strong bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary"
+              }`}
+              title="Embed live NostrFace SVG badge in your README"
+            >
+              <Award className="w-3 h-3" aria-hidden="true" />
+              README Badge
+            </button>
+          </div>
         </div>
+
+        {/* Share Drawer */}
+        {shareOpen && (
+          <div className="rounded border border-primary/35 bg-panel-subtle p-3 space-y-2 font-mono text-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-primary">
+                Share Permanent Archive Links
+              </span>
+              <a
+                href={`https://x.com/intent/tweet?text=${encodeURIComponent(`${m.modelId} (${humanSize(m.totalSize)}) is permanently archived on @nostrface — SHA-256 verified over Nostr + BitTorrent:`)}&url=${encodeURIComponent(canonicalUrl)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+              >
+                Post on X
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => copy("share-url", canonicalUrl)}
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-2.5 py-1 text-[11px] text-ink hover:border-primary hover:text-primary cursor-pointer"
+              >
+                {copied === "share-url" ? <Check className="w-3 h-3 text-ok" /> : <Link2 className="w-3 h-3" />}
+                {copied === "share-url" ? "Copied URL" : "Copy Page URL"}
+              </button>
+              <button
+                type="button"
+                onClick={() => copy("share-nevent", `nostr:${neventStr}`)}
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-2.5 py-1 text-[11px] text-ink hover:border-primary hover:text-primary cursor-pointer"
+                title={neventStr}
+              >
+                {copied === "share-nevent" ? <Check className="w-3 h-3 text-ok" /> : <Radio className="w-3 h-3 text-primary" />}
+                {copied === "share-nevent" ? "Copied nevent" : "Copy nostr:nevent"}
+              </button>
+              <button
+                type="button"
+                onClick={() => copy("share-magnet", magnet)}
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-2.5 py-1 text-[11px] text-ink hover:border-primary hover:text-primary cursor-pointer"
+              >
+                {copied === "share-magnet" ? <Check className="w-3 h-3 text-ok" /> : <Magnet className="w-3 h-3" />}
+                {copied === "share-magnet" ? "Copied Magnet" : "Copy Magnet URI"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Live README SVG Badge Embed Box */}
+        {badgeOpen && (
+          <div className="rounded border border-primary/35 bg-panel-subtle p-3.5 space-y-2.5 font-mono text-xs">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-primary">
+                  Live README Badge
+                </span>
+                <img
+                  src={badgePath}
+                  alt={`Archived on NostrFace: ${m.modelId}`}
+                  height={20}
+                  loading="lazy"
+                  className="h-5"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => copy("badge-md", badgeMarkdown)}
+                  className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2.5 py-1 text-[11px] text-ink hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  {copied === "badge-md" ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
+                  {copied === "badge-md" ? "Copied Markdown" : "Copy Markdown"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copy("badge-html", badgeHtml)}
+                  className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2.5 py-1 text-[11px] text-ink-dim hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  {copied === "badge-html" ? <Check className="w-3 h-3 text-ok" /> : <Code2 className="w-3 h-3" />}
+                  {copied === "badge-html" ? "Copied HTML" : "HTML"}
+                </button>
+              </div>
+            </div>
+            <div className="rounded border border-edge bg-panel px-3 py-1.5 text-[11px] text-ink-dim overflow-x-auto whitespace-nowrap">
+              <code>{badgeMarkdown}</code>
+            </div>
+          </div>
+        )}
 
         {/* Title + badges */}
         <div className="space-y-2.5">
@@ -555,7 +773,129 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               lineage: {lineage.totalMatched}
             </button>
           )}
+          {pyFiles.length > 0 && (
+            <button
+              type="button"
+              onClick={openPythonAudit}
+              className="inline-flex items-center gap-1 rounded border border-warn/50 bg-warn-tint px-2 py-0.5 font-mono text-[10px] font-semibold text-warn hover:bg-warn hover:text-on-primary transition-colors cursor-pointer"
+              title="Inspect custom Python files executed by --trust-remote-code"
+            >
+              <ShieldAlert className="w-2.5 h-2.5" aria-hidden="true" />
+              Audit {pyFiles.length} .py file{pyFiles.length === 1 ? "" : "s"}
+            </button>
+          )}
+          {hasHfRepoId && !isOnionBrowser() && (
+            <button
+              type="button"
+              onClick={checkHfUpstream}
+              disabled={hfCheck.status === "checking"}
+              className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-ink-dim hover:border-primary hover:text-primary disabled:opacity-50 transition-colors cursor-pointer"
+              title="Compare archived commit against live Hugging Face HEAD"
+            >
+              <RefreshCw
+                className={`w-2.5 h-2.5 ${hfCheck.status === "checking" ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {hfCheck.status === "checking" ? "Checking HF…" : "Check HF Updates"}
+            </button>
+          )}
         </div>
+
+        {/* Upstream HF Update Check Result */}
+        {hfCheck.status !== "idle" && hfCheck.status !== "checking" && (
+          <div
+            className={`rounded border px-3 py-2 flex items-center justify-between gap-3 flex-wrap font-mono text-xs ${
+              hfCheck.status === "up-to-date"
+                ? "border-ok/40 bg-ok-tint/50 text-ok"
+                : hfCheck.status === "rescued"
+                  ? "border-primary/45 bg-primary-tint/50 text-primary"
+                  : hfCheck.status === "update-available"
+                    ? "border-warn/45 bg-warn-tint/50 text-warn"
+                    : "border-edge-strong bg-panel-subtle text-ink-dim"
+            }`}
+          >
+            <span>
+              {hfCheck.status === "up-to-date" && (
+                <>
+                  ✓ Up to date with Hugging Face HEAD (<code>{hfCheck.sha.slice(0, 12)}</code>).
+                </>
+              )}
+              {hfCheck.status === "rescued" && (
+                <>
+                  ★ Rescued Archive — upstream returned HTTP {hfCheck.code} (deleted or gated on Hugging Face), preserved permanently on NostrFace.
+                </>
+              )}
+              {hfCheck.status === "update-available" && (
+                <>
+                  Newer upstream commit available on Hugging Face (<code>{hfCheck.sha.slice(0, 12)}</code>
+                  {m.revision ? ` vs archived ${m.revision.slice(0, 12)}` : ""}).
+                </>
+              )}
+              {hfCheck.status === "error" && hfCheck.message}
+            </span>
+            {hfCheck.status === "update-available" && (
+              <Link
+                to={`/archive?repo=${encodeURIComponent(m.modelId)}&type=${m.type}`}
+                className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover shrink-0"
+              >
+                Archive Latest →
+              </Link>
+            )}
+          </div>
+        )}
+
+        {/* Format & Family Variant Switcher (surfaced from lineage graph) */}
+        {variantSiblings.length >= 2 && (
+          <div className="pt-2 border-t border-edge/70 flex items-center gap-1.5 flex-wrap font-mono text-[11px]">
+            <span className="text-[10px] uppercase tracking-widest text-ink-faint mr-1">
+              Variants ({variantSiblings.length}):
+            </span>
+            {variantSiblings.slice(0, 8).map((node) => {
+              const nm = node.model;
+              const shortLabel = nm.modelId.includes("/")
+                ? nm.modelId.split("/")[1]
+                : nm.title;
+              const tagHint =
+                node.role === "base"
+                  ? nm.formats[0] ?? "base"
+                  : nm.quantization ?? nm.formats[0] ?? node.role;
+              const dest = nm.modelId.includes("/")
+                ? `/${nm.type === "dataset" ? "datasets/" : ""}${nm.modelId}`
+                : `/model/${nm.infoHashHex}`;
+              if (node.isCurrent) {
+                return (
+                  <span
+                    key={nm.infoHashHex}
+                    className="inline-flex items-center gap-1 rounded border border-primary bg-primary-tint px-2 py-0.5 text-primary font-semibold"
+                  >
+                    <span className="truncate max-w-[180px]">{shortLabel}</span>
+                    <span className="text-[9px] uppercase opacity-80">· {tagHint}</span>
+                  </span>
+                );
+              }
+              return (
+                <Link
+                  key={nm.infoHashHex}
+                  to={dest}
+                  className="inline-flex items-center gap-1 rounded border border-edge bg-panel-subtle px-2 py-0.5 text-ink-dim hover:border-primary hover:text-primary transition-colors"
+                  title={`${nm.modelId} (${humanSize(nm.totalSize)})`}
+                >
+                  <span className="truncate max-w-[180px]">{shortLabel}</span>
+                  <span className="text-[9px] uppercase text-ink-faint">· {tagHint}</span>
+                </Link>
+              );
+            })}
+            {variantSiblings.length > 8 && (
+              <button
+                type="button"
+                onClick={() => setTab("lineage")}
+                className="text-[10px] text-primary hover:underline cursor-pointer px-1"
+              >
+                +{variantSiblings.length - 8} more →
+              </button>
+            )}
+          </div>
+        )}
       </Panel>
 
       {/* Download & Use Card (CLI Pull | BitTorrent | WebSeeds) */}
@@ -898,6 +1238,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                     model={m}
                     file={previewFile}
                     onClose={() => setPreviewFile(null)}
+                    onSelectFile={setPreviewFile}
                   />
                 </div>
               )}

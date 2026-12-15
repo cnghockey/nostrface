@@ -6,7 +6,7 @@
  * published live to NostrFace relays.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Activity,
   AlertTriangle,
@@ -84,9 +84,16 @@ function relativeTime(sec: number | null): string {
 }
 
 export default function Archive() {
-  const [urlInput, setUrlInput] = useState("");
-  const [repoType, setRepoType] = useState<"model" | "dataset">("model");
-  const [revision, setRevision] = useState("main");
+  const [searchParams] = useSearchParams();
+  const [urlInput, setUrlInput] = useState(
+    () => (searchParams.get("repo") ?? searchParams.get("url") ?? "").trim(),
+  );
+  const [repoType, setRepoType] = useState<"model" | "dataset">(() =>
+    searchParams.get("type") === "dataset" ? "dataset" : "model",
+  );
+  const [revision, setRevision] = useState(
+    () => (searchParams.get("rev") ?? "main").trim() || "main",
+  );
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     tone: "ok" | "info" | "danger";
