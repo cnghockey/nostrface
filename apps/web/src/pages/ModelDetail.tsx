@@ -21,7 +21,6 @@ import {
   Terminal,
   Upload,
   VolumeX,
-  Zap,
 } from "lucide-react";
 import {
   classifyTrust,
@@ -67,6 +66,7 @@ import {
   resolvePreviewUrl,
 } from "../components/FilePreview";
 import ArchivePendingCard from "../components/ArchivePendingCard";
+import { useZap, ZapButton } from "../components/ZapButton";
 import { resolveHealth } from "../lib/health";
 import { displayWebSeedsFor } from "../lib/webseed";
 import {
@@ -201,6 +201,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
       cancelled = true;
     };
   }, [resolved]);
+  const zap = useZap(resolved?.event, lightning?.lud16);
 
   const [commentText, setCommentText] = useState("");
   const [posting, setPosting] = useState(false);
@@ -575,15 +576,14 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   I&apos;m seeding
                 </Button>
                 {lightning?.lud16 && (
-                  <a
-                    href={`lightning:${lightning.lud16}`}
-                    onClick={() => copy("lud16", lightning.lud16!)}
-                    className="inline-flex items-center gap-1.5 rounded border border-warn/50 bg-warn-tint px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-warn hover:bg-warn hover:text-on-primary transition-colors"
-                    title={`Zap ${lightning.lud16}`}
-                  >
-                    <Zap className="w-3 h-3" aria-hidden="true" />
-                    {copied === "lud16" ? "Copied LN" : "Zap"}
-                  </a>
+                  <ZapButton
+                    size="sm"
+                    target={resolved.event}
+                    lud16={lightning.lud16}
+                    endpoint={zap.endpoint}
+                    tally={zap.tally}
+                    onZapped={zap.refreshTally}
+                  />
                 )}
               </div>
             </div>
@@ -627,15 +627,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 Announce &quot;I&apos;m seeding&quot;
               </Button>
               {lightning?.lud16 && (
-                <a
-                  href={`lightning:${lightning.lud16}`}
-                  onClick={() => copy("lud16", lightning.lud16!)}
-                  className="inline-flex items-center gap-1.5 rounded border border-warn/50 bg-warn-tint px-3.5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-warn hover:bg-warn hover:text-on-primary transition-colors"
-                  title={`Zap ${lightning.lud16}`}
-                >
-                  <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                  {copied === "lud16" ? "Copied LN" : "Zap"}
-                </a>
+                <ZapButton
+                  target={resolved.event}
+                  lud16={lightning.lud16}
+                  endpoint={zap.endpoint}
+                  tally={zap.tally}
+                  onZapped={zap.refreshTally}
+                />
               )}
             </div>
           </div>
