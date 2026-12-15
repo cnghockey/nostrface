@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  BookOpen,
   Box,
   Compass,
   CornerDownLeft,
@@ -19,6 +20,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { GUIDES } from "../lib/guides";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
@@ -85,6 +87,22 @@ const PAGE_SHORTCUTS: {
     keywords: "cli install docker pledge cross-seed relay node nip05",
     icon: <Terminal className="w-4 h-4 text-primary" aria-hidden="true" />,
   },
+  {
+    id: "page:guides",
+    title: "Visual How-To Guides",
+    subtitle: "Step-by-step guides for pulling, vLLM, Ollama, cross-seeding & Nostr",
+    to: "/guides",
+    keywords: "guides docs tutorial howto quickstart python vllm ollama gguf cross-seed verify seedbox nas relay tor nsite",
+    icon: <BookOpen className="w-4 h-4 text-primary" aria-hidden="true" />,
+  },
+  ...GUIDES.map((g) => ({
+    id: `guide:${g.slug}`,
+    title: `Guide: ${g.title}`,
+    subtitle: g.summary,
+    to: `/guides/${g.slug}`,
+    keywords: `guide ${g.slug} ${g.badge} ${g.category} ${g.highlights.join(" ")}`.toLowerCase(),
+    icon: <BookOpen className="w-4 h-4 text-info" aria-hidden="true" />,
+  })),
   {
     id: "page:publish",
     title: "Publish Signed Release",

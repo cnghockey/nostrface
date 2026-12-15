@@ -668,8 +668,64 @@ ${xmlItems}
 `;
 }
 
+const GUIDE_SSR_META: Record<string, { title: string; description: string }> = {
+  quickstart: {
+    title: "Pull Any Open-Weight Model in 30 Seconds — NostrFace Guide",
+    description:
+      "Install nf (Rust) or nf-go (Go), pull full repos or single GGUF quants over BitTorrent v1+v2 and 8× parallel WebSeeds, and verify every byte against SHA-256.",
+  },
+  "python-hf": {
+    title: "Drop-In HF_ENDPOINT for Transformers, vLLM & Diffusers — NostrFace Guide",
+    description:
+      "Run nf serve locally and point Hugging Face transformers, vLLM, and diffusers at HF_ENDPOINT=http://127.0.0.1:8787 with zero code changes.",
+  },
+  "ollama-llamacpp": {
+    title: "Run GGUF Quants in Ollama, llama.cpp & LM Studio — NostrFace Guide",
+    description:
+      "Pull only the exact GGUF quantization you need with --include and run locally via llama-server, Ollama Modelfiles, LM Studio, or Apple Silicon MLX.",
+  },
+  "cross-seed": {
+    title: "Zero-Copy Cross-Seed Existing Weights — NostrFace Guide",
+    description:
+      "Match existing Hugging Face, Ollama, or LM Studio weights against Packing Standard v1.1 swarms and seed immediately with 0 GB duplicate disk.",
+  },
+  "publish-archive": {
+    title: "Archive & Publish Signed Releases on Nostr — NostrFace Guide",
+    description:
+      "Archive public Hugging Face repos with zero local disk via our stream-hasher or sign local weights as NIP-35 kind:2003 events with Packing Standard v1.1.",
+  },
+  "verify-trust": {
+    title: "Cryptographic Verification, NIP-05 & Web of Trust — NostrFace Guide",
+    description:
+      "How NostrFace protects downloads with Nostr Schnorr signatures, NIP-05 identity, --author pinning, BitTorrent v2 SHA-256 Merkle trees, and NIP-57 Zaps.",
+  },
+  "seedbox-nas": {
+    title: "Run a 24/7 Seedbox, NAS or Automated Node — NostrFace Guide",
+    description:
+      "Auto-rescue endangered (<3 seeder) weights with nf pledge, Docker, systemd, or wire qBittorrent and Prowlarr via NostrFace RSS 2.0 and Torznab.",
+  },
+  "relay-mirror": {
+    title: "Run a Nostr Relay, Tor .onion or Nsite Mirror — NostrFace Guide",
+    description:
+      "Mirror the full NostrFace catalog on a $4/mo VPS (~60 MB RAM, zero weight binaries), over Tor v3 .onion, or locally via Nsite.",
+  },
+};
+
 function buildSitemapXml(stats: RelayStats | null): string {
-  const staticPaths = ["/", "/discover", "/discover/3d", "/search", "/swarm", "/swarm/3d", "/cli", "/donate", "/privacy", "/terms"];
+  const staticPaths = [
+    "/",
+    "/discover",
+    "/discover/3d",
+    "/search",
+    "/swarm",
+    "/swarm/3d",
+    "/cli",
+    "/guides",
+    ...Object.keys(GUIDE_SSR_META).map((slug) => `/guides/${slug}`),
+    "/donate",
+    "/privacy",
+    "/terms",
+  ];
   const urls: string[] = staticPaths.map(
     (p) => `  <url><loc>https://nostrface.co${p}</loc></url>`,
   );
@@ -1270,6 +1326,7 @@ export default {
       "/archive",
       "/publish",
       "/cli",
+      "/guides",
       "/settings",
       "/donate",
       "/donation",
@@ -1278,13 +1335,17 @@ export default {
     ]);
 
     const profileMatch = cleanPath.match(/^\/p\/([^/]+)$/i);
+    const guideMatch = cleanPath.match(/^\/guides\/([a-z0-9-]+)$/i);
+    const matchedGuideSlug = guideMatch ? guideMatch[1].toLowerCase() : null;
+    const matchedGuideMeta = matchedGuideSlug ? GUIDE_SSR_META[matchedGuideSlug] ?? null : null;
 
-    // If this path isn't a known route, /model/:hash, /p/:id, or a valid HF org/repo path,
+    // If this path isn't a known route, /model/:hash, /p/:id, /guides/:slug, or a valid HF org/repo path,
     // check env.ASSETS first (in case it's a root static file), else return 404.
     const isKnownSpaRoute =
       KNOWN_STATIC_ROUTES.has(cleanPath) ||
       Boolean(modelMatch) ||
       Boolean(profileMatch) ||
+      Boolean(matchedGuideMeta) ||
       Boolean(matchedModel) ||
       Boolean(pendingRepo);
     if (!isKnownSpaRoute) {
@@ -1362,6 +1423,15 @@ export default {
       fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/cli") {
       pageTitle = "nf CLI & Self-Hosted Relay — NostrFace";
+      fallbackHtml = renderCliSsr(ssrOpts);
+    } else if (cleanPath === "/guides") {
+      pageTitle = "Visual How-To Guides — NostrFace";
+      pageDesc =
+        "Step-by-step visual guides for pulling open-weight models with nf/nf-go, HF_ENDPOINT for Python & vLLM, Ollama/llama.cpp GGUFs, zero-copy cross-seeding, Nostr verification, and relays.";
+      fallbackHtml = renderCliSsr(ssrOpts);
+    } else if (matchedGuideMeta) {
+      pageTitle = matchedGuideMeta.title;
+      pageDesc = matchedGuideMeta.description;
       fallbackHtml = renderCliSsr(ssrOpts);
     } else if (cleanPath === "/donate" || cleanPath === "/donation") {
       pageTitle = "Donate — NostrFace";

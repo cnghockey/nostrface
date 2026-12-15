@@ -26,6 +26,7 @@ const NAV_ITEMS = [
   { to: "/archive", label: "Archive", end: false },
   { to: "/publish", label: "Publish", end: false },
   { to: "/cli", label: "CLI / Node", end: false },
+  { to: "/guides", label: "Guides", end: false },
   { to: "/settings", label: "Settings", end: false },
 ];
 

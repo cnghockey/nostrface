@@ -4,7 +4,7 @@
  * Signed Snapshot, RSS 2.0 / qBittorrent, Torznab / Prowlarr).
  */
 import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { nip19 } from "nostr-tools";
 import { loadOrCreateLocalKey } from "@nostrface/core";
 import {
@@ -200,15 +200,23 @@ export default function Cli() {
               Pick how you want to participate — one focused guide at a time.
             </p>
           </div>
-          <a
-            href="https://github.com/nostrface/nostrface/blob/main/docs/node-setup.md"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
-          >
-            Read docs/node-setup.md on GitHub
-            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-          </a>
+          <div className="flex items-center gap-4 flex-wrap">
+            <Link
+              to="/guides"
+              className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-primary hover:underline"
+            >
+              Visual How-To Guides →
+            </Link>
+            <a
+              href="https://github.com/nostrface/nostrface/blob/main/docs/node-setup.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-mono text-xs text-ink-dim hover:text-primary hover:underline"
+            >
+              Read docs/node-setup.md
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          </div>
         </div>
 
         {/* Clean pill-tab bar */}

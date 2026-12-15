@@ -13,6 +13,7 @@ import Publish from "./pages/Publish";
 import Settings from "./pages/Settings";
 import Swarm from "./pages/Swarm";
 import Cli from "./pages/Cli";
+import Guides from "./pages/Guides";
 import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import Donate from "./pages/Donate";
@@ -63,6 +64,8 @@ export default function App() {
           <Route path="/archive" element={<Archive />} />
           <Route path="/publish" element={<Publish />} />
           <Route path="/cli" element={<Cli />} />
+          <Route path="/guides" element={<Guides />} />
+          <Route path="/guides/:slug" element={<Guides />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/terms" element={<Terms />} />
@@ -116,6 +119,9 @@ export default function App() {
             aria-label="Footer"
             className="flex items-center gap-x-3 sm:gap-x-4 gap-y-2 flex-wrap"
           >
+            <Link to="/guides" className="hover:text-primary transition-colors">
+              Guides
+            </Link>
             <Link to="/donate" className="text-primary font-semibold hover:underline transition-colors">
               Donate
             </Link>
