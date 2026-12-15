@@ -110,16 +110,21 @@ function count(event: Event, name: string): number | null {
 
 /** Parse a signed kind-2005 tracker-scrape report; null for anything else
  *  (plain seeding statuses, bad signatures, missing/invalid counts). */
-export function parseSwarmHealthEvent(event: Event): ParsedSwarmHealth | null {
+export function parseSwarmHealthEvent(
+  event: Event,
+  options?: { skipSignatureVerification?: boolean },
+): ParsedSwarmHealth | null {
   if (!event || event.kind !== SWARM_HEALTH_KIND) return null;
   if (!event.tags.some((t) => t[0] === "source" && t[1] === TRACKER_SCRAPE_SOURCE)) return null;
-  let ok = false;
-  try {
-    ok = verifyEvent(event);
-  } catch {
-    ok = false;
+  if (!options?.skipSignatureVerification) {
+    let ok = false;
+    try {
+      ok = verifyEvent(event);
+    } catch {
+      ok = false;
+    }
+    if (!ok) return null;
   }
-  if (!ok) return null;
   const x = event.tags.find((t) => t[0] === "x")?.[1]?.toLowerCase();
   if (!x || !/^[0-9a-f]{40}$/.test(x)) return null;
   const seeders = count(event, "seeders");

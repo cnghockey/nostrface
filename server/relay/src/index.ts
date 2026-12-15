@@ -203,7 +203,7 @@ function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<stri
 
   for (const ev of ordered) {
     if (ev.kind !== 2003) continue;
-    const p = parseModelEvent(ev);
+    const p = parseModelEvent(ev, { skipSignatureVerification: true });
     if (!p) continue;
     const h = p.infoHashHex.toLowerCase();
     if (seenModelHash.has(h)) continue;
@@ -230,7 +230,7 @@ function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<stri
       continue;
     }
     healthByPair.set(key, ev);
-    const parsed = parseSwarmHealthEvent(ev);
+    const parsed = parseSwarmHealthEvent(ev, { skipSignatureVerification: true });
     if (parsed) {
       const h = parsed.infoHashHex.toLowerCase();
       const prev = healthByHash.get(h);
@@ -370,7 +370,12 @@ export async function startRelay(
           if (!Number.isFinite(e.created_at) || e.created_at > nowSec + MAX_FUTURE_SKEW_SEC) {
             continue;
           }
-          if (e.kind === 2003 && !parseModelEvent(e)) continue;
+          if (
+            e.kind === 2003 &&
+            !parseModelEvent(e, { skipSignatureVerification: !verifyOnLoad })
+          ) {
+            continue;
+          }
           if (verifyOnLoad && !verifyEvent(e)) continue;
           seenIds.add(e.id);
           cleaned.push(e);
@@ -591,7 +596,7 @@ export async function startRelay(
     const models = latestPerModel(
       stored
         .filter((e) => e.kind === 2003)
-        .map((e) => parseModelEvent(e))
+        .map((e) => parseModelEvent(e, { skipSignatureVerification: true }))
         .filter((p): p is ParsedModelEvent => p !== null),
     );
     try {

@@ -254,12 +254,15 @@ const SAFE_REVISION = /^(?:[0-9a-f]{40}|[A-Za-z0-9._-]{1,64})$/i;
  * Returns null for wrong kind, bad signature, far-future timestamp,
  * malformed infohash/file sizes, or missing required tags.
  */
-export function parseModelEvent(event: Event): ParsedModelEvent | null {
+export function parseModelEvent(
+  event: Event,
+  options?: { skipSignatureVerification?: boolean },
+): ParsedModelEvent | null {
   if (!event || event.kind !== MODEL_EVENT_KIND) return null;
   if (!Number.isFinite(event.created_at) || event.created_at > Math.floor(Date.now() / 1000) + MAX_FUTURE_SKEW_SEC) {
     return null;
   }
-  if (!verifyEvent(event)) return null;
+  if (!options?.skipSignatureVerification && !verifyEvent(event)) return null;
 
   const byTag = (name: string): string[][] =>
     event.tags.filter((t) => Array.isArray(t) && t[0] === name);
