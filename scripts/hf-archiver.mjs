@@ -119,6 +119,49 @@ function loadSecretKey() {
 }
 
 // ---------------------------------------------------------------------------
+// Canonical Packing v1 helpers (OpenFace / BEP-52 hybrid bit-identical spec)
+// ---------------------------------------------------------------------------
+export function canonicalPieceLength(totalBytes) {
+  const MiB = 1024 * 1024;
+  const GiB = 1024 * MiB;
+  if (totalBytes <= 64 * MiB) return 256 * 1024;
+  if (totalBytes <= 512 * MiB) return 1 * MiB;
+  if (totalBytes <= 4 * GiB) return 4 * MiB;
+  if (totalBytes <= 32 * GiB) return 8 * MiB;
+  return 16 * MiB;
+}
+
+export function canonicalRepoName(repoId, revision) {
+  const safeRepo = String(repoId || "").replace(/^\/+|\/+$/g, "").replace(/\//g, "--");
+  const rev = String(revision || "").trim().slice(0, 12);
+  return rev ? `${safeRepo}@${rev}` : safeRepo;
+}
+
+export function shouldExcludePath(normPath) {
+  const clean = String(normPath || "").replace(/^\/+/, "");
+  if (
+    clean === ".git" || clean.startsWith(".git/") ||
+    clean === ".huggingface" || clean.startsWith(".huggingface/") ||
+    clean === ".no_exist" || clean.startsWith(".no_exist/")
+  ) {
+    return true;
+  }
+  const idx = clean.lastIndexOf("/");
+  const base = idx >= 0 ? clean.slice(idx + 1) : clean;
+  if (base === ".DS_Store" || base === "Thumbs.db" || base === "openface.manifest.v1.json") {
+    return true;
+  }
+  return (
+    base.endsWith(".tmp") ||
+    base.endsWith(".part") ||
+    base.endsWith(".incomplete") ||
+    base.endsWith(".lock") ||
+    base.endsWith(".metadata") ||
+    base.endsWith(".openface.torrent")
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Zero-disk BEP-52 hybrid + BEP-47 streaming hasher
 // ---------------------------------------------------------------------------
 async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
@@ -173,10 +216,10 @@ async function hashSingleFileStream(iterable, pieceLength, padLast, onBytes) {
   };
 }
 
-function assembleInfoHashes({ name, pieceLength, fileResults }) {
+function assembleInfoHashes({ name, pieceLength, fileResults, forceMultiFile = true }) {
   const fileTree = new BencodeDict();
   const v1PiecesList = [];
-  const isSingleFile = fileResults.length === 1;
+  const isSingleFile = !forceMultiFile && fileResults.length === 1;
   const v1Files = [];
 
   for (const r of fileResults) {
@@ -232,58 +275,115 @@ function assembleInfoHashes({ name, pieceLength, fileResults }) {
 }
 
 async function runSelfTest() {
-  const mk = (len, seed) => {
-    const b = Buffer.alloc(len);
-    for (let i = 0; i < len; i++) b[i] = (i * 17 + seed * 31) & 0xff;
+  // 1. Official Canonical Packing Spec v1 normative test vectors
+  //    (bit-for-bit parity with openface-ai/openface spec/test_vectors.json)
+  const patternBuf = (length, seed) => {
+    const b = Buffer.alloc(length);
+    for (let i = 0; i < length; i++) b[i] = (i * 31 + seed) & 0xff;
     return b;
   };
-  const pieceLength = 32768;
-
-  // 1. Multi-file parity
-  const multi = [
-    { path: "README.md", bytes: mk(1234, 1) },
-    { path: "assets/plot.png", bytes: mk(70000, 2) },
-    { path: "encoding/sub/tok.py", bytes: mk(32768, 3) },
-    { path: "model-00001.safetensors", bytes: mk(99999, 4) },
+  const canonicalVectors = [
+    {
+      id: "prefix-collision-directories",
+      name: "wikimedia--wikipedia@deadbeef1234",
+      files: [
+        { path: "20231101.be-x-old/train-00000.parquet", bytes: Buffer.from("belarusian-taraskievica-shard\n") },
+        { path: "20231101.be/train-00000.parquet", bytes: Buffer.from("belarusian-standard-shard\n") },
+        { path: "README.md", bytes: Buffer.from("# Wikipedia Snapshot\n") },
+      ],
+      expectedPieceLength: 262144,
+      expectedV1: "4c503926912c07f85a763847dc7eb6b2ad8433eb",
+      expectedV2: "8eae61c5aa5cc027acef54a31b4ad882aa6b8ff794603b244361f4e435fe6f36",
+    },
+    {
+      id: "sibling-dir-vs-file-and-padding",
+      name: "openface--vector-sibling@0123456789ab",
+      files: [
+        { path: "a.txt", bytes: Buffer.from("sibling file after directory a/\n") },
+        { path: "a/z.bin", bytes: Buffer.from("nested file inside directory a/\n") },
+        { path: "sub-old/weight.bin", bytes: Buffer.from("hyphenated dir after sub/\n") },
+        { path: "sub/weight.bin", bytes: Buffer.from("prefix dir before sub-old/\n") },
+      ],
+      expectedPieceLength: 262144,
+      expectedV1: "1490d9d07e3628f970f435d5d042b9a700ffebd4",
+      expectedV2: "970d452cbd09e54fc0978408f807628b16251d5813f173b9b081a5460e365545",
+    },
+    {
+      id: "trailing-zero-byte-files",
+      name: "openface--vector-empty@abcdef012345",
+      files: [
+        { path: "00-empty-leading.txt", bytes: Buffer.alloc(0) },
+        { path: "01-weights.safetensors", bytes: Buffer.from("openface-non-empty-payload") },
+        { path: "99-empty-trailing.txt", bytes: Buffer.alloc(0) },
+      ],
+      expectedPieceLength: 262144,
+      expectedV1: "2a33962afd64f239fe7b60d6af5cbe5f283ae2da",
+      expectedV2: "8de742ada4fabbbca38b7725d6ccb48a92f52135da82b204c74d036c387c38fc",
+    },
+    {
+      id: "multi-piece-bep52-merkle",
+      name: "openface--vector-multipiece@fedcba987654",
+      files: [
+        { path: "config.json", bytes: Buffer.from('{"arch":"openface-test"}\n') },
+        { path: "model.safetensors", bytes: patternBuf(600000, 7) },
+      ],
+      expectedPieceLength: 262144,
+      expectedV1: "f1c949023379dd7a3836c6ce4f7936fd6b5e7fa5",
+      expectedV2: "9a585724b2a26af6a1a31697a37e993f73f785c32c34f9ccd7f4d19d620c2715",
+    },
   ];
-  const expectedMulti = await createHybridTorrent({
-    name: "Test-Multi",
-    pieceLength,
-    files: multi.map((f) => ({ path: f.path, source: f.bytes, length: f.bytes.length })),
-    sha256: true,
-    padLastFile: true,
-  });
-  const sorted = [...multi].sort((a, b) => compareTorrentPaths(a.path, b.path));
-  const streamedMulti = [];
-  for (const f of sorted) {
-    async function* chunks() {
-      for (let off = 0; off < f.bytes.length; off += 4096) {
-        yield f.bytes.subarray(off, off + 4096);
-      }
+
+  const vectorSummary = {};
+  let lastStreamed = null;
+  let lastActual = null;
+  for (const vec of canonicalVectors) {
+    const sorted = [...vec.files].sort((a, b) => compareTorrentPaths(a.path, b.path));
+    const total = sorted.reduce((s, f) => s + f.bytes.length, 0);
+    const pl = canonicalPieceLength(total);
+    if (pl !== vec.expectedPieceLength) {
+      throw new Error(`SELF-TEST FAIL (${vec.id}: pieceLength ${pl} != ${vec.expectedPieceLength})`);
     }
-    streamedMulti.push({ path: f.path, ...(await hashSingleFileStream(chunks(), pieceLength, true)) });
-  }
-  const actualMulti = assembleInfoHashes({
-    name: "Test-Multi",
-    pieceLength,
-    fileResults: streamedMulti,
-  });
-  if (
-    actualMulti.infoHashV1 !== expectedMulti.infoHashV1 ||
-    actualMulti.infoHashV2 !== expectedMulti.infoHashV2 ||
-    !actualMulti.infoBytes.equals(expectedMulti.infoBytes)
-  ) {
-    throw new Error("SELF-TEST FAIL (multi-file infoBytes mismatch)");
+    let lastNonEmpty = -1;
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i].bytes.length > 0) lastNonEmpty = i;
+    }
+    const streamed = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const f = sorted[i];
+      async function* chunks() {
+        for (let off = 0; off < f.bytes.length; off += 4096) {
+          yield f.bytes.subarray(off, off + 4096);
+        }
+      }
+      const padToBoundary = i < lastNonEmpty;
+      streamed.push({ path: f.path, ...(await hashSingleFileStream(chunks(), pl, padToBoundary)) });
+    }
+    const actual = assembleInfoHashes({
+      name: vec.name,
+      pieceLength: pl,
+      fileResults: streamed,
+      forceMultiFile: true,
+    });
+    if (actual.infoHashV1 !== vec.expectedV1 || actual.infoHashV2 !== vec.expectedV2) {
+      throw new Error(
+        `SELF-TEST FAIL (${vec.id}: got v1=${actual.infoHashV1} v2=${actual.infoHashV2}, want v1=${vec.expectedV1} v2=${vec.expectedV2})`,
+      );
+    }
+    vectorSummary[vec.id] = { v1: actual.infoHashV1, v2: actual.infoHashV2 };
+    lastStreamed = streamed;
+    lastActual = actual;
   }
 
-  // 2. Single-file parity (no trailing pad on single-file BEP-52)
-  const singleBytes = mk(80000, 7);
+  // 2. Single-file canonical multi-file parity with createHybridTorrent({ forceMultiFile: true, padLastFile: false })
+  const singleBytes = patternBuf(80000, 11);
+  const singlePl = canonicalPieceLength(singleBytes.length);
   const expectedSingle = await createHybridTorrent({
-    name: "weights.gguf",
-    pieceLength,
+    name: "org--single@123456789abc",
+    pieceLength: singlePl,
     files: [{ path: "weights.gguf", source: singleBytes, length: singleBytes.length }],
     sha256: true,
-    padLastFile: true,
+    padLastFile: false,
+    forceMultiFile: true,
   });
   async function* singleChunks() {
     for (let off = 0; off < singleBytes.length; off += 8192) {
@@ -291,19 +391,20 @@ async function runSelfTest() {
     }
   }
   const streamedSingle = [
-    { path: "weights.gguf", ...(await hashSingleFileStream(singleChunks(), pieceLength, false)) },
+    { path: "weights.gguf", ...(await hashSingleFileStream(singleChunks(), singlePl, false)) },
   ];
   const actualSingle = assembleInfoHashes({
-    name: "weights.gguf",
-    pieceLength,
+    name: "org--single@123456789abc",
+    pieceLength: singlePl,
     fileResults: streamedSingle,
+    forceMultiFile: true,
   });
   if (
     actualSingle.infoHashV1 !== expectedSingle.infoHashV1 ||
     actualSingle.infoHashV2 !== expectedSingle.infoHashV2 ||
     !actualSingle.infoBytes.equals(expectedSingle.infoBytes)
   ) {
-    throw new Error("SELF-TEST FAIL (single-file infoBytes mismatch)");
+    throw new Error("SELF-TEST FAIL (single-file canonical infoBytes mismatch)");
   }
 
   // 3. NIP-35 createModelEvent -> parseModelEvent round-trip parity
@@ -315,17 +416,17 @@ async function runSelfTest() {
       type: "model",
       modelId: "test-org/Test-Multi",
       title: "test-org/Test-Multi",
-      infoHashHex: actualMulti.infoHashV1,
-      infoHashV2Hex: actualMulti.infoHashV2,
-      totalSize: streamedMulti.reduce((s, f) => s + f.length, 0),
+      infoHashHex: lastActual.infoHashV1,
+      infoHashV2Hex: lastActual.infoHashV2,
+      totalSize: lastStreamed.reduce((s, f) => s + f.length, 0),
       revision: "0123456789abcdef0123456789abcdef01234567",
       upstream: "https://huggingface.co/test-org/Test-Multi",
-      formats: detectFormats(streamedMulti.map((f) => f.path)),
+      formats: detectFormats(lastStreamed.map((f) => f.path)),
       description: "self-test model",
       trackers: DEFAULT_TRACKERS,
       webSeeds: [sampleBep19],
       flatWebSeeds: [sampleFlat],
-      files: streamedMulti.map((r) => ({
+      files: lastStreamed.map((r) => ({
         name: r.path,
         size: r.length,
         sha256: r.sha256,
@@ -336,7 +437,7 @@ async function runSelfTest() {
   );
   const parsed = parseModelEvent(signed);
   if (!parsed) throw new Error("SELF-TEST FAIL (parseModelEvent returned null)");
-  if (parsed.infoHashHex !== actualMulti.infoHashV1 || parsed.infoHashV2 !== actualMulti.infoHashV2) {
+  if (parsed.infoHashHex !== lastActual.infoHashV1 || parsed.infoHashV2 !== lastActual.infoHashV2) {
     throw new Error("SELF-TEST FAIL (NIP-35 infoHash v1/v2 round-trip mismatch)");
   }
   if (
@@ -349,8 +450,8 @@ async function runSelfTest() {
     throw new Error("SELF-TEST FAIL (NIP-35 webSeedEntries round-trip mismatch)");
   }
   if (
-    parsed.files.length !== streamedMulti.length ||
-    parsed.files.some((f, i) => f.sha256 !== streamedMulti[i].sha256 || f.piecesRoot !== streamedMulti[i].piecesRoot)
+    parsed.files.length !== lastStreamed.length ||
+    parsed.files.some((f, i) => f.sha256 !== lastStreamed[i].sha256 || f.piecesRoot !== lastStreamed[i].piecesRoot)
   ) {
     throw new Error("SELF-TEST FAIL (NIP-35 files sha256/piecesRoot round-trip mismatch)");
   }
@@ -358,7 +459,7 @@ async function runSelfTest() {
   console.log(
     JSON.stringify({
       selfTest: "PASS",
-      multi: { v1: actualMulti.infoHashV1, v2: actualMulti.infoHashV2 },
+      canonicalVectors: vectorSummary,
       single: { v1: actualSingle.infoHashV1, v2: actualSingle.infoHashV2 },
       eventId: signed.id,
     }),
@@ -471,6 +572,7 @@ async function fetchHfTreeFiles(repoId, type, commitSha) {
     const page = await res.json();
     for (const item of page) {
       if (item.type === "file") {
+        if (shouldExcludePath(item.path)) continue;
         all.push({
           path: item.path,
           size: Number(item.size || 0),
@@ -854,19 +956,21 @@ async function processJob(job, sk, lane) {
   const { repoId, type, commitSha } = job;
   console.error(`[archiver] START ${job.id} ${type}:${repoId}@${commitSha.slice(0, 12)} (${job.source})`);
 
-  // Re-check catalog in case it arrived while waiting in queue
-  const existing = await findExistingArchive(repoId, type, commitSha);
-  if (existing) {
-    job.status = "completed";
-    job.completedAt = Math.floor(Date.now() / 1000);
-    job.filesDone = job.filesTotal;
-    job.bytesDone = job.bytesTotal;
-    job.infoHash = existing.infoHash;
-    job.infoHashV2 = existing.infoHashV2;
-    job.eventId = existing.eventId;
-    job.currentFile = null;
-    saveState();
-    return;
+  // Re-check catalog in case it arrived while waiting in queue (unless job.force is set)
+  if (!job.force) {
+    const existing = await findExistingArchive(repoId, type, commitSha);
+    if (existing) {
+      job.status = "completed";
+      job.completedAt = Math.floor(Date.now() / 1000);
+      job.filesDone = job.filesTotal;
+      job.bytesDone = job.bytesTotal;
+      job.infoHash = existing.infoHash;
+      job.infoHashV2 = existing.infoHashV2;
+      job.eventId = existing.eventId;
+      job.currentFile = null;
+      saveState();
+      return;
+    }
   }
 
   const meta = await fetchHfRepoMeta(repoId, type, commitSha);
@@ -875,10 +979,18 @@ async function processJob(job, sk, lane) {
   job.filesTotal = files.length;
   job.bytesTotal = totalBytes;
 
-  const pieceLength = suggestPieceLength(totalBytes);
-  const name = repoId.split("/").pop();
-  const isSingleFile = files.length === 1;
+  // Canonical Packing v1 (bit-identical infohash_v1 + infohash_v2 with OpenFace Spec v1):
+  //   - name: <org>--<repo>@<commit_12>
+  //   - piece length: canonicalPieceLength(totalBytes)
+  //   - BEP-47 .pad only on non-empty files with a later non-empty file (no trailing pad)
+  //   - always multi-file layout (`info.files` + `file tree`)
+  const pieceLength = canonicalPieceLength(totalBytes);
+  const name = canonicalRepoName(repoId, commitSha);
   const hfPathPrefix = type === "dataset" ? `datasets/${repoId}` : repoId;
+  let lastNonEmptyIdx = -1;
+  for (let i = 0; i < files.length; i++) {
+    if (files[i].size > 0) lastNonEmptyIdx = i;
+  }
 
   const results = new Array(files.length);
   let nextIdx = 0;
@@ -902,7 +1014,8 @@ async function processJob(job, sk, lane) {
       job.currentFile = f.path;
       const encPath = f.path.split("/").map(encodeURIComponent).join("/");
       const url = `https://huggingface.co/${hfPathPrefix}/resolve/${commitSha}/${encPath}`;
-      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, !isSingleFile, onBytes);
+      const padToBoundary = idx < lastNonEmptyIdx;
+      const r = await streamFileZeroDisk(url, f.size, f.lfsSha256, pieceLength, padToBoundary, onBytes);
       results[idx] = { path: f.path, ...r };
       job.filesDone += 1;
     }
@@ -914,6 +1027,7 @@ async function processJob(job, sk, lane) {
     name,
     pieceLength,
     fileResults: results,
+    forceMultiFile: true,
   });
 
   const bep19WebSeed = `https://nostrface.co/ws/${type}/${repoId}/${commitSha}/`;
@@ -950,20 +1064,35 @@ async function processJob(job, sk, lane) {
 
   const signed = createModelEvent(input, sk);
 
-  // Publish to all configured relays (best-effort; require >= 1 OK)
+  // Publish to all configured relays in parallel with retries (require >= 1 OK)
   const acceptedBy = [];
-  for (const relayUrl of PUBLISH_RELAYS) {
-    const pool = new RelayPool([relayUrl], { timeoutMs: 8000 });
-    try {
-      await pool.connect();
-      const pub = await pool.publish(signed);
-      if (pub.accepted) acceptedBy.push(relayUrl);
-    } catch (err) {
-      console.error(`[archiver] relay publish warn (${relayUrl}): ${err.message}`);
-    } finally {
-      pool.close();
-    }
-  }
+  await Promise.all(
+    PUBLISH_RELAYS.map(async (relayUrl) => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const pool = new RelayPool([relayUrl], { timeoutMs: 15_000 });
+        try {
+          await pool.connect();
+          const pub = await pool.publish(signed);
+          if (pub.accepted) {
+            acceptedBy.push(relayUrl);
+            return;
+          }
+          console.error(
+            `[archiver] relay publish rejected (${relayUrl}, attempt ${attempt}/3)`,
+          );
+        } catch (err) {
+          console.error(
+            `[archiver] relay publish warn (${relayUrl}, attempt ${attempt}/3): ${err.message}`,
+          );
+        } finally {
+          pool.close();
+        }
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, attempt * 2500));
+        }
+      }
+    }),
+  );
   if (acceptedBy.length === 0) {
     throw new Error("Signed event was not accepted by any relay");
   }

@@ -67,10 +67,10 @@ export interface MatchedTorrent {
 function openFacePieceLength(totalBytes: number): number {
   const MiB = 1024 * 1024;
   const GiB = 1024 * MiB;
-  if (totalBytes < 64 * MiB) return 256 * 1024;
-  if (totalBytes < 512 * MiB) return 1 * MiB;
-  if (totalBytes < 4 * GiB) return 4 * MiB;
-  if (totalBytes < 32 * GiB) return 8 * MiB;
+  if (totalBytes <= 64 * MiB) return 256 * 1024;
+  if (totalBytes <= 512 * MiB) return 1 * MiB;
+  if (totalBytes <= 4 * GiB) return 4 * MiB;
+  if (totalBytes <= 32 * GiB) return 8 * MiB;
   return 16 * MiB;
 }
 
