@@ -135,12 +135,17 @@ async function* readSource(source: string | Uint8Array): AsyncGenerator<Uint8Arr
   }
 }
 
-/** Encode a dict whose keys are raw bytes (BEP-52 `piece layers`). */
+/** Encode a dict whose keys are raw bytes (BEP-52 `piece layers`).
+ *  Identical files share one `pieces root` and so one layer: a key is written
+ *  once, because a bencoded dict must not repeat a key (libtorrent 2.1 rejects it). */
 function bencodeBinaryKeyDict(entries: [Buffer, Buffer][]): Buffer {
   const sorted = [...entries].sort((x, y) => compareBytes(x[0], y[0]));
   const parts: Buffer[] = [Buffer.from("d")];
+  let prev: Buffer | undefined;
   for (const [k, v] of sorted) {
+    if (prev && compareBytes(prev, k) === 0) continue;
     parts.push(bencodeRawString(k), bencodeRawString(v));
+    prev = k;
   }
   parts.push(Buffer.from("e"));
   return Buffer.concat(parts as unknown as Parameters<typeof Buffer.concat>[0]);
