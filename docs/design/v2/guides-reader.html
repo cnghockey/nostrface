@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>DOC-01 // Pull Any Open-Weight Model in 30 Seconds — Field Manual</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "background": "#111416",
+            "surface-container-highest": "#333537",
+            "on-secondary-fixed-variant": "#614000",
+            "inverse-on-surface": "#2e3133",
+            "surface-container-high": "#282a2c",
+            "on-background": "#e2e2e5",
+            "on-primary-container": "#007236",
+            "on-tertiary-container": "#5a636e",
+            "on-tertiary": "#28313b",
+            "primary": "#f5fff2",
+            "outline": "#849584",
+            "tertiary-fixed-dim": "#bec7d3",
+            "on-secondary-fixed": "#281800",
+            "on-primary-fixed-variant": "#005225",
+            "surface-container-lowest": "#0c0e10",
+            "on-surface-variant": "#bacbb9",
+            "error-container": "#93000a",
+            "inverse-primary": "#006d34",
+            "surface": "#111416",
+            "error": "#ffb4ab",
+            "on-tertiary-fixed": "#131c25",
+            "surface-dim": "#111416",
+            "secondary-container": "#fdaf00",
+            "secondary-fixed-dim": "#ffba43",
+            "surface-container": "#1e2022",
+            "surface-variant": "#333537",
+            "inverse-surface": "#e2e2e5",
+            "surface-tint": "#00e473",
+            "outline-variant": "#3b4a3d",
+            "on-primary-fixed": "#00210b",
+            "on-error": "#690005",
+            "secondary": "#ffd393",
+            "surface-container-low": "#1a1c1e",
+            "surface-bright": "#37393c",
+            "on-tertiary-fixed-variant": "#3f4852",
+            "on-secondary-container": "#694600",
+            "tertiary-fixed": "#dae3f0",
+            "primary-container": "#39ff88",
+            "primary-fixed": "#63ff95",
+            "on-surface": "#e2e2e5",
+            "primary-fixed-dim": "#00e473",
+            "on-error-container": "#ffdad6",
+            "tertiary-container": "#d7e0ed",
+            "secondary-fixed": "#ffddaf",
+            "tertiary": "#fbfbff",
+            "on-primary": "#003918",
+            "on-secondary": "#432c00"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-lg": "1rem",
+            "margin": "1rem",
+            "space-xs": "0.25rem",
+            "gutter": "0.75rem",
+            "space-sm": "0.5rem",
+            "space-md": "0.75rem",
+            "space-xl": "1.5rem"
+          },
+          "fontFamily": {
+            "body-lg": ["JetBrains Mono"],
+            "headline-md": ["Space Grotesk"],
+            "headline-sm": ["Space Grotesk"],
+            "headline-lg-mobile": ["Space Grotesk"],
+            "body-md": ["JetBrains Mono"],
+            "headline-lg": ["Space Grotesk"],
+            "body-sm": ["JetBrains Mono"],
+            "label-lg": ["JetBrains Mono"],
+            "label-sm": ["JetBrains Mono"]
+          },
+          "fontSize": {
+            "body-lg": ["14px", { "lineHeight": "22px", "fontWeight": "400" }],
+            "headline-md": ["24px", { "lineHeight": "30px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-md": ["13px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "label-lg": ["12px", { "lineHeight": "16px", "letterSpacing": "0.06em", "fontWeight": "600" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.08em", "fontWeight": "500" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .terminal-grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(59, 74, 61, 0.16) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(59, 74, 61, 0.16) 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    .phosphor-glow {
+      box-shadow: 0 0 12px rgba(57, 255, 136, 0.18);
+    }
+    .material-symbols-outlined {
+      font-size: 16px;
+      line-height: 1;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface-container-lowest text-on-surface font-body-md text-body-md antialiased terminal-grid-bg min-h-screen flex flex-col">
+<header class="sticky top-0 z-50 w-full bg-surface-container-lowest dark:bg-surface-container-lowest border-b border-outline-variant dark:border-outline-variant">
+<div class="flex justify-between items-center w-full px-margin max-w-7xl mx-auto h-14">
+<div class="flex items-center gap-8">
+<a class="flex items-center gap-2.5 group" href="#">
+<span class="w-2.5 h-2.5 rounded bg-primary-container phosphor-glow inline-block"></span>
+<span class="font-headline-sm text-headline-sm text-primary dark:text-primary tracking-tight">OpenWeights</span>
+</a>
+<nav aria-label="Primary Navigation" class="hidden md:flex items-center gap-6">
+<a class="text-primary-container dark:text-primary-container border-b-2 border-primary-container dark:border-primary-container pb-1 font-label-lg text-label-lg transition-colors duration-150" href="#">Discover</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container dark:hover:text-primary-container hover:border-primary-container dark:hover:border-primary-container transition-colors duration-150" href="#">Search</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container dark:hover:text-primary-container hover:border-primary-container dark:hover:border-primary-container transition-colors duration-150" href="#">Swarm</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container dark:hover:text-primary-container hover:border-primary-container dark:hover:border-primary-container transition-colors duration-150" href="#">Publish</a>
+<a class="text-on-surface-variant dark:text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container dark:hover:text-primary-container hover:border-primary-container dark:hover:border-primary-container transition-colors duration-150" href="#">Settings</a>
+</nav>
+</div>
+<div class="flex items-center gap-3">
+<div class="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded bg-surface-container-low border border-outline-variant">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>
+<span class="font-label-sm text-label-sm text-primary-container">3/3 relays</span>
+</div>
+<button aria-label="npub avatar" class="flex items-center gap-2 px-2.5 py-1 rounded bg-surface-container-low border border-outline-variant hover:border-primary-container transition-colors duration-150" type="button">
+<span class="material-symbols-outlined text-primary-container" data-icon="terminal">terminal</span>
+<span class="font-label-sm text-label-sm text-on-surface">npub1...8x9k</span>
+</button>
+</div>
+</div>
+</header>
+<main class="flex-1 w-full max-w-7xl mx-auto px-margin py-8">
+<div class="flex flex-col lg:flex-row gap-8 items-start">
+<aside class="w-full lg:w-[240px] shrink-0 lg:sticky lg:top-20 space-y-6">
+<a class="inline-flex items-center gap-1.5 font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container transition-colors duration-150" href="#">
+<span>← FIELD MANUAL</span>
+</a>
+<div class="bg-surface-container-low border border-outline-variant rounded-lg p-space-lg space-y-3">
+<div class="font-label-sm text-label-sm text-on-surface-variant">ON THIS PAGE</div>
+<nav aria-label="Playbook Steps" class="space-y-1">
+<a class="toc-link flex items-center justify-between px-2.5 py-1.5 rounded bg-surface-container border-l-2 border-primary-container text-primary-container font-body-sm text-body-sm" data-toc-link="step-01" href="#step-01">
+<span>01 Install CLI</span>
+<span class="material-symbols-outlined text-primary-container" data-icon="check_circle">check_circle</span>
+</a>
+<a class="toc-link flex items-center justify-between px-2.5 py-1.5 rounded border-l-2 border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150 font-body-sm text-body-sm" data-toc-link="step-02" href="#step-02">
+<span>02 Pull Modes</span>
+<span class="w-1.5 h-1.5 rounded-full bg-outline-variant"></span>
+</a>
+<a class="toc-link flex items-center justify-between px-2.5 py-1.5 rounded border-l-2 border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150 font-body-sm text-body-sm" data-toc-link="step-03" href="#step-03">
+<span>03 Resume &amp; HTTPS</span>
+<span class="w-1.5 h-1.5 rounded-full bg-outline-variant"></span>
+</a>
+<a class="toc-link flex items-center justify-between px-2.5 py-1.5 rounded border-l-2 border-transparent text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150 font-body-sm text-body-sm" data-toc-link="step-04" href="#step-04">
+<span>04 Essential Flags</span>
+<span class="w-1.5 h-1.5 rounded-full bg-outline-variant"></span>
+</a>
+</nav>
+<div class="pt-2 border-t border-outline-variant">
+<button class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded bg-surface-container-lowest border border-outline-variant hover:border-primary-container text-on-surface hover:text-primary-container font-label-lg text-label-lg transition-colors duration-150" id="share-dossier-btn" type="button">
+<span class="material-symbols-outlined" data-icon="link">link</span>
+<span id="share-dossier-label">Share Dossier</span>
+</button>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant rounded-lg p-space-lg space-y-2.5">
+<div class="font-label-sm text-label-sm text-on-surface-variant">PLAYBOOK INDEX</div>
+<ul class="space-y-1 font-body-sm text-body-sm">
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded bg-surface-container text-primary-container border border-outline-variant" href="#">
+<span class="font-label-sm text-label-sm">DOC-01</span>
+<span class="truncate">Quickstart CLI</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-02</span>
+<span class="truncate">BEP-52 Torrents</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-03</span>
+<span class="truncate">Nostr Kind:2003</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-04</span>
+<span class="truncate">Headless Seeder</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-05</span>
+<span class="truncate">GGUF Quantization</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-06</span>
+<span class="truncate">Relay Auth &amp; NIP-98</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-07</span>
+<span class="truncate">Air-Gapped Verify</span>
+</a>
+</li>
+<li>
+<a class="flex items-center gap-2 px-2 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors duration-150" href="#">
+<span class="font-label-sm text-label-sm text-outline">DOC-08</span>
+<span class="truncate">Zap Bounty Nodes</span>
+</a>
+</li>
+</ul>
+</div>
+</aside>
+<article class="flex-1 max-w-[880px] w-full space-y-8">
+<header class="bg-surface-container-low border border-outline-variant rounded-lg p-6 space-y-4">
+<div class="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>
+<span class="font-label-sm text-label-sm text-primary-container">DOC-01 // DOWNLOAD &amp; CLI · 2 MIN READ</span>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-primary">
+            Pull Any Open-Weight Model in 30 Seconds
+          </h1>
+<p class="font-body-lg text-body-lg text-on-surface-variant max-w-2xl">
+            Fetch, cryptographically verify, and seed open-weight AI models directly from decentralized Nostr relays and BEP-52 hybrid swarms—with zero centralized registry lock-in.
+          </p>
+<div class="flex flex-wrap gap-2 pt-1">
+<span class="px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant font-label-sm text-label-sm text-primary-container">BEP-52 HYBRID</span>
+<span class="px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant font-label-sm text-label-sm text-tertiary-fixed-dim">SHA-256 VERIFIED</span>
+<span class="px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant font-label-sm text-label-sm text-tertiary-fixed-dim">NOSTR KIND:2003</span>
+<span class="px-2.5 py-1 rounded bg-surface-container-lowest border border-outline-variant font-label-sm text-label-sm text-secondary-container">AUTO-RESUME</span>
+</div>
+</header>
+<section class="bg-surface-container-low border border-outline-variant rounded-lg overflow-hidden">
+<div class="px-4 py-2.5 bg-surface-container-lowest border-b border-outline-variant flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">SCHEMATIC // SWARM_INGEST_TOPOLOGY</span>
+<span class="font-label-sm text-label-sm text-primary-container">LIVE_SIGNAL</span>
+</div>
+<div class="p-6 bg-surface-container-lowest">
+<svg aria-label="NostrFace CLI branching into Full Repo + Seed, Single GGUF --include, and Direct InfoHash" class="w-full h-auto" role="img" viewbox="0 0 820 220">
+<defs>
+<filter height="140%" id="glow-green" width="140%" x="-20%" y="-20%">
+<fegaussianblur result="blur" stddeviation="3"></fegaussianblur>
+<fecomposite in="SourceGraphic" in2="blur" operator="over"></fecomposite>
+</filter>
+</defs>
+<path d="M 210 110 L 320 110 L 320 42 L 430 42" fill="none" stroke="#39ff88" stroke-dasharray="4 3" stroke-width="1.5"></path>
+<path d="M 210 110 L 430 110" fill="none" stroke="#4dd8ff" stroke-width="1.5"></path>
+<path d="M 210 110 L 320 110 L 320 178 L 430 178" fill="none" stroke="#3b4a3d" stroke-width="1.5"></path>
+<circle cx="320" cy="110" fill="#39ff88" filter="url(#glow-green)" r="4"></circle>
+<circle cx="430" cy="42" fill="#39ff88" r="3.5"></circle>
+<circle cx="430" cy="110" fill="#4dd8ff" r="3.5"></circle>
+<circle cx="430" cy="178" fill="#849584" r="3.5"></circle>
+<rect fill="#1a1c1e" height="68" rx="4" stroke="#39ff88" stroke-width="1.5" width="194" x="16" y="76"></rect>
+<text fill="#39ff88" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" x="32" y="104">ENTRY_POINT</text>
+<text fill="#f5fff2" font-family="Space Grotesk, sans-serif" font-size="16" font-weight="700" x="32" y="126">NostrFace CLI</text>
+<rect fill="#1a1c1e" height="56" rx="4" stroke="#39ff88" stroke-width="1" width="374" x="430" y="14"></rect>
+<text fill="#39ff88" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" x="448" y="38">Full Repo + Seed</text>
+<text fill="#bacbb9" font-family="JetBrains Mono, monospace" font-size="11" x="448" y="56">nf pull &lt;repo&gt; · BEP-52 swarm + auto-seed</text>
+<rect fill="#1a1c1e" height="56" rx="4" stroke="#4dd8ff" stroke-width="1" width="374" x="430" y="82"></rect>
+<text fill="#4dd8ff" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" x="448" y="106">Single GGUF --include</text>
+<text fill="#bacbb9" font-family="JetBrains Mono, monospace" font-size="11" x="448" y="124">Selective file filter · Q4_K_M / Q8_0</text>
+<rect fill="#1a1c1e" height="56" rx="4" stroke="#3b4a3d" stroke-width="1" width="374" x="430" y="150"></rect>
+<text fill="#e2e2e5" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" x="448" y="174">Direct InfoHash</text>
+<text fill="#bacbb9" font-family="JetBrains Mono, monospace" font-size="11" x="448" y="192">magnet:?xt=urn:btmh:1220... · Zero-relay</text>
+</svg>
+</div>
+<div class="px-4 py-2 bg-surface-container border-t border-outline-variant flex flex-wrap items-center justify-between gap-2 font-label-sm text-label-sm text-on-surface-variant">
+<span>FIG 1.1 // CLIENT_ROUTING_MODES</span>
+<span>TRANSPORT: BEP-52 + HTTPS_FALLBACK</span>
+</div>
+</section>
+<section class="bg-surface-container-low border border-outline-variant rounded-lg p-6 space-y-4 scroll-mt-20" id="step-01">
+<div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex items-center gap-3">
+<span class="px-2 py-0.5 rounded bg-surface-container-lowest border border-primary-container font-label-sm text-label-sm text-primary-container">STEP 01</span>
+<h2 class="font-headline-md text-headline-md text-primary">Install CLI</h2>
+</div>
+<div aria-label="CLI Runtime Switcher" class="inline-flex rounded bg-surface-container-lowest border border-outline-variant p-0.5" role="tablist">
+<button class="runtime-tab px-3 py-1 rounded font-label-sm text-label-sm bg-primary-container text-on-primary transition-colors duration-150" data-runtime="rust" type="button">Rust nf</button>
+<button class="runtime-tab px-3 py-1 rounded font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-runtime="go" type="button">Go nf-go</button>
+<button class="runtime-tab px-3 py-1 rounded font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-runtime="node" type="button">Node</button>
+<button class="runtime-tab px-3 py-1 rounded font-label-sm text-label-sm text-on-surface-variant hover:text-on-surface transition-colors duration-150" data-runtime="docker" type="button">Docker</button>
+</div>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+            Install the native binary for your environment. The Rust <code class="text-primary-container">nf</code> binary includes built-in BEP-52 torrenting and Nostr relay pooling.
+          </p>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3 flex items-center justify-between gap-4">
+<div class="overflow-x-auto whitespace-nowrap font-body-md text-body-md">
+<span class="text-outline select-none">$ </span>
+<code class="text-primary" id="install-cmd">cargo install nostrface-cli --locked</code>
+</div>
+<button class="copy-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container border border-outline-variant hover:border-primary-container text-on-surface-variant hover:text-primary-container font-label-sm text-label-sm transition-colors duration-150" data-copy-target="install-cmd" type="button">
+<span class="material-symbols-outlined" data-icon="content_copy">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+</section>
+<section class="bg-surface-container-low border border-outline-variant rounded-lg p-6 space-y-5 scroll-mt-20" id="step-02">
+<div class="flex items-center gap-3">
+<span class="px-2 py-0.5 rounded bg-surface-container-lowest border border-primary-container font-label-sm text-label-sm text-primary-container">STEP 02</span>
+<h2 class="font-headline-md text-headline-md text-primary">Pull Modes</h2>
+</div>
+<div class="space-y-2">
+<div class="font-label-sm text-label-sm text-on-surface-variant">A // FULL REPO + SEED TO SWARM</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3 flex items-center justify-between gap-4">
+<div class="overflow-x-auto whitespace-nowrap font-body-md text-body-md">
+<span class="text-outline select-none">$ </span>
+<code class="text-primary" id="cmd-full">nf pull meta-llama/Llama-3.3-70B-Instruct --seed</code>
+</div>
+<button class="copy-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container border border-outline-variant hover:border-primary-container text-on-surface-variant hover:text-primary-container font-label-sm text-label-sm transition-colors duration-150" data-copy-target="cmd-full" type="button">
+<span class="material-symbols-outlined" data-icon="content_copy">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+</div>
+<div class="space-y-2">
+<div class="font-label-sm text-label-sm text-on-surface-variant">B // SINGLE GGUF QUANTIZATION</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3 flex items-center justify-between gap-4">
+<div class="overflow-x-auto whitespace-nowrap font-body-md text-body-md">
+<span class="text-outline select-none">$ </span>
+<code class="text-primary" id="cmd-gguf">nf pull bartowski/Qwen2.5-32B-GGUF --include "*Q4_K_M.gguf"</code>
+</div>
+<button class="copy-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container border border-outline-variant hover:border-primary-container text-on-surface-variant hover:text-primary-container font-label-sm text-label-sm transition-colors duration-150" data-copy-target="cmd-gguf" type="button">
+<span class="material-symbols-outlined" data-icon="content_copy">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+</div>
+<div class="space-y-2">
+<div class="font-label-sm text-label-sm text-on-surface-variant">C // DIRECT BEP-52 INFOHASH (ZERO-RELAY)</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3 flex items-center justify-between gap-4">
+<div class="overflow-x-auto whitespace-nowrap font-body-md text-body-md">
+<span class="text-outline select-none">$ </span>
+<code class="text-primary" id="cmd-hash">nf pull btmh:1220a8f4c9e2d1b07f3a5c8e9d2b1f4a6c8e0d2b4f6a8c0e2d4f6a8b0c2d4e6f</code>
+</div>
+<button class="copy-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container border border-outline-variant hover:border-primary-container text-on-surface-variant hover:text-primary-container font-label-sm text-label-sm transition-colors duration-150" data-copy-target="cmd-hash" type="button">
+<span class="material-symbols-outlined" data-icon="content_copy">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+</div>
+</section>
+<section class="bg-surface-container-low border border-outline-variant rounded-lg p-6 space-y-4 scroll-mt-20" id="step-03">
+<div class="flex items-center gap-3">
+<span class="px-2 py-0.5 rounded bg-surface-container-lowest border border-primary-container font-label-sm text-label-sm text-primary-container">STEP 03</span>
+<h2 class="font-headline-md text-headline-md text-primary">Resume &amp; HTTPS</h2>
+</div>
+<p class="font-body-md text-body-md text-on-surface-variant">
+            Interrupted transfers automatically resume from the last verified Merkle piece. Force HTTPS web-seed fallback when operating behind strict corporate NATs.
+          </p>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3 flex items-center justify-between gap-4">
+<div class="overflow-x-auto whitespace-nowrap font-body-md text-body-md">
+<span class="text-outline select-none">$ </span>
+<code class="text-primary" id="cmd-resume">nf pull deepseek-ai/DeepSeek-R1-Distill-Qwen-32B --resume --https-fallback</code>
+</div>
+<button class="copy-btn shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container border border-outline-variant hover:border-primary-container text-on-surface-variant hover:text-primary-container font-label-sm text-label-sm transition-colors duration-150" data-copy-target="cmd-resume" type="button">
+<span class="material-symbols-outlined" data-icon="content_copy">content_copy</span>
+<span>Copy</span>
+</button>
+</div>
+<div class="bg-surface-container-lowest border border-primary-container rounded p-4 flex items-start gap-3 phosphor-glow">
+<span class="material-symbols-outlined text-primary-container mt-0.5" data-icon="verified_user">verified_user</span>
+<div class="space-y-1">
+<div class="font-label-lg text-label-lg text-primary-container">SHA-256 + .part.chunks auto-resume</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                Every 16 MiB piece is hashed against the BEP-52 Merkle root before writing to disk. Partial downloads store state in <code class="text-primary">.part.chunks</code>, guaranteeing zero-corruption resume across P2P and HTTPS mirrors.
+              </p>
+</div>
+</div>
+</section>
+<section class="bg-surface-container-low border border-outline-variant rounded-lg p-6 space-y-4 scroll-mt-20" id="step-04">
+<div class="flex items-center gap-3">
+<span class="px-2 py-0.5 rounded bg-surface-container-lowest border border-primary-container font-label-sm text-label-sm text-primary-container">STEP 04</span>
+<h2 class="font-headline-md text-headline-md text-primary">Essential Flags</h2>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--include &lt;glob&gt;</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Filter specific weights or GGUF quantizations (e.g. <code class="text-on-surface">*Q4_K_M*</code>).</p>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--seed</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Keep the BEP-52 swarm active after download completes.</p>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--relay &lt;wss://&gt;</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Pin a custom Nostr relay for Kind:2003 torrent announcements.</p>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--https-fallback</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Enable parallel HTTP range requests from verified web-seeds.</p>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--verify-only</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Audit local model weights against the Nostr-signed Merkle root.</p>
+</div>
+<div class="bg-surface-container-lowest border border-outline-variant rounded p-3.5 space-y-1">
+<div class="font-body-md text-body-md text-primary-container">--max-up &lt;MB/s&gt;</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Throttle outbound swarm bandwidth for metered links.</p>
+</div>
+</div>
+</section>
+<footer class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+<a class="bg-surface-container-low border border-outline-variant hover:border-primary-container rounded-lg p-4 flex items-center justify-between transition-colors duration-150 group" href="#">
+<div class="space-y-1">
+<div class="font-label-sm text-label-sm text-on-surface-variant">← PREVIOUS</div>
+<div class="font-headline-sm text-headline-sm text-primary group-hover:text-primary-container transition-colors duration-150">Field Manual Index</div>
+</div>
+</a>
+<a class="bg-surface-container-low border border-outline-variant hover:border-primary-container rounded-lg p-4 flex items-center justify-between text-right transition-colors duration-150 group" href="#">
+<div class="w-full space-y-1">
+<div class="font-label-sm text-label-sm text-primary-container">NEXT DOSSIER →</div>
+<div class="font-headline-sm text-headline-sm text-primary group-hover:text-primary-container transition-colors duration-150">DOC-02 // BEP-52 Torrents</div>
+</div>
+</a>
+</footer>
+</article>
+</div>
+</main>
+<script>
+    (function () {
+      const commands = {
+        rust: "cargo install nostrface-cli --locked",
+        go: "go install github.com/nostrface/nf-go@latest",
+        node: "npx @nostrface/cli@latest --version",
+        docker: "docker run --rm -v $(pwd)/models:/models ghcr.io/nostrface/nf:latest"
+      };
+
+      const runtimeTabs = document.querySelectorAll(".runtime-tab");
+      const installCmdEl = document.getElementById("install-cmd");
+
+      runtimeTabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          const runtime = tab.getAttribute("data-runtime");
+          if (commands[runtime]) {
+            installCmdEl.textContent = commands[runtime];
+          }
+          runtimeTabs.forEach((t) => {
+            t.classList.remove("bg-primary-container", "text-on-primary");
+            t.classList.add("text-on-surface-variant", "hover:text-on-surface");
+          });
+          tab.classList.add("bg-primary-container", "text-on-primary");
+          tab.classList.remove("text-on-surface-variant", "hover:text-on-surface");
+        });
+      });
+
+      document.querySelectorAll(".copy-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetId = btn.getAttribute("data-copy-target");
+          const codeEl = document.getElementById(targetId);
+          if (!codeEl) return;
+          navigator.clipboard.writeText(codeEl.textContent.trim()).then(() => {
+            const label = btn.querySelector("span:last-child");
+            const prev = label.textContent;
+            label.textContent = "Copied";
+            btn.classList.add("border-primary-container", "text-primary-container");
+            setTimeout(() => {
+              label.textContent = prev;
+              btn.classList.remove("border-primary-container", "text-primary-container");
+            }, 1400);
+          });
+        });
+      });
+
+      const shareBtn = document.getElementById("share-dossier-btn");
+      const shareLabel = document.getElementById("share-dossier-label");
+      if (shareBtn && shareLabel) {
+        shareBtn.addEventListener("click", () => {
+          navigator.clipboard.writeText(window.location.href).then(() => {
+            shareLabel.textContent = "Link Copied";
+            setTimeout(() => {
+              shareLabel.textContent = "Share Dossier";
+            }, 1500);
+          });
+        });
+      }
+    })();
+  </script>
+</body></html>

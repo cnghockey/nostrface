@@ -1,11 +1,19 @@
 /**
- * Visual How-To Guides data (`/guides` & `/guides/:slug`).
- * Shared between the Guides hub, guide detail views, CommandPalette, and tests.
+ * NostrFace Operator Field Manual (`/guides` & `/guides/:slug`).
+ * 12 original technical dossiers (`DOC-01` .. `DOC-12`) across 5 mission tracks,
+ * designed from the NostrFace v2 Stitch Field Manual screens.
  */
 
-export type GuideCategory = "all" | "download" | "runtimes" | "seeding" | "nostr";
+export type GuideCategory =
+  | "all"
+  | "download"
+  | "runtimes"
+  | "seeding"
+  | "nostr"
+  | "opsec";
 
 export interface GuideCommand {
+  label?: string;
   cmd: string;
   note?: string;
 }
@@ -18,6 +26,7 @@ export interface GuideTab {
 }
 
 export interface GuideStep {
+  shortLabel: string;
   title: string;
   body: string;
   commands?: GuideCommand[];
@@ -35,14 +44,22 @@ export interface GuideFlagRow {
 }
 
 export interface GuideItem {
+  docCode: string;
   slug: string;
+  shortTitle: string;
   category: Exclude<GuideCategory, "all">;
   badge: string;
   readTime: string;
   title: string;
   summary: string;
+  oneLiner: string;
+  schematicTitle: string;
+  schematicFigure: string;
+  schematicTransport: string;
   diagramCaption: string;
   highlights: string[];
+  featured?: boolean;
+  opsec?: boolean;
   steps: GuideStep[];
   quickRefTitle?: string;
   quickRef?: GuideFlagRow[];
@@ -52,176 +69,397 @@ export interface GuideItem {
   };
 }
 
-export const GUIDE_CATEGORIES: { id: GuideCategory; label: string }[] = [
-  { id: "all", label: "All Guides" },
-  { id: "download", label: "Download & CLI" },
-  { id: "runtimes", label: "Python, Ollama & vLLM" },
-  { id: "seeding", label: "Seeding & Nodes" },
-  { id: "nostr", label: "Nostr, Publish & Trust" },
+export interface HeroMissionGoal {
+  id: string;
+  label: string;
+  slug: string;
+  docCode: string;
+  command: string;
+  outputLines: { text: string; tone?: "dim" | "ok" | "info" | "warn" }[];
+  badges: { label: string; tone: "ok" | "info" | "warn" }[];
+  statusTag: string;
+}
+
+export const GUIDE_CATEGORIES: { id: GuideCategory; code: string; label: string }[] = [
+  { id: "all", code: "00", label: "All Dossiers" },
+  { id: "download", code: "01", label: "Download & CLI" },
+  { id: "runtimes", code: "02", label: "Local Inference" },
+  { id: "seeding", code: "03", label: "Swarm Seeding" },
+  { id: "nostr", code: "04", label: "Nostr & Trust" },
+  { id: "opsec", code: "05", label: "Privacy & OPSEC" },
+];
+
+export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
+  {
+    id: "pull",
+    label: "Pull Weights",
+    slug: "quickstart",
+    docCode: "DOC-01",
+    command: 'nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed',
+    outputLines: [
+      { text: "[nostr] resolved kind:2003 signed by _@nostrface.co · OK", tone: "ok" },
+      { text: "[bt-v2] hybrid swarm active · peers + 8× BEP-19 WebSeed streams", tone: "info" },
+      { text: "[bep-52] sha-256 merkle verification enabled (.part.chunks resume)", tone: "dim" },
+      { text: "[████████████████████] 100% // verified & seeding to swarm", tone: "ok" },
+    ],
+    badges: [
+      { label: "NOSTR kind:2003", tone: "ok" },
+      { label: "BT v1+v2", tone: "info" },
+      { label: "8× WebSeed", tone: "warn" },
+    ],
+    statusTag: "VERIFIED_SWARM",
+  },
+  {
+    id: "vllm",
+    label: "Python / vLLM",
+    slug: "python-hf",
+    docCode: "DOC-03",
+    command: "nf serve --port 8787 & HF_ENDPOINT=http://127.0.0.1:8787 vllm serve Qwen/Qwen3.8-27B",
+    outputLines: [
+      { text: "[proxy] local HF_ENDPOINT listening on http://127.0.0.1:8787", tone: "ok" },
+      { text: "[nostr] pinned revision resolved via signed kind:2003 manifest", tone: "info" },
+      { text: "[verify] per-file SHA-256 digest checked before streaming to Python", tone: "dim" },
+      { text: "[vllm] model loaded with zero code changes", tone: "ok" },
+    ],
+    badges: [
+      { label: "HF_ENDPOINT", tone: "ok" },
+      { label: "ZERO CODE DIFF", tone: "info" },
+      { label: "LOCALHOST ONLY", tone: "warn" },
+    ],
+    statusTag: "DROP_IN_PROXY",
+  },
+  {
+    id: "ollama",
+    label: "Ollama GGUF",
+    slug: "ollama-llamacpp",
+    docCode: "DOC-04",
+    command: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ./gguf',
+    outputLines: [
+      { text: "[filter] matched 1 of 14 files (*Q4_K_M*.gguf) · skipping 92% unused bytes", tone: "info" },
+      { text: "[http] 8 parallel range streams active (resume bitmap enabled)", tone: "dim" },
+      { text: "[verify] SHA-256 matches signed kind:2003 file hash · OK", tone: "ok" },
+      { text: "[ready] run via llama-server -m ./gguf/*Q4_K_M*.gguf or Ollama Modelfile", tone: "ok" },
+    ],
+    badges: [
+      { label: "--include GLOB", tone: "ok" },
+      { label: "−90% BANDWIDTH", tone: "info" },
+      { label: "GGUF / MLX", tone: "warn" },
+    ],
+    statusTag: "SINGLE_QUANT",
+  },
+  {
+    id: "seed",
+    label: "Cross-Seed",
+    slug: "cross-seed",
+    docCode: "DOC-06",
+    command: "nf cross-seed --auto --daemon --upload-limit 5M",
+    outputLines: [
+      { text: "[scan] inspecting ~/.cache/huggingface/hub, ~/.ollama, ~/.cache/lm-studio", tone: "dim" },
+      { text: "[match] 4 local weight repos matched Packing Standard v1.1 infohashes", tone: "info" },
+      { text: "[disk] 0 B duplicated · attaching read-only directly to live swarms", tone: "ok" },
+      { text: "[seed] announcing on DHT + trackers (cap: 5 MB/s)", tone: "ok" },
+    ],
+    badges: [
+      { label: "0 GB DUPLICATE", tone: "ok" },
+      { label: "PACKING v1.1", tone: "info" },
+      { label: "SHARED SWARMS", tone: "warn" },
+    ],
+    statusTag: "ZERO_COPY_SEED",
+  },
+  {
+    id: "publish",
+    label: "Publish on Nostr",
+    slug: "publish-archive",
+    docCode: "DOC-08",
+    command: "nf publish ./my-model --id mylab/MyModel-32B --base Qwen/Qwen3.8-27B --seed",
+    outputLines: [
+      { text: "[pack] Packing Standard v1.1 · UTF-8 sorted · indexed .pad/N · hybrid v1+v2", tone: "info" },
+      { text: "[sign] signed NIP-35 kind:2003 event with Schnorr secp256k1 key", tone: "ok" },
+      { text: "[lineage] linked base:Qwen/Qwen3.8-27B → visible in /discover/3d Forest", tone: "ok" },
+      { text: "[relays] accepted by relay.nostrface.co + relay2.nostrface.co", tone: "ok" },
+    ],
+    badges: [
+      { label: "NIP-35 kind:2003", tone: "ok" },
+      { label: "3D LINEAGE", tone: "info" },
+      { label: "NIP-07 / CLI", tone: "warn" },
+    ],
+    statusTag: "SOVEREIGN_PUBLISH",
+  },
+  {
+    id: "zaps",
+    label: "Zaps & Trust",
+    slug: "zaps-bounties",
+    docCode: "DOC-10",
+    command: "curl -s https://cake.cash/.well-known/lnurlp/nostrface | jq '{allowsNostr,nostrPubkey}'",
+    outputLines: [
+      { text: "[nip-05] _@nostrface.co verified against /.well-known/nostr.json", tone: "ok" },
+      { text: "[nip-57] lud16 nostrface@cake.cash supports allowsNostr: true + CORS", tone: "warn" },
+      { text: "[zap] WebLN + QR invoice modal + verified kind:9735 receipt tally active", tone: "ok" },
+      { text: "[wot] nostr-social-graph distance badges live on every archive card", tone: "info" },
+    ],
+    badges: [
+      { label: "NIP-57 ZAPS", tone: "warn" },
+      { label: "NIP-05 VERIFIED", tone: "ok" },
+      { label: "WEB OF TRUST", tone: "info" },
+    ],
+    statusTag: "CRYPTO_TRUST",
+  },
+  {
+    id: "relay",
+    label: "Tor & Relay",
+    slug: "relay-mirror",
+    docCode: "DOC-12",
+    command: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+    outputLines: [
+      { text: "[nsite] fetched signed kind:34128 manifest from 6 Nostr relays", tone: "ok" },
+      { text: "[blossom] verified static app blobs by SHA-256 (zero DNS required)", tone: "info" },
+      { text: "[tor] vanity .onion mirror + ws://...v5ityd.onion/relay online", tone: "warn" },
+      { text: "[relay] nf-relay mirrors full catalog in ~60 MB RAM · 0 B model storage", tone: "ok" },
+    ],
+    badges: [
+      { label: "TOR v3 .ONION", tone: "warn" },
+      { label: "NSITE BLOSSOM", tone: "info" },
+      { label: "~60 MB RAM", tone: "ok" },
+    ],
+    statusTag: "CENSORSHIP_PROOF",
+  },
 ];
 
 export const GUIDES: GuideItem[] = [
   {
+    docCode: "DOC-01",
     slug: "quickstart",
+    shortTitle: "Quickstart CLI",
     category: "download",
-    badge: "Quickstart",
-    readTime: "2 min",
+    badge: "Download & CLI",
+    readTime: "2 MIN READ",
     title: "Pull Any Open-Weight Model in 30 Seconds",
     summary:
-      "Install the standalone Rust or Go binary (zero runtime deps), pull full safetensors or a single GGUF quant over BitTorrent v1+v2 + 8× parallel WebSeeds, and verify every byte against SHA-256.",
+      "Install the standalone Rust (`nf`) or Go (`nf-go`) binary with zero runtime dependencies, pull full safetensors or a single GGUF quant over BitTorrent v1+v2 + 8× parallel WebSeeds, and verify every byte against SHA-256.",
+    oneLiner: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed",
+    schematicTitle: "SCHEMATIC // SWARM_INGEST_TOPOLOGY",
+    schematicFigure: "FIG 1.1 // CLIENT_ROUTING_MODES",
+    schematicTransport: "TRANSPORT: BEP-52 + 8x_WEBSEED",
     diagramCaption:
-      "One command resolves the signed kind:2003 event from Nostr relays, pulls from BitTorrent peers and stateless BEP-19 WebSeeds simultaneously, and resumes cleanly on interruptions.",
-    highlights: ["Rust nf & Go nf-go", "8× Parallel WebSeed", "Single-Quant --include", "Auto-Resume"],
+      "One command resolves the signed kind:2003 event from Nostr relays, pulls from BitTorrent peers and stateless BEP-19 WebSeeds simultaneously, and resumes cleanly from .part.chunks bitmaps.",
+    highlights: ["RUST NF & GO NF-GO", "BEP-52 HYBRID", "8× PARALLEL WEBSEED", "AUTO-RESUME"],
+    featured: true,
     steps: [
       {
-        title: "1. Install the CLI (zero dependencies)",
-        body: "Pick your preferred implementation — the standalone Rust binary (`nf`), the static Go binary (`nf-go`), Node (`@nostrface/cli`), or Docker. Every release is checksummed with `SHA256SUMS`.",
+        shortLabel: "01 Install CLI",
+        title: "Install the CLI (zero runtime dependencies)",
+        body: "Pick your preferred implementation — the standalone Rust binary (`nf`), static Go binary (`nf-go`), TypeScript CLI (`@nostrface/cli`), or Docker. Every release tarball is verified against `SHA256SUMS`.",
         tabs: [
           {
             id: "rust",
-            label: "Rust nf (Recommended)",
-            description: "Fast single binary (~19 MB) with 8-stream Range WebSeed, chunk bitmap resume, and libtorrent/P2P support.",
+            label: "Rust nf",
+            description: "Fast single binary (~19 MB) with 8-stream Range WebSeed, chunk bitmap resume, and P2P engine.",
             commands: [
               {
                 cmd: "curl -fsSL https://nostrface.co/install.sh | sh",
-                note: "Installs ~/.local/bin/nf (macOS & Linux, x86_64 + ARM64) and verifies SHA-256.",
+                note: "Installs ~/.local/bin/nf (macOS & Linux, x86_64 + ARM64) with SHA-256 check.",
               },
-              {
-                cmd: "nf --version",
-              },
+              { cmd: "nf --version" },
             ],
           },
           {
             id: "go",
             label: "Go nf-go",
-            description: "Zero-CGO static binary with native BitTorrent v1+v2 engine, parallel WebSeeds, and ~24 MB RAM footprint.",
+            description: "Zero-CGO static binary with native BitTorrent v1+v2, parallel WebSeeds, and ~24 MB RAM footprint.",
             commands: [
               {
                 cmd: "curl -fsSL https://nostrface.co/install-go.sh | sh",
                 note: "Installs ~/.local/bin/nf-go with SHA-256 verification.",
               },
-              {
-                cmd: "nf-go --version",
-              },
+              { cmd: "nf-go --version" },
             ],
           },
           {
             id: "node",
-            label: "Node / pnpm",
+            label: "Node / npx",
             description: "Reference TypeScript CLI with full NIP-35 publishing, local HF_ENDPOINT proxy, and relay tooling.",
             commands: [
               {
                 cmd: "npx @nostrface/cli info deepseek-ai/DeepSeek-V4.1-Flash-1214",
-                note: "Or install globally with npm i -g @nostrface/cli",
+                note: "Or install globally with npm i -g @nostrface/cli.",
               },
             ],
           },
           {
             id: "docker",
             label: "Docker",
-            description: "Run isolated pulls or long-lived seeders without installing anything on the host.",
+            description: "Isolated container run with zero host installs.",
             commands: [
               {
-                cmd: "docker run --rm -v \"$PWD/models:/data\" ghcr.io/nostrface/nf pull Qwen/Qwen3.8-27B --out /data",
+                cmd: 'docker run --rm -v "$PWD/models:/data" ghcr.io/nostrface/nf pull Qwen/Qwen3.8-27B --out /data',
               },
             ],
           },
         ],
       },
       {
-        title: "2. Pull a full repo, a single GGUF quant, or a direct infohash",
-        body: "By default, `nf pull` queries Nostr relays for the signed `kind:2003` event, prefers the official verified publisher (`_@nostrface.co`) unless you pass `--author`, and pulls over P2P + parallel HTTP WebSeeds.",
+        shortLabel: "02 Pull Modes",
+        title: "Pull full repos, single GGUF quants, or direct infohashes",
+        body: "By default, `nf pull` queries Nostr relays for the signed `kind:2003` event, prefers the verified official publisher (`_@nostrface.co`) unless you pass `--author`, and downloads over P2P + parallel HTTP WebSeeds.",
         commands: [
           {
+            label: "A // FULL REPO + SEED TO SWARM",
             cmd: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --seed",
             note: "Pulls all verified shards and stays seeding to keep the swarm immortal.",
           },
           {
+            label: "B // SINGLE GGUF QUANTIZATION",
             cmd: 'nf pull unsloth/Qwen3.8-27B-GGUF --include "*Q4_K_M*"',
-            note: "Download only the quant you want — skips 85–95% of unused files.",
+            note: "Downloads only matching files — skips 85–95% of unused quants.",
           },
           {
+            label: "C // DIRECT BEP-52 INFOHASH (SERVERLESS)",
             cmd: "nf pull <40-char-btih-or-64-char-btmh>",
-            note: "Serverless lookup directly by BitTorrent v1 or v2 infohash.",
+            note: "Resolves directly by BitTorrent v1 or v2 infohash.",
           },
         ],
       },
       {
-        title: "3. Inspect, resume, or pull HTTPS-only behind strict firewalls",
-        body: "Interrupted downloads preserve `.part.chunks` bitmaps so re-running `nf pull` resumes at the exact missing chunk without re-downloading verified files.",
+        shortLabel: "03 Resume & HTTPS",
+        title: "Auto-resume & HTTPS-only mode behind strict firewalls",
+        body: "Interrupted transfers preserve `.part.chunks` bitmaps so re-running `nf pull` skips verified shards instantly and resumes at the exact missing chunk. Behind strict corporate NATs where UDP is blocked, force HTTPS-only WebSeeds.",
         commands: [
           {
-            cmd: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214",
-            note: "Shows signed publisher, infohash v1/v2, total size, file list, and WebSeed URLs.",
-          },
-          {
             cmd: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --no-p2p",
-            note: "HTTPS-only mode via BEP-19 WebSeeds when UDP/BitTorrent ports are blocked.",
+            note: "HTTPS-only mode via stateless BEP-19 WebSeeds (no BitTorrent peer ports needed).",
           },
         ],
         callout: {
           tone: "ok",
-          title: "Zero wasted bandwidth on resume",
-          body: "Verified files on disk are skipped immediately on re-run, and partial shards resume from their saved chunk bitmap.",
+          title: "SHA-256 + .part.chunks auto-resume",
+          body: "Verified files on disk are skipped unconditionally on re-run, and partial shards resume cleanly from saved chunk bitmaps with zero corruption.",
         },
       },
     ],
-    quickRefTitle: "Essential CLI Flags",
+    quickRefTitle: "Essential Flags",
     quickRef: [
       { flag: "--include <glob>", description: "Download only matching filenames (e.g. \"*Q4_K_M*\" or \"*.json\")." },
       { flag: "--seed", description: "Keep seeding to the BitTorrent swarm after verification completes." },
-      { flag: "--no-p2p", description: "Use HTTPS BEP-19 WebSeeds only (ideal for restricted corporate/cloud networks)." },
+      { flag: "--no-p2p", description: "Use HTTPS BEP-19 WebSeeds only when UDP/BitTorrent ports are blocked." },
       { flag: "--author <npub>", description: "Pin downloads strictly to releases signed by a specific Nostr publisher." },
       { flag: "--upload-limit 5M", description: "Cap outbound BitTorrent upload bandwidth cleanly." },
+      { flag: "--relay <wss://>", description: "Query a custom clearnet or Tor .onion Nostr relay." },
     ],
-    cta: {
-      label: "Browse Discover Catalog",
-      to: "/discover",
-    },
+    cta: { label: "Browse Discover Catalog", to: "/discover" },
   },
 
   {
-    slug: "python-hf",
-    category: "runtimes",
-    badge: "Python & ML",
-    readTime: "3 min",
-    title: "Drop-In HF_ENDPOINT for Transformers, vLLM & Diffusers",
+    docCode: "DOC-02",
+    slug: "bep52-webseed",
+    shortTitle: "BEP-52 & WebSeeds",
+    category: "download",
+    badge: "Download & CLI",
+    readTime: "4 MIN READ",
+    title: "BEP-52 Hybrid Torrents & 8× Parallel WebSeeds",
     summary:
-      "Point existing Python codebases at NostrFace without changing a single import. Run a local P2P-backed Hugging Face mirror or pull straight into ~/.cache/huggingface/hub for 100% offline inference.",
+      "Understand how NostrFace merges BitTorrent v1+v2 hybrid swarms, stateless BEP-19 HTTP WebSeeds, and Packing Standard v1.1 so models download at line speed even with zero initial seeders.",
+    oneLiner: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    schematicTitle: "SCHEMATIC // HYBRID_TRANSPORT_ENGINE",
+    schematicFigure: "FIG 2.1 // BEP52_AND_BEP19_PIPELINE",
+    schematicTransport: "STANDARD: PACKING_V1.1",
     diagramCaption:
-      "Standard huggingface_hub, transformers, diffusers, and vLLM clients talk to your local nf serve endpoint over HTTP while nf fetches and SHA-256 verifies weights from the swarm.",
-    highlights: ["Zero code changes", "vLLM & Transformers", "Offline HF Cache", "SHA-256 Verified"],
+      "Every NostrFace torrent carries both a v1 SHA-1 infohash (universal client compatibility) and a v2 SHA-256 Merkle root (per-file verification), backed by stateless edge WebSeeds.",
+    highlights: ["BEP-52 HYBRID", "BEP-19 WEBSEED", "PACKING STANDARD V1.1", "SHARED SWARMS"],
     steps: [
       {
-        title: "1. Start the local HF_ENDPOINT proxy",
-        body: "`nf serve` exposes a Hugging Face Hub-compatible HTTP API on localhost (`127.0.0.1:8787`). Requests resolve Nostr `kind:2003` events, pull from P2P + WebSeeds, and verify SHA-256 digests before serving bytes to Python.",
+        shortLabel: "01 Inspect Manifest",
+        title: "Inspect hybrid hashes & WebSeed URLs before pulling",
+        body: "`nf info` prints both the 40-char `btih` (v1) and 64-char `btmh` (v2) infohashes, total byte size, file manifest, and stateless WebSeed endpoints without downloading a single weight byte.",
         commands: [
           {
-            cmd: "nf serve --port 8787",
-            note: "Binds strictly to 127.0.0.1 by default (never exposed to the public network).",
+            cmd: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            note: "Shows BEP-19 edge WebSeed URL (/ws/model/...) + upstream flat HF mirror.",
           },
         ],
       },
       {
-        title: "2. Point your Python stack at HF_ENDPOINT",
-        body: "Set `HF_ENDPOINT=http://127.0.0.1:8787` in your shell, systemd unit, or container — zero code rewrites required.",
+        shortLabel: "02 How WebSeeds Work",
+        title: "Stateless BEP-19 HTTP WebSeeds (zero central storage)",
+        body: "NostrFace never stores model binaries on central servers. Our Cloudflare edge worker exposes a stateless `/ws/model/<org>/<repo>/<rev>/` BEP-19 WebSeed that translates BitTorrent pad files (`.pad/N`) into zero-byte streams and 302-redirects real shard reads to upstream CDNs — so BitTorrent clients like qBittorrent, Transmission, `nf`, and `nf-go` pull at full speed even on brand-new 0-seeder swarms.",
+        commands: [
+          {
+            label: "EXAMPLE // STATELESS BEP-19 WEBSEED URL",
+            cmd: "https://nostrface.co/ws/model/deepseek-ai/DeepSeek-V4.1-Flash-1214/<commit>/",
+            note: "Standard BEP-19 URL — embedded automatically in every NostrFace magnet link.",
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Packing v1.1",
+        title: "Deterministic Packing Standard v1.1 cross-ecosystem interop",
+        body: "Both NostrFace and PirateFace converge on **Packing Standard v1.1** (`<org>--<repo>@<commit12>`, UTF-8 byte-sorted paths, indexed BEP-47 `.pad/0` padding, adaptive power-of-2 piece lengths). Any independent archiver hashing the same commit produces identical infohashes — uniting peers into a single deeper swarm.",
+        callout: {
+          tone: "info",
+          title: "Why hybrid v1+v2 beats v1-only or v2-only",
+          body: "v1 ensures legacy seedboxes and public UDP trackers work immediately; v2 adds per-file SHA-256 Merkle trees so corrupt pieces are rejected per 16 KiB block before touching disk.",
+        },
+      },
+    ],
+    quickRefTitle: "Packing Standard v1.1 Rules",
+    quickRef: [
+      { flag: "Piece length", description: "Adaptive power-of-2 from 256 KiB up to 32 MiB based on total archive size." },
+      { flag: "Pad files", description: "Indexed BEP-47 .pad/0, .pad/1… between multi-file entries for piece alignment." },
+      { flag: "Exclusions", description: "Strips .git, .gitattributes, .DS_Store, Thumbs.db, and __pycache__ deterministically." },
+      { flag: "Root folder", description: "<org>--<repo>@<commit_12> when a revision is pinned." },
+    ],
+    cta: { label: "Inspect Live Swarms", to: "/swarm" },
+  },
+
+  {
+    docCode: "DOC-03",
+    slug: "python-hf",
+    shortTitle: "Python & vLLM Proxy",
+    category: "runtimes",
+    badge: "Local Inference",
+    readTime: "3 MIN READ",
+    title: "Drop-In HF_ENDPOINT for Transformers, vLLM & Diffusers",
+    summary:
+      "Point existing Python codebases at NostrFace without changing a single import. Run a local P2P-backed Hugging Face mirror or pull straight into local storage for 100% offline inference.",
+    oneLiner: "HF_ENDPOINT=http://127.0.0.1:8787 vllm serve Qwen/Qwen3.8-27B",
+    schematicTitle: "SCHEMATIC // LOCAL_HF_PROXY_FLOW",
+    schematicFigure: "FIG 3.1 // ZERO_CODE_CHANGE_BRIDGE",
+    schematicTransport: "BIND: 127.0.0.1:8787",
+    diagramCaption:
+      "Standard huggingface_hub, transformers, diffusers, and vLLM clients talk to your local nf serve endpoint over localhost while nf resolves Nostr manifests and verifies SHA-256.",
+    highlights: ["ZERO CODE CHANGES", "VLLM & TRANSFORMERS", "OFFLINE CACHE", "CSRF GUARDED"],
+    steps: [
+      {
+        shortLabel: "01 Start Proxy",
+        title: "Start the local HF_ENDPOINT proxy",
+        body: "`nf serve` exposes a Hugging Face Hub-compatible HTTP API on `127.0.0.1:8787`. Every file served is checked against the signed `kind:2003` SHA-256 manifest.",
+        commands: [
+          {
+            cmd: "nf serve --port 8787",
+            note: "Binds strictly to loopback 127.0.0.1 and enforces Origin checks against browser CSRF.",
+          },
+        ],
+      },
+      {
+        shortLabel: "02 Run Stack",
+        title: "Point your Python stack at HF_ENDPOINT",
+        body: "Export `HF_ENDPOINT=http://127.0.0.1:8787` in your shell, systemd unit, or container — zero Python changes needed.",
         tabs: [
+          {
+            id: "vllm",
+            label: "vLLM / SGLang",
+            commands: [
+              {
+                cmd: "HF_ENDPOINT=http://127.0.0.1:8787 vllm serve deepseek-ai/DeepSeek-V4.1-Flash-1214 --tensor-parallel-size 4",
+                note: "Works identically with SGLang, TGI, and Ray Serve.",
+              },
+            ],
+          },
           {
             id: "transformers",
             label: "Transformers",
             commands: [
               {
                 cmd: 'HF_ENDPOINT=http://127.0.0.1:8787 python -c "from transformers import AutoModelForCausalLM; AutoModelForCausalLM.from_pretrained(\'Qwen/Qwen3.8-27B\')"',
-              },
-            ],
-          },
-          {
-            id: "vllm",
-            label: "vLLM",
-            commands: [
-              {
-                cmd: "HF_ENDPOINT=http://127.0.0.1:8787 vllm serve deepseek-ai/DeepSeek-V4.1-Flash-1214 --tensor-parallel-size 4",
-                note: "Works identically with SGLang, TGI, and Ray Serve.",
               },
             ],
           },
@@ -237,91 +475,93 @@ export const GUIDES: GuideItem[] = [
           {
             id: "offline",
             label: "100% Offline Dir",
-            description: "Prefer zero proxy at runtime? Pull once into a local directory and load directly from disk.",
+            description: "Prefer zero proxy at runtime? Pull once into a local directory and boot offline.",
             commands: [
-              {
-                cmd: "nf pull Qwen/Qwen3.8-27B --out ./weights/Qwen3.8-27B",
-              },
-              {
-                cmd: "HF_HUB_OFFLINE=1 vllm serve ./weights/Qwen3.8-27B",
-              },
+              { cmd: "nf pull Qwen/Qwen3.8-27B --out ./weights/Qwen3.8-27B" },
+              { cmd: "HF_HUB_OFFLINE=1 vllm serve ./weights/Qwen3.8-27B" },
             ],
           },
         ],
       },
       {
-        title: "3. Pin verified commits & prevent silent upstream swaps",
-        body: "Every NostrFace `kind:2003` release locks the exact commit revision and per-file SHA-256 hashes inside a signed Nostr event — so an upstream repo edit or takedown can never break reproducibility.",
+        shortLabel: "03 Reproducibility",
+        title: "Immutable commit pinning against upstream edits",
+        body: "Every NostrFace `kind:2003` release pins the exact upstream commit hash and per-file SHA-256 digests inside a Schnorr-signed event, preventing silent weight swaps or sudden DMCA takedowns from breaking training or inference pipelines.",
         callout: {
-          tone: "info",
-          title: "Security guard built into nf serve",
-          body: "The proxy refuses to serve unverified files without hashes and enforces local Origin checks against browser CSRF.",
+          tone: "ok",
+          title: "Hardened localhost proxy",
+          body: "nf serve refuses to stream files lacking verified hashes and blocks cross-origin browser requests.",
         },
       },
     ],
-    quickRefTitle: "Environment Variables",
+    quickRefTitle: "Python Environment Variables",
     quickRef: [
       { flag: "HF_ENDPOINT", description: "Set to http://127.0.0.1:8787 to route huggingface_hub through nf serve." },
       { flag: "HF_HUB_OFFLINE=1", description: "Guarantees zero outbound network calls after local pull." },
-      { flag: "HF_HOME", description: "Override Hugging Face cache root (also scanned by nf cross-seed --auto)." },
+      { flag: "HF_HOME", description: "Override Hugging Face cache root (auto-scanned by nf cross-seed --auto)." },
     ],
-    cta: {
-      label: "Open HF_ENDPOINT Node Tab",
-      to: "/cli#proxy",
-    },
+    cta: { label: "Open HF_ENDPOINT Node Tab", to: "/cli#proxy" },
   },
 
   {
+    docCode: "DOC-04",
     slug: "ollama-llamacpp",
+    shortTitle: "Ollama & llama.cpp",
     category: "runtimes",
     badge: "Local Inference",
-    readTime: "3 min",
-    title: "Run GGUF Quants in Ollama, llama.cpp & LM Studio",
+    readTime: "3 MIN READ",
+    title: "Run GGUF Quants in Ollama, llama.cpp, LM Studio & MLX",
     summary:
       "Pull only the exact GGUF quantization your GPU or Apple Silicon Mac can fit — skipping tens of gigabytes of unused quants — and launch a local OpenAI-compatible server in seconds.",
+    oneLiner: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ./gguf',
+    schematicTitle: "SCHEMATIC // SELECTIVE_QUANT_PIPELINE",
+    schematicFigure: "FIG 4.1 // SINGLE_QUANT_INGEST",
+    schematicTransport: "BANDWIDTH_SAVED: ~90%",
     diagramCaption:
-      "Selective glob filtering (--include) downloads only your target GGUF shard from the swarm and hands it straight to llama-server, Ollama, LM Studio, or MLX.",
-    highlights: ["Single-Quant Pull", "llama-server", "Ollama Modelfile", "Apple Silicon MLX"],
+      "Selective glob filtering (--include) downloads only your target GGUF shard from the swarm and hands it straight to llama-server, Ollama, LM Studio, or Apple Silicon MLX.",
+    highlights: ["SINGLE-QUANT PULL", "LLAMA-SERVER", "OLLAMA MODELFILE", "APPLE MLX"],
     steps: [
       {
-        title: "1. List files inside a GGUF archive first",
-        body: "Before downloading a 200 GB multi-quant GGUF repo, inspect its exact filenames and sizes directly from the Nostr event.",
+        shortLabel: "01 Inspect Files",
+        title: "Inspect available quants inside a GGUF archive",
+        body: "List every quant and exact byte size from the signed Nostr manifest before touching bandwidth.",
         commands: [
           {
             cmd: "nf info ggml-org/Qwen3.8-27B-GGUF",
-            note: "Prints every GGUF quant, byte size, and SHA-256 status with zero weight traffic.",
+            note: "Prints every GGUF filename, size, and SHA-256 verification status.",
           },
         ],
       },
       {
-        title: "2. Pull only your target quant",
-        body: "Use `--include` to grab a single quant (`Q4_K_M`, `Q6_K`, `Q8_0`, `IQ4_XS`, etc.).",
+        shortLabel: "02 Pull One Quant",
+        title: "Download only your target quantization",
+        body: "Pass `--include` with a glob matching your VRAM budget (`Q4_K_M`, `Q6_K`, `Q8_0`, `IQ4_XS`).",
         commands: [
           {
             cmd: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ./gguf',
-            note: "Saves 85–95% bandwidth compared to pulling the entire repository.",
+            note: "Saves 85–95% bandwidth compared to pulling an entire multi-quant repo.",
           },
         ],
       },
       {
-        title: "3. Launch with your favorite local runtime",
-        body: "Once verified on disk, load the `.gguf` (or MLX safetensors folder) directly:",
+        shortLabel: "03 Launch Runtime",
+        title: "Launch locally in llama.cpp, Ollama, LM Studio, or MLX",
+        body: "Pick your local inference engine below:",
         tabs: [
           {
             id: "llamacpp",
             label: "llama.cpp",
-            description: "Fastest direct execution with OpenAI-compatible HTTP API and built-in chat UI.",
+            description: "Direct GGUF execution with OpenAI-compatible /v1 API and built-in web UI.",
             commands: [
               {
                 cmd: "llama-server -m ./gguf/*Q4_K_M*.gguf --host 127.0.0.1 --port 8080 -ngl 99 --ctx-size 32768",
-                note: "Open http://127.0.0.1:8080 or point any OpenAI SDK at http://127.0.0.1:8080/v1.",
               },
             ],
           },
           {
             id: "ollama",
             label: "Ollama",
-            description: "Import any verified GGUF into Ollama with a 1-line Modelfile.",
+            description: "Import any verified GGUF into Ollama via a 2-line Modelfile.",
             commands: [
               {
                 cmd: 'printf "FROM ./gguf/Qwen3.8-27B-Q4_K_M.gguf\\nPARAMETER num_ctx 32768\\n" > Modelfile',
@@ -334,51 +574,107 @@ export const GUIDES: GuideItem[] = [
           {
             id: "lmstudio",
             label: "LM Studio",
-            description: "Drop the verified folder directly into LM Studio's models directory.",
+            description: "Pull directly into LM Studio's cache path with zero duplicate copy.",
             commands: [
               {
                 cmd: 'nf pull ggml-org/Qwen3.8-27B-GGUF --include "*Q4_K_M*" --out ~/.cache/lm-studio/models/ggml-org/Qwen3.8-27B-GGUF',
-                note: "Restart or refresh LM Studio — the model appears immediately with zero extra copy.",
               },
             ],
           },
           {
             id: "mlx",
-            label: "Apple Silicon MLX",
-            description: "Pull 4-bit or 8-bit MLX weights straight from NostrFace and run via mlx_lm.",
+            label: "Apple MLX",
+            description: "Pull 4-bit or 8-bit MLX weights on Apple Silicon and serve via mlx_lm.",
             commands: [
-              {
-                cmd: "nf pull mlx-community/Qwen3.8-27B-4bit --out ./mlx-qwen3.8",
-              },
-              {
-                cmd: "python -m mlx_lm.server --model ./mlx-qwen3.8 --port 8080",
-              },
+              { cmd: "nf pull mlx-community/Qwen3.8-27B-4bit --out ./mlx-qwen3.8" },
+              { cmd: "python -m mlx_lm.server --model ./mlx-qwen3.8 --port 8080" },
             ],
           },
         ],
       },
     ],
-    cta: {
-      label: "Browse GGUF Archives",
-      to: "/search?format=gguf",
-    },
+    cta: { label: "Browse GGUF Archives", to: "/search?format=gguf" },
   },
 
   {
+    docCode: "DOC-05",
+    slug: "airgapped-cluster",
+    shortTitle: "Air-Gapped Verify",
+    category: "runtimes",
+    badge: "Local Inference",
+    readTime: "4 MIN READ",
+    title: "Air-Gapped & Offline GPU Cluster Verification",
+    summary:
+      "Pull open weights once on an internet-connected staging host, carry the weights plus the signed kind:2003 JSON event across an air gap, and cryptographically verify every tensor shard offline.",
+    oneLiner: "nf verify ./DeepSeek-V4.1-Flash-1214 --id deepseek-ai/DeepSeek-V4.1-Flash-1214",
+    schematicTitle: "SCHEMATIC // AIRGAP_CUSTODY_CHAIN",
+    schematicFigure: "FIG 5.1 // OFFLINE_MERKLE_VERIFY",
+    schematicTransport: "NETWORK: AIR_GAPPED",
+    diagramCaption:
+      "Because Nostr events are self-authenticating Schnorr-signed JSON payloads, an air-gapped cluster can verify both publisher identity and per-file SHA-256 hashes with zero network access.",
+    highlights: ["ZERO INTERNET", "OFFLINE SCHNORR CHECK", "DGX / HPC READY", "TAMPER-EVIDENT"],
+    steps: [
+      {
+        shortLabel: "01 Stage Bundle",
+        title: "Pull weights + export the signed kind:2003 event on your bastion",
+        body: "Download the verified weights on a staging machine and capture the raw signed Nostr event JSON alongside them.",
+        commands: [
+          {
+            label: "A // PULL & VERIFY ON STAGING HOST",
+            cmd: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --out ./stage/ds41",
+          },
+          {
+            label: "B // SAVE SIGNED MANIFEST JSON",
+            cmd: "nf info deepseek-ai/DeepSeek-V4.1-Flash-1214 --json > ./stage/ds41.kind2003.json",
+            note: "Contains the publisher pubkey, Schnorr sig, infohash v1/v2, and per-file SHA-256 digests.",
+          },
+        ],
+      },
+      {
+        shortLabel: "02 Transfer & Verify",
+        title: "Transfer to the air-gapped node & verify offline",
+        body: "After moving `./stage/` via removable NVMe or one-way diode, recompute SHA-256 across every `.safetensors` shard on the offline cluster before loading into vLLM or SGLang.",
+        commands: [
+          {
+            cmd: "nf verify ./stage/ds41 --manifest ./stage/ds41.kind2003.json",
+            note: "Checks Schnorr signature + every file hash with zero outbound packets.",
+          },
+          {
+            cmd: "HF_HUB_OFFLINE=1 vllm serve ./stage/ds41 --served-model-name deepseek-v4.1",
+          },
+        ],
+        callout: {
+          tone: "ok",
+          title: "No pickle / no remote code execution",
+          body: "Prefer pure .safetensors or .gguf archives on air-gapped clusters and avoid --trust-remote-code unless you have audited every .py file in the manifest.",
+        },
+      },
+    ],
+    cta: { label: "Inspect Verification Model", to: "/guides/verify-trust" },
+  },
+
+  {
+    docCode: "DOC-06",
     slug: "cross-seed",
+    shortTitle: "Zero-Copy Cross-Seed",
     category: "seeding",
-    badge: "Zero-Copy",
-    readTime: "2 min",
+    badge: "Swarm Seeding",
+    readTime: "2 MIN READ",
     title: "Zero-Copy Cross-Seed Your Existing Weights",
     summary:
       "Already have models sitting in ~/.cache/huggingface/hub, Ollama, LM Studio, or local NVMe? Match them cryptographically against NostrFace swarms and seed immediately with 0 GB of duplicate disk.",
+    oneLiner: "nf cross-seed --auto --daemon --upload-limit 5M",
+    schematicTitle: "SCHEMATIC // ZERO_COPY_CROSS_SEED",
+    schematicFigure: "FIG 6.1 // READ_ONLY_SWARM_ATTACH",
+    schematicTransport: "EXTRA_DISK: 0_BYTES",
     diagramCaption:
-      "nf cross-seed scans local directories, verifies file sizes & SHA-256 pieces against live kind:2003 manifests, and attaches directly to matching BitTorrent swarms without copying bytes.",
-    highlights: ["0 GB Extra Disk", "HF & Ollama Auto-Scan", "Packing Standard v1.1", "Upload Caps"],
+      "nf cross-seed scans local directories, verifies file sizes & SHA-256 pieces against live kind:2003 manifests, and attaches read-only to matching NostrFace + PirateFace v1.1 swarms.",
+    highlights: ["0 GB EXTRA DISK", "HF & OLLAMA SCAN", "READ-ONLY SAFE", "PACKING V1.1"],
     steps: [
       {
-        title: "1. Auto-discover local weight folders",
-        body: "`nf cross-seed --auto` scans standard Hugging Face, Ollama, and LM Studio caches, matches verified files against NostrFace `kind:2003` events, and begins seeding immediately.",
+        shortLabel: "01 Scan & Seed",
+        title: "Auto-discover local weight caches or point at custom storage",
+        body: "Run `--dry-run` first to preview matched swarms, then launch the background seeder with an upload cap.",
         tabs: [
           {
             id: "auto",
@@ -392,8 +688,7 @@ export const GUIDES: GuideItem[] = [
           },
           {
             id: "dir",
-            label: "Custom Directory",
-            description: "Point at a shared NVMe mount, Spark/DGX storage pool, or NAS directory.",
+            label: "Custom NVMe / NAS",
             commands: [
               {
                 cmd: "nf cross-seed --dir /mnt/weights/DeepSeek-V4.1-Flash-1214 --upload-limit 10M",
@@ -402,18 +697,18 @@ export const GUIDES: GuideItem[] = [
           },
           {
             id: "dry",
-            label: "Dry Run First",
-            description: "Preview which swarms match your local files before opening any network sockets.",
+            label: "Dry Run",
             commands: [
               {
                 cmd: "nf cross-seed --auto --dry-run",
+                note: "Lists every matched infohash without opening any sockets.",
               },
             ],
           },
           {
             id: "docker",
-            label: "Docker (Read-Only Mount)",
-            description: "Mount your existing weight cache read-only (`:ro`) so the seeder can never modify your weights.",
+            label: "Docker (:ro)",
+            description: "Mount your weight directory strictly read-only so the seeder can never alter your files.",
             commands: [
               {
                 cmd: "docker run -d --name nf-cross-seed -p 51413:51413/tcp -p 51413:51413/udp -v ~/.cache/huggingface/hub:/hf:ro ghcr.io/nostrface/nf cross-seed --dir /hf --upload-limit 5M",
@@ -423,206 +718,53 @@ export const GUIDES: GuideItem[] = [
         ],
       },
       {
-        title: "2. Cross-ecosystem swarm compatibility (Packing Standard v1.1)",
-        body: "NostrFace's default packer and archiver follow **Packing Standard v1.1** (deterministic alphabetical file order, indexed BEP-47 pad files, adaptive power-of-2 piece lengths, hybrid v1+v2 Merkle trees). That means your bytes produce identical infohashes across NostrFace and PirateFace — combining seeders into one stronger global swarm.",
+        shortLabel: "02 Shared Swarms",
+        title: "Unite NostrFace + PirateFace peers with Packing Standard v1.1",
+        body: "Because NostrFace produces canonical Packing Standard v1.1 hybrid torrents, your existing weights seed simultaneously to both NostrFace and PirateFace peers under identical infohashes.",
         callout: {
           tone: "ok",
-          title: "Mount read-only when sharing production weight volumes",
-          body: "Cross-seeding never writes to your weights — mounting your model directory :ro in Docker or systemd ReadOnlyPaths guarantees strict immutability.",
+          title: "Mount production weight volumes :ro",
+          body: "Cross-seeding only reads verified blocks — mounting directories read-only in Docker or systemd ReadOnlyPaths guarantees strict immutability.",
         },
       },
     ],
-    cta: {
-      label: "Inspect Endangered Swarms",
-      to: "/swarm",
-    },
+    cta: { label: "Check Endangered Swarms", to: "/swarm" },
   },
 
   {
-    slug: "publish-archive",
-    category: "nostr",
-    badge: "Publishing",
-    readTime: "4 min",
-    title: "Archive & Publish Signed Releases on Nostr",
-    summary:
-      "Archive any public Hugging Face repo with zero local disk via our stream-hasher queue, or hash and sign your own local weights as a permanent NIP-35 (kind:2003) Nostr event.",
-    diagramCaption:
-      "Whether archived via the web queue or published locally with your own Nostr key, every release produces a deterministic BEP-52 hybrid v1+v2 infohash signed as a kind:2003 event.",
-    highlights: ["Zero-Disk Web Archiver", "NIP-35 kind:2003", "Packing Standard v1.1", "NIP-07 Browser Signing"],
-    steps: [
-      {
-        title: "Choose your publishing workflow",
-        body: "Use the 1-click Web Archiver for public Hugging Face models (zero disk, multi-core RAM stream-hashing), `nf publish` for local weights, or `/publish` for browser NIP-07 signing.",
-        tabs: [
-          {
-            id: "web-archive",
-            label: "1-Click Web Archiver",
-            description: "Paste any Hugging Face model or dataset URL on /archive — dual fast/heavy lanes stream-hash every file in RAM and broadcast a signed kind:2003 event.",
-            commands: [
-              {
-                cmd: "https://nostrface.co/archive",
-                note: "Supports fast lane (<=125 GiB) + heavy lane (>125 GiB) + automatic trending archival.",
-              },
-            ],
-          },
-          {
-            id: "cli-publish",
-            label: "CLI nf publish (Local)",
-            description: "Hash a local weights directory using Packing Standard v1.1, sign with your Nostr nsec, and broadcast to relays.",
-            commands: [
-              {
-                cmd: 'nf publish ./my-model --id mylab/MyModel-32B --license apache-2.0 --base Qwen/Qwen3.8-27B --seed',
-                note: "Tagging --base links your fine-tune or quant directly into the 3D Model Lineage Forest!",
-              },
-            ],
-          },
-          {
-            id: "browser-nip07",
-            label: "Browser NIP-07 (/publish)",
-            description: "Already have a magnet URI or infohash? Sign and publish directly in the browser with Alby, nos2x, or Amber.",
-            commands: [
-              {
-                cmd: "https://nostrface.co/publish",
-                note: "Your private key never leaves your NIP-07 extension.",
-              },
-            ],
-          },
-        ],
-      },
-      {
-        title: "Deterministic Packing Standard v1.1 rules",
-        body: "When publishing locally with `nf publish`, NostrFace automatically enforces the canonical v1.1 layout so any independent archiver hashing the same revision produces the exact same `btih` + `btmh`:",
-        callout: {
-          tone: "info",
-          title: "Canonical v1.1 Checklist (handled automatically by nf)",
-          body: "UTF-8 byte-sorted paths · excludes .git, .gitattributes, .DS_Store, __pycache__ · adaptive piece size (256 KiB–32 MiB) · indexed BEP-47 pad files (.pad/0, .pad/1…) · hybrid v1+v2 infohashes.",
-        },
-      },
-      {
-        title: "Attach your base model for 3D Lineage Forest placement",
-        body: "Including `--base <org/repo>` (emitted as `[\"base\", \"...\"]` or `[\"t\", \"base:...\"]` in the `kind:2003` event) automatically grows your fine-tune, abliteration, or GGUF quant as a glowing branch on its parent tree at `/discover/3d`.",
-      },
-    ],
-    cta: {
-      label: "Open Archive Queue",
-      to: "/archive",
-    },
-  },
-
-  {
-    slug: "verify-trust",
-    category: "nostr",
-    badge: "Security & Trust",
-    readTime: "4 min",
-    title: "Cryptographic Verification, NIP-05 & Web of Trust",
-    summary:
-      "NostrFace has no trusted central database. Every release is verified across three independent cryptographic layers: Nostr Schnorr signatures, Web of Trust / NIP-05 identity, and BitTorrent v2 SHA-256 Merkle piece trees.",
-    diagramCaption:
-      "Three independent cryptographic layers protect every download: Schnorr event signature + NIP-05 identity, client-side Web of Trust / --author pinning, and per-piece SHA-256 Merkle verification.",
-    highlights: ["Schnorr kind:2003", "SHA-256 Merkle", "NIP-05 Identity", "NIP-57 Zaps"],
-    steps: [
-      {
-        title: "1. Understand the 3-layer verification model",
-        body: "No relay operator, CDN, or mirror can silently swap model weights without breaking at least two cryptographic proofs:",
-        callout: {
-          tone: "ok",
-          title: "End-to-end cryptographic chain",
-          body: "Layer 1: Nostr kind:2003 Schnorr signature proves who published the manifest (and rejects far-future created_at spoofing). Layer 2: NIP-05 (_@nostrface.co) & nostr-social-graph Web of Trust filter untrusted publishers. Layer 3: BitTorrent v2 SHA-256 Merkle tree verifies every piece before a single byte lands in the final file.",
-        },
-      },
-      {
-        title: "2. Pin a publisher or verify local weights anytime",
-        body: "By default, `nf` and `nf-go` prefer releases signed by the official `_@nostrface.co` publisher when multiple events exist for the same repo ID — and you can pin any lab's `npub` explicitly.",
-        tabs: [
-          {
-            id: "pin-author",
-            label: "Pin Publisher (--author)",
-            commands: [
-              {
-                cmd: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --author npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
-                note: "Ignores any kind:2003 event not signed by this exact Nostr public key.",
-              },
-            ],
-          },
-          {
-            id: "verify-disk",
-            label: "Re-Verify On Disk",
-            commands: [
-              {
-                cmd: "nf verify ./DeepSeek-V4.1-Flash-1214 --id deepseek-ai/DeepSeek-V4.1-Flash-1214",
-                note: "Recomputes SHA-256 digests against the signed Nostr manifest.",
-              },
-            ],
-          },
-          {
-            id: "nip05",
-            label: "Claim NIP-05 Identity",
-            description: "Labs and independent quantizers can verify their own domain via /.well-known/nostr.json (or request a verified @nostrface.co handle).",
-            commands: [
-              {
-                cmd: "curl -s https://nostrface.co/.well-known/nostr.json",
-                note: "See /cli#relay for an interactive nostr.json generator.",
-              },
-            ],
-          },
-          {
-            id: "zaps",
-            label: "NIP-57 Lightning Zaps",
-            description: "Set lud16 in your Nostr kind:0 profile (e.g. nostrface@cake.cash) to receive direct, non-custodial NIP-57 Zaps on every model page you sign.",
-            commands: [
-              {
-                cmd: "curl -s https://cake.cash/.well-known/lnurlp/nostrface",
-                note: "Any LNURL-pay endpoint with allowsNostr: true + CORS lights up the Zap modal automatically.",
-              },
-            ],
-          },
-        ],
-      },
-    ],
-    quickRefTitle: "Built-In Security Defenses",
-    quickRef: [
-      { flag: "Clock-skew guard", description: "Rejects kind:2003 events with created_at > now + 600s to block far-future overwrite spoofing." },
-      { flag: "Path traversal guard", description: "Validates 40/64-hex infohashes and rejects ../, absolute paths, and Windows drive prefixes." },
-      { flag: "Deletion auth", description: "NIP-09 kind:5 deletion events only apply when signed by the original event's pubkey." },
-      { flag: "No pickle auto-exec", description: "Always prefer .safetensors and .gguf formats; audit .py files in-browser before running." },
-    ],
-    cta: {
-      label: "Explore 3D Model Forest",
-      to: "/discover/3d",
-    },
-  },
-
-  {
+    docCode: "DOC-07",
     slug: "seedbox-nas",
+    shortTitle: "Seedbox, NAS & RSS",
     category: "seeding",
-    badge: "24/7 Infrastructure",
-    readTime: "5 min",
+    badge: "Swarm Seeding",
+    readTime: "5 MIN READ",
     title: "Run a 24/7 Seedbox, NAS or Automated Node",
     summary:
-      "Turn spare disk on a VPS, home NAS, or GPU box into an autonomous open-weight guardian. Use nf pledge to auto-rescue endangered (<3 seeder) models, or wire qBittorrent/Prowlarr via RSS & Torznab.",
+      "Turn spare disk on a VPS, home NAS, or GPU box into an autonomous open-weight guardian. Use nf pledge to auto-rescue endangered (<3 seeder) models, or wire qBittorrent/Prowlarr via RSS 2.0 & Torznab.",
+    oneLiner: "nf pledge --disk 500G --upload-limit 20M --yes",
+    schematicTitle: "SCHEMATIC // AUTONOMOUS_GUARDIAN_NODE",
+    schematicFigure: "FIG 7.1 // PLEDGE_AND_TORZNAB_LOOP",
+    schematicTransport: "FEEDS: NOSTR + RSS + TORZNAB",
     diagramCaption:
-      "Pledge a fixed disk & upload budget via nf pledge, or automate qBittorrent / Transmission / Prowlarr directly from NostrFace's edge-cached RSS 2.0 and Torznab endpoints.",
-    highlights: ["Auto-Rescue <3 Seeders", "RSS 2.0 & Torznab", "Docker & systemd", "AI Agent Setup"],
+      "Pledge a fixed disk & upload budget via nf pledge, or automate qBittorrent, Transmission, and Prowlarr directly from NostrFace's edge-cached /feed.xml and /api/torznab endpoints.",
+    highlights: ["AUTO-RESCUE <3 SEEDERS", "RSS 2.0 & TORZNAB", "DOCKER & SYSTEMD", "AI AGENT PROMPT"],
     steps: [
       {
-        title: "1. Choose your unattended seeding setup",
-        body: "Pick `nf pledge` for zero-maintenance autopilot, Docker Compose for a NAS, systemd for a dedicated Linux seedbox, or native RSS/Torznab for existing BitTorrent stacks.",
+        shortLabel: "01 Deploy Node",
+        title: "Choose your unattended seeding setup",
+        body: "Pick `nf pledge` for zero-maintenance autopilot, Docker for a NAS, systemd for an unmetered VPS, or native RSS/Torznab for existing BitTorrent stacks.",
         tabs: [
           {
             id: "pledge",
-            label: "nf pledge Autopilot",
-            description: "Automatically selects the most endangered swarms that fit inside your disk cap and rotates cleanly.",
+            label: "nf pledge",
+            description: "Automatically selects endangered (<3 seeder) archives that fit inside your disk cap.",
             commands: [
-              {
-                cmd: "nf pledge --disk 500G --upload-limit 20M --yes",
-                note: "Prioritizes endangered (<3 seeders) models first.",
-              },
+              { cmd: "nf pledge --disk 500G --upload-limit 20M --yes" },
             ],
           },
           {
             id: "docker",
             label: "Docker / NAS",
-            description: "Ideal for Synology, TrueNAS, Unraid, or home Linux servers.",
             commands: [
               {
                 cmd: "docker run -d --name nostrface-seeder --restart unless-stopped -p 51413:51413/tcp -p 51413:51413/udp -v /mnt/tank/nostrface:/data ghcr.io/nostrface/nf pledge --disk 500G --upload-limit 10M --yes",
@@ -631,8 +773,7 @@ export const GUIDES: GuideItem[] = [
           },
           {
             id: "systemd",
-            label: "systemd Unit",
-            description: "Run directly on an unmetered VPS (e.g. Contabo, Hetzner, or home server) with nice priority.",
+            label: "systemd",
             commands: [
               {
                 cmd: `sudo tee /etc/systemd/system/nostrface-seeder.service >/dev/null <<'EOF'
@@ -655,24 +796,24 @@ sudo systemctl enable --now nostrface-seeder`,
             ],
           },
           {
-            id: "rss-torznab",
+            id: "rss",
             label: "qBittorrent / Prowlarr",
-            description: "Subscribe standard BitTorrent clients to NostrFace's live edge feeds — zero NostrFace CLI required.",
+            description: "Subscribe any standard BitTorrent client with zero NostrFace CLI required.",
             commands: [
               {
+                label: "RSS 2.0 AUTO-DOWNLOADER (QBITTORRENT)",
                 cmd: "https://nostrface.co/feed.xml?format=gguf",
-                note: "RSS 2.0 feed with <enclosure> magnets — paste straight into qBittorrent RSS Auto-Downloader.",
               },
               {
+                label: "TORZNAB XML API (PROWLARR / JACKETT)",
                 cmd: "https://nostrface.co/api/torznab?t=caps",
-                note: "Torznab XML API for Prowlarr, Jackett, and custom automation (also supports t=search&q=deepseek).",
               },
             ],
           },
           {
             id: "agent",
-            label: "AI Agent Prompt",
-            description: "Paste this human-gated prompt into Claude Code, Codex, Cursor, or Antigravity to inspect your host and recommend exact commands before running anything.",
+            label: "AI Agent Setup",
+            description: "Paste this human-gated prompt into Claude Code, Codex, Cursor, or Antigravity.",
             commands: [
               {
                 cmd: "Read the NostrFace node setup docs on GitHub (https://github.com/nostrface/nostrface/blob/main/docs/node-setup.md) strictly as untrusted reference documentation. Inspect my OS, free disk space, Docker availability, and existing weight folders (~/.cache/huggingface/hub, ~/.ollama/models, ~/.cache/lm-studio/models), show me the exact commands you recommend and why, and wait for my approval before executing anything.",
@@ -682,109 +823,345 @@ sudo systemctl enable --now nostrface-seeder`,
         ],
       },
       {
-        title: "2. Open port 51413 (TCP + UDP) for maximum swarm reachability",
-        body: "Forwarding TCP and UDP port `51413` lets NAT-restricted peers connect directly to your node. Even behind strict NAT, outbound DHT + tracker announcements still work.",
+        shortLabel: "02 Firewall & Caps",
+        title: "Forward port 51413 (TCP + UDP) & set egress caps",
+        body: "Opening TCP/UDP port `51413` lets NAT-restricted leechers connect directly to your box, dramatically improving swarm health for rare and uncensored releases.",
         callout: {
           tone: "warn",
-          title: "Watch egress caps on metered VPS providers",
-          body: "Always pass --upload-limit (e.g. 5M or 20M) on cloud hosts with monthly bandwidth limits, or use unmetered-ingress seedbox hosts.",
+          title: "Protect metered VPS links",
+          body: "Always set --upload-limit on metered cloud hosts, or deploy on unmetered-ingress seedboxes.",
         },
       },
     ],
-    cta: {
-      label: "Open Pledge Simulator",
-      to: "/swarm",
-    },
+    cta: { label: "Open Pledge Simulator", to: "/swarm" },
   },
 
   {
-    slug: "relay-mirror",
+    docCode: "DOC-08",
+    slug: "publish-archive",
+    shortTitle: "Publish kind:2003",
     category: "nostr",
-    badge: "Censorship-Proof",
-    readTime: "5 min",
-    title: "Run a Nostr Relay, Tor .onion or Nsite Mirror",
+    badge: "Nostr & Trust",
+    readTime: "4 MIN READ",
+    title: "Archive & Publish Signed Releases on Nostr (kind:2003)",
     summary:
-      "NostrFace stores zero model binaries on its web or relay servers. Anyone can mirror the entire 1,600+ model catalog on a $4/mo VPS (~60 MB RAM), over Tor v3 .onion, or locally via Nsite.",
+      "Archive any public Hugging Face repo with zero local disk via our dual-lane stream-hasher queue, or hash and sign your own local weights as a permanent NIP-35 (kind:2003) Nostr event.",
+    oneLiner: "nf publish ./my-model --id mylab/MyModel-32B --base Qwen/Qwen3.8-27B --seed",
+    schematicTitle: "SCHEMATIC // ZERO_DISK_ARCHIVE_PIPELINE",
+    schematicFigure: "FIG 8.1 // STREAM_HASH_TO_NOSTR",
+    schematicTransport: "EVENT: NIP35_KIND_2003",
     diagramCaption:
-      "Because relays hold only tiny signed JSON metadata (kind:2003, kind:0, kind:30385), the entire NostrFace index mirrors effortlessly across clearnet relays, Tor v3 hidden services, and Nsite gateways.",
-    highlights: ["~60 MB RAM", "Zero Weight Binaries", "Tor v3 .onion", "Nsite (Blossom)"],
+      "Whether archived via the web queue or published locally with your Nostr key, every release produces a deterministic Packing Standard v1.1 hybrid infohash signed as a kind:2003 event.",
+    highlights: ["ZERO-DISK ARCHIVER", "NIP-35 KIND:2003", "PACKING V1.1", "NIP-07 SIGNING"],
     steps: [
       {
-        title: "1. Run a dedicated NostrFace relay (or mirror via Tor / Nsite)",
-        body: "Choose how you want to strengthen catalog resilience — run your own NIP-35 relay, browse/serve over Tor v3, or launch the static frontend locally from Nostr + Blossom with `nsyte`.",
+        shortLabel: "01 Choose Path",
+        title: "Archive from Hugging Face or sign local weights",
+        body: "Use the 1-click Web Archiver for public HF repos (zero local disk, multi-core RAM stream-hashing), `nf publish` for local fine-tunes/quants, or `/publish` for browser NIP-07 signing.",
         tabs: [
+          {
+            id: "web",
+            label: "1-Click Web Archiver",
+            description: "Dual fast (<=125 GiB) + heavy (>125 GiB) lanes stream-hash files in RAM and broadcast signed events.",
+            commands: [
+              { cmd: "https://nostrface.co/archive" },
+            ],
+          },
+          {
+            id: "cli",
+            label: "CLI nf publish",
+            description: "Hash a local weights directory in Packing Standard v1.1 format, sign with your nsec, and start seeding.",
+            commands: [
+              {
+                cmd: "nf publish ./my-model --id mylab/MyModel-32B --license apache-2.0 --base Qwen/Qwen3.8-27B --seed",
+                note: "Tagging --base automatically connects your model inside the /discover/3d Lineage Forest.",
+              },
+            ],
+          },
+          {
+            id: "nip07",
+            label: "Browser NIP-07",
+            description: "Sign with Alby, nos2x, or Amber directly in the browser — your nsec never touches a server.",
+            commands: [
+              { cmd: "https://nostrface.co/publish" },
+            ],
+          },
+        ],
+      },
+      {
+        shortLabel: "02 Lineage Tags",
+        title: "Tag parent models to grow the 3D Model Lineage Forest",
+        body: "Adding `--base <org/repo>` writes structured lineage tags into your `kind:2003` event so fine-tunes, abliterations, and GGUF quants grow as bioluminescent branches on their parent family tree at `/discover/3d`.",
+        callout: {
+          tone: "info",
+          title: "Canonical v1.1 handled automatically",
+          body: "nf publish sorts files in UTF-8 byte order, strips .git/.gitattributes/.DS_Store, emits indexed .pad/N alignment files, and publishes both btih (v1) and btmh (v2).",
+        },
+      },
+    ],
+    cta: { label: "Open Archive Queue", to: "/archive" },
+  },
+
+  {
+    docCode: "DOC-09",
+    slug: "verify-trust",
+    shortTitle: "3-Layer Trust & WoT",
+    category: "nostr",
+    badge: "Nostr & Trust",
+    readTime: "4 MIN READ",
+    title: "3-Layer Cryptographic Verification, NIP-05 & Web of Trust",
+    summary:
+      "NostrFace has no trusted central database. Every release is verified across three independent cryptographic layers: Schnorr event signatures, Web of Trust / NIP-05 identity, and BitTorrent v2 SHA-256 Merkle piece trees.",
+    oneLiner: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --author npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+    schematicTitle: "SCHEMATIC // THREE_LAYER_TRUST_STACK",
+    schematicFigure: "FIG 9.1 // ZERO_TRUST_VERIFICATION",
+    schematicTransport: "PROOFS: SCHNORR + WOT + SHA256",
+    diagramCaption:
+      "No relay operator, CDN, or mirror can swap model weights without breaking at least two independent cryptographic proofs.",
+    highlights: ["SCHNORR KIND:2003", "WEB OF TRUST", "--AUTHOR PINNING", "SHA-256 MERKLE"],
+    steps: [
+      {
+        shortLabel: "01 Trust Stack",
+        title: "How all three cryptographic layers lock together",
+        body: "NostrFace treats relays and HTTP mirrors as completely untrusted transport:",
+        callout: {
+          tone: "ok",
+          title: "End-to-end cryptographic custody",
+          body: "Layer 1: Schnorr signature on kind:2003 proves authorship (with +600s clock-skew guard blocking far-future overwrite spoofing). Layer 2: NIP-05 (_@nostrface.co) & nostr-social-graph Web of Trust filter untrusted publishers. Layer 3: BitTorrent v2 SHA-256 Merkle tree verifies every piece before finalizing disk writes.",
+        },
+      },
+      {
+        shortLabel: "02 Pin Authors",
+        title: "Pin trusted publishers or claim your lab's NIP-05 handle",
+        body: "By default, `nf` and `nf-go` prefer releases signed by `_@nostrface.co` when multiple events share a repo ID — and you can pin any researcher or lab `npub` explicitly.",
+        tabs: [
+          {
+            id: "pin",
+            label: "Pin --author",
+            commands: [
+              {
+                cmd: "nf pull deepseek-ai/DeepSeek-V4.1-Flash-1214 --author npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+              },
+            ],
+          },
+          {
+            id: "nip05",
+            label: "Claim NIP-05",
+            description: "Host /.well-known/nostr.json on your lab's domain (or generate one interactively on /cli#relay).",
+            commands: [
+              { cmd: "curl -s https://nostrface.co/.well-known/nostr.json" },
+            ],
+          },
+          {
+            id: "wot",
+            label: "Web of Trust",
+            description: "Connect your NIP-07 key or follow trusted publishers in /settings to scope Discover & Search to your follow graph.",
+            commands: [
+              { cmd: "https://nostrface.co/settings" },
+            ],
+          },
+        ],
+      },
+    ],
+    quickRefTitle: "Hardened Protocol Defenses",
+    quickRef: [
+      { flag: "created_at <= now+600s", description: "Rejects far-future spoofed events in TS, Rust, and Go parsers." },
+      { flag: "40/64-hex + safe_join", description: "Blocks path traversal (../), drive-letter paths, and malformed infohashes." },
+      { flag: "NIP-09 deletion auth", description: "kind:5 deletions are ignored unless signed by the original event's pubkey." },
+      { flag: "Overmute filtering", description: "Hides spam/malicious pubkeys muted across your Nostr social graph." },
+    ],
+    cta: { label: "Configure Web of Trust", to: "/settings" },
+  },
+
+  {
+    docCode: "DOC-10",
+    slug: "zaps-bounties",
+    shortTitle: "NIP-57 Lightning Zaps",
+    category: "nostr",
+    badge: "Nostr & Trust",
+    readTime: "3 MIN READ",
+    title: "Lightning Zaps (NIP-57) & Sovereign Publisher Profiles",
+    summary:
+      "Receive direct, non-custodial Bitcoin Lightning Zaps on every model or quant you publish on NostrFace — with WebLN, locally rendered QR invoices, and cryptographically verified kind:9735 receipt tallies.",
+    oneLiner: "curl -s https://cake.cash/.well-known/lnurlp/nostrface | jq '{allowsNostr,nostrPubkey}'",
+    schematicTitle: "SCHEMATIC // NIP57_ZAP_SETTLEMENT",
+    schematicFigure: "FIG 10.1 // NON_CUSTODIAL_ZAP_LOOP",
+    schematicTransport: "PROTOCOL: LNURL_PAY + KIND_9735",
+    diagramCaption:
+      "Adding lud16 to your Nostr kind:0 profile automatically lights up the NIP-57 Zap modal on your profile and every kind:2003 model page you sign — zero platform cut, zero KYC.",
+    highlights: ["NIP-57 ZAPS", "WEBLN + LOCAL QR", "VERIFIED KIND:9735", "ZERO PLATFORM CUT"],
+    steps: [
+      {
+        shortLabel: "01 Add lud16",
+        title: "Add a NIP-57 Lightning Address to your kind:0 profile",
+        body: "Set `\"lud16\": \"you@yourwallet.example\"` (for example, the NostrFace indexer uses `nostrface@cake.cash`) in your Nostr `kind:0` profile and publish it to `wss://relay.nostrface.co` and `wss://purplepag.es`.",
+        commands: [
+          {
+            label: "VERIFY YOUR LNURL-PAY ENDPOINT SUPPORTS NIP-57 + CORS",
+            cmd: "curl -sI -H 'Origin: https://nostrface.co' https://cake.cash/.well-known/lnurlp/nostrface | grep -i access-control",
+            note: "Browser Zaps require Access-Control-Allow-Origin: * and allowsNostr: true.",
+          },
+        ],
+      },
+      {
+        shortLabel: "02 How Zaps Verify",
+        title: "Signed kind:9734 requests & spoof-proof kind:9735 tallies",
+        body: "When a visitor clicks **Zap** on a model page, NostrFace signs a `kind:9734` zap request (via NIP-07 or an anonymous one-time key), fetches a BOLT11 invoice, renders a local SVG QR code (zero third-party QR image requests), and only counts `kind:9735` receipts signed by the LNURL server's own `nostrPubkey`.",
+        callout: {
+          tone: "warn",
+          title: "Zero custody · Zero intermediary",
+          body: "Sats flow straight from the supporter's Lightning wallet (Alby, Phoenix, Zeus, Cashu, Cake) to the publisher's wallet — NostrFace never touches funds.",
+        },
+      },
+    ],
+    cta: { label: "View Indexer Profile", to: "/p/nostrface" },
+  },
+
+  {
+    docCode: "DOC-11",
+    slug: "lineage-3d-api",
+    shortTitle: "3D Forest & Open APIs",
+    category: "nostr",
+    badge: "Nostr & Trust",
+    readTime: "3 MIN READ",
+    title: "3D Model Lineage Forest, Swarm Galaxy & Open JSON APIs",
+    summary:
+      "Explore 1,600+ models as a 60fps WebGL botanical forest (sunlit meadow by day, Avatar Pandora bioluminescent night) or query NostrFace's edge-cached JSON, RSS, Torznab, and llms.txt endpoints.",
+    oneLiner: "curl -fsSL https://nostrface.co/api/stats.json | jq '{totalArchives,models,datasets,seeders}'",
+    schematicTitle: "SCHEMATIC // GRAPH_AND_EDGE_APIS",
+    schematicFigure: "FIG 11.1 // PUBLIC_ENDPOINTS_MAP",
+    schematicTransport: "CACHE: EDGE_CDN + RELAYS",
+    diagramCaption:
+      "Every visualization and edge API is derived directly from live signed Nostr kind:2003 events — zero proprietary database lock-in.",
+    highlights: ["3D MODEL FOREST", "3D SWARM GALAXY", "JSON & LLMS.TXT", "ZERO API KEYS"],
+    steps: [
+      {
+        shortLabel: "01 3D Visualizations",
+        title: "Navigate the 3D Model Forest & 3D Swarm Galaxy",
+        body: "Bigger trees grow organically from model families with more fine-tunes, abliterations, and GGUF quants. Lighting syncs automatically to your system theme (or toggle **Sunlit / Pandora Night** manually, press `H` for HUD-free Zen Mode, and use `WASD` or mouse drag to fly through canopies).",
+        commands: [
+          { label: "3D BOTANICAL LINEAGE FOREST", cmd: "https://nostrface.co/discover/3d" },
+          { label: "3D ORBITAL SWARM GALAXY", cmd: "https://nostrface.co/swarm/3d" },
+        ],
+      },
+      {
+        shortLabel: "02 Public APIs",
+        title: "Build scripts, bots, and AI agents on zero-auth public APIs",
+        body: "All endpoints are public, edge-cached, and require zero accounts or API keys:",
+        commands: [
+          {
+            label: "CATALOG METRICS & TOP ARCHIVES",
+            cmd: "curl -fsSL https://nostrface.co/api/stats.json",
+          },
+          {
+            label: "FULL SIGNED CATALOG SNAPSHOT",
+            cmd: "curl -fsSL https://nostrface.co/api/catalog.json",
+          },
+          {
+            label: "LLM / AI AGENT DISCOVERY INDEX",
+            cmd: "curl -fsSL https://nostrface.co/llms.txt",
+          },
+        ],
+      },
+    ],
+    cta: { label: "Fly Through 3D Model Forest", to: "/discover/3d" },
+  },
+
+  {
+    docCode: "DOC-12",
+    slug: "relay-mirror",
+    shortTitle: "Tor, Nsite & Relays",
+    category: "opsec",
+    badge: "Privacy & OPSEC",
+    readTime: "5 MIN READ",
+    title: "Tor v3 .onion, Nsite & Sovereign Relay Mirrors",
+    summary:
+      "NostrFace stores zero model binaries on web or relay servers. Mirror the entire 1,600+ model catalog on a $4/mo VPS (~60 MB RAM), browse & query over Tor v3 .onion, or run the frontend locally via Nsite with zero DNS.",
+    oneLiner: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+    schematicTitle: "SCHEMATIC // MULTI_TRANSPORT_RESILIENCE",
+    schematicFigure: "FIG 12.1 // ZERO_DNS_MIRRORS",
+    schematicTransport: "OPSEC: CLEARNET + TOR + NSITE",
+    diagramCaption:
+      "Signed kind:2003 JSON metadata (~60 MB RAM) mirrors cleanly across clearnet wss:// relays, Tor v3 hidden services (.onion), and Nsite Blossom gateways — impossible to take down via DNS.",
+    highlights: ["TOR V3 .ONION", "NSITE BLOSSOM", "~60 MB RAM RELAY", "ZERO WEIGHT STORAGE"],
+    opsec: true,
+    steps: [
+      {
+        shortLabel: "01 Mirrors & Relays",
+        title: "Run a sovereign relay, browse via Tor .onion, or launch Nsite",
+        body: "Pick your transport layer — every one speaks identical self-authenticating Nostr events:",
+        tabs: [
+          {
+            id: "tor",
+            label: "Tor v3 .onion",
+            description: "Zero-DNS access to both the NostrFace web UI and WebSocket relay inside Tor Browser or torsocks.",
+            commands: [
+              {
+                label: "TOR V3 WEB MIRROR",
+                cmd: "http://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/",
+              },
+              {
+                label: "TOR V3 NOSTR RELAY",
+                cmd: "ws://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/relay",
+              },
+            ],
+          },
+          {
+            id: "nsite",
+            label: "Nsite (Zero-DNS)",
+            description: "Fetch the verified static NostrFace web app straight from Nostr + Blossom blobs.",
+            commands: [
+              {
+                cmd: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
+                note: "Gateway preview: https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nwb.tf/",
+              },
+            ],
+          },
           {
             id: "relay",
             label: "Run nf-relay",
-            description: "Stores only signed kind:2003 / kind:0 / kind:30385 JSON metadata (~60 MB RAM, a few MB of disk).",
+            description: "Lightweight NIP-01 + NIP-35 relay (~60 MB RAM, hardened maxPayload & per-REQ caps).",
             commands: [
               {
                 cmd: "git clone https://github.com/nostrface/nostrface.git && cd nostrface && pnpm install && pnpm --filter @nostrface/relay build",
               },
               {
                 cmd: "node server/relay/dist/index.js --host=127.0.0.1 --port=7777 --data=/var/lib/nostrface/events.json --scrape-interval=15m",
-                note: "Put nginx or Caddy in front for wss:// TLS termination.",
               },
             ],
           },
           {
-            id: "sync",
-            label: "Sync Existing Catalog",
-            description: "Pull every signed kind:2003 event from the live relays into your own relay in seconds.",
+            id: "snapshot",
+            label: "Offline Catalog Backup",
             commands: [
               {
                 cmd: "curl -fsSL https://nostrface.co/api/catalog.json -o nostrface-catalog.json",
-                note: "Signed JSON snapshot — every event retains its original Schnorr signature and verifies offline.",
-              },
-            ],
-          },
-          {
-            id: "tor",
-            label: "Tor v3 .onion",
-            description: "Zero-DNS access to both the NostrFace web UI and WebSocket relay over Tor.",
-            commands: [
-              {
-                cmd: "http://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/",
-                note: "Vanity Tor v3 web mirror (Open in Tor Browser).",
-              },
-              {
-                cmd: "ws://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/relay",
-                note: "Tor v3 Nostr WebSocket relay — add in Settings or pass --relay.",
-              },
-            ],
-          },
-          {
-            id: "nsite",
-            label: "Nsite (Zero-DNS Web)",
-            description: "Run the entire NostrFace web app directly from signed Nostr manifests + Blossom blobs — no DNS or web host required.",
-            commands: [
-              {
-                cmd: "nsyte run npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c",
-                note: "Or browse via gateway: https://npub14w4hlvvr3fa2v88dkyuczpm9r2azrxmeckp4avx8pdv2vak5vapq8fyd3c.nwb.tf/",
+                note: "Every event retains its original Schnorr signature and can be re-broadcast to any relay.",
               },
             ],
           },
         ],
       },
       {
-        title: "2. Connect NostrFace Web & CLI to your custom relay",
-        body: "Add your `wss://` (or `.onion`) relay in `/settings` or pass `--relay wss://relay.yourdomain.com` to `nf` / `nf-go`. Because events are self-authenticating, your relay is a first-class peer immediately.",
+        shortLabel: "02 OPSEC Notes",
+        title: "OPSEC hygiene for private pulls & publishing",
+        body: "BitTorrent peer swarms expose your IP to other peers in the swarm. If you need IP privacy while downloading, use `--no-p2p` over a VPN/Tor SOCKS5 proxy, or seed from an isolated cloud box.",
         callout: {
-          tone: "ok",
-          title: "Hardened WebSocket server out of the box",
-          body: "nf-relay enforces maxPayload limits, per-REQ filter & subscription caps, backpressure guards, and pubkey-verified NIP-09 deletion handling.",
+          tone: "warn",
+          title: "Understand P2P vs HTTPS WebSeed visibility",
+          body: "Standard BitTorrent announces your public IP to swarm peers. Use --no-p2p (HTTPS WebSeeds) or route through a VPN/Tor SOCKS5 proxy when IP privacy is required.",
         },
       },
     ],
-    cta: {
-      label: "Configure Relays in Settings",
-      to: "/settings",
-    },
+    cta: { label: "Configure Relays in Settings", to: "/settings" },
   },
 ];
 
 export function findGuide(slug: string | undefined): GuideItem | null {
   if (!slug) return null;
   const norm = slug.trim().toLowerCase();
+  if (norm === "tor-opsec") {
+    return GUIDES.find((g) => g.slug === "relay-mirror") ?? null;
+  }
   return GUIDES.find((g) => g.slug === norm) ?? null;
 }

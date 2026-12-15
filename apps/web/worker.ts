@@ -670,44 +670,64 @@ ${xmlItems}
 
 const GUIDE_SSR_META: Record<string, { title: string; description: string }> = {
   quickstart: {
-    title: "Pull Any Open-Weight Model in 30 Seconds — NostrFace Guide",
+    title: "DOC-01: Pull Any Open-Weight Model in 30 Seconds — NostrFace Field Manual",
     description:
       "Install nf (Rust) or nf-go (Go), pull full repos or single GGUF quants over BitTorrent v1+v2 and 8× parallel WebSeeds, and verify every byte against SHA-256.",
   },
+  "bep52-webseed": {
+    title: "DOC-02: BEP-52 Hybrid Torrents & 8× Parallel WebSeeds — NostrFace Field Manual",
+    description:
+      "How NostrFace combines BitTorrent v1+v2 hybrid infohashes, stateless BEP-19 HTTP WebSeeds, and Packing Standard v1.1 for line-speed pulls and unified swarms.",
+  },
   "python-hf": {
-    title: "Drop-In HF_ENDPOINT for Transformers, vLLM & Diffusers — NostrFace Guide",
+    title: "DOC-03: Drop-In HF_ENDPOINT for Transformers, vLLM & Diffusers — NostrFace Field Manual",
     description:
       "Run nf serve locally and point Hugging Face transformers, vLLM, and diffusers at HF_ENDPOINT=http://127.0.0.1:8787 with zero code changes.",
   },
   "ollama-llamacpp": {
-    title: "Run GGUF Quants in Ollama, llama.cpp & LM Studio — NostrFace Guide",
+    title: "DOC-04: Run GGUF Quants in Ollama, llama.cpp & LM Studio — NostrFace Field Manual",
     description:
       "Pull only the exact GGUF quantization you need with --include and run locally via llama-server, Ollama Modelfiles, LM Studio, or Apple Silicon MLX.",
   },
+  "airgapped-cluster": {
+    title: "DOC-05: Air-Gapped & Offline GPU Cluster Verification — NostrFace Field Manual",
+    description:
+      "Stage verified weights + signed kind:2003 JSON manifests on a bastion host and verify Schnorr signatures and SHA-256 hashes completely offline.",
+  },
   "cross-seed": {
-    title: "Zero-Copy Cross-Seed Existing Weights — NostrFace Guide",
+    title: "DOC-06: Zero-Copy Cross-Seed Existing Weights — NostrFace Field Manual",
     description:
       "Match existing Hugging Face, Ollama, or LM Studio weights against Packing Standard v1.1 swarms and seed immediately with 0 GB duplicate disk.",
   },
+  "seedbox-nas": {
+    title: "DOC-07: Run a 24/7 Seedbox, NAS or Automated Node — NostrFace Field Manual",
+    description:
+      "Auto-rescue endangered (<3 seeder) weights with nf pledge, Docker, systemd, or wire qBittorrent and Prowlarr via NostrFace RSS 2.0 and Torznab.",
+  },
   "publish-archive": {
-    title: "Archive & Publish Signed Releases on Nostr — NostrFace Guide",
+    title: "DOC-08: Archive & Publish Signed Releases on Nostr — NostrFace Field Manual",
     description:
       "Archive public Hugging Face repos with zero local disk via our stream-hasher or sign local weights as NIP-35 kind:2003 events with Packing Standard v1.1.",
   },
   "verify-trust": {
-    title: "Cryptographic Verification, NIP-05 & Web of Trust — NostrFace Guide",
+    title: "DOC-09: 3-Layer Verification, NIP-05 & Web of Trust — NostrFace Field Manual",
     description:
-      "How NostrFace protects downloads with Nostr Schnorr signatures, NIP-05 identity, --author pinning, BitTorrent v2 SHA-256 Merkle trees, and NIP-57 Zaps.",
+      "How NostrFace protects downloads with Nostr Schnorr signatures, NIP-05 identity, --author pinning, and BitTorrent v2 SHA-256 Merkle trees.",
   },
-  "seedbox-nas": {
-    title: "Run a 24/7 Seedbox, NAS or Automated Node — NostrFace Guide",
+  "zaps-bounties": {
+    title: "DOC-10: Lightning Zaps (NIP-57) & Publisher Identity — NostrFace Field Manual",
     description:
-      "Auto-rescue endangered (<3 seeder) weights with nf pledge, Docker, systemd, or wire qBittorrent and Prowlarr via NostrFace RSS 2.0 and Torznab.",
+      "Attach a Lightning Address (lud16) to your Nostr kind:0 profile to receive non-custodial WebLN/QR Zaps and verified kind:9735 receipt tallies on every model you sign.",
+  },
+  "lineage-3d-api": {
+    title: "DOC-11: 3D Model Lineage Forest, Swarm Galaxy & Open APIs — NostrFace Field Manual",
+    description:
+      "Explore 1,600+ models in the 60fps 3D Model Forest (/discover/3d), 3D Swarm Galaxy (/swarm/3d), and zero-auth public JSON, RSS, Torznab, and llms.txt endpoints.",
   },
   "relay-mirror": {
-    title: "Run a Nostr Relay, Tor .onion or Nsite Mirror — NostrFace Guide",
+    title: "DOC-12: Tor v3 .onion, Nsite & Sovereign Relay Mirrors — NostrFace Field Manual",
     description:
-      "Mirror the full NostrFace catalog on a $4/mo VPS (~60 MB RAM, zero weight binaries), over Tor v3 .onion, or locally via Nsite.",
+      "Mirror the full NostrFace catalog on a $4/mo VPS (~60 MB RAM, zero weight binaries), over Tor v3 .onion, or locally via Nsite with zero DNS.",
   },
 };
 

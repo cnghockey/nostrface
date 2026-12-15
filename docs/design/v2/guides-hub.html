@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>OpenWeights // Operator Field Manual</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary-fixed": "#281800",
+            "on-tertiary-fixed-variant": "#3f4852",
+            "on-primary": "#003918",
+            "on-error-container": "#ffdad6",
+            "on-tertiary-container": "#5a636e",
+            "surface-container-low": "#1a1c1e",
+            "on-tertiary-fixed": "#131c25",
+            "surface-container-high": "#282a2c",
+            "surface": "#111416",
+            "primary": "#f5fff2",
+            "tertiary-container": "#d7e0ed",
+            "secondary": "#ffd393",
+            "on-error": "#690005",
+            "inverse-on-surface": "#2e3133",
+            "surface-container": "#1e2022",
+            "surface-bright": "#37393c",
+            "tertiary": "#fbfbff",
+            "primary-fixed": "#63ff95",
+            "error": "#ffb4ab",
+            "outline": "#849584",
+            "error-container": "#93000a",
+            "secondary-fixed": "#ffddaf",
+            "surface-tint": "#00e473",
+            "inverse-surface": "#e2e2e5",
+            "surface-container-highest": "#333537",
+            "surface-dim": "#111416",
+            "on-primary-container": "#007236",
+            "secondary-fixed-dim": "#ffba43",
+            "tertiary-fixed": "#dae3f0",
+            "on-surface-variant": "#bacbb9",
+            "on-surface": "#e2e2e5",
+            "primary-container": "#39ff88",
+            "tertiary-fixed-dim": "#bec7d3",
+            "on-tertiary": "#28313b",
+            "primary-fixed-dim": "#00e473",
+            "on-secondary-container": "#694600",
+            "on-primary-fixed-variant": "#005225",
+            "on-secondary-fixed-variant": "#614000",
+            "surface-variant": "#333537",
+            "background": "#111416",
+            "secondary-container": "#fdaf00",
+            "on-primary-fixed": "#00210b",
+            "on-secondary": "#432c00",
+            "on-background": "#e2e2e5",
+            "surface-container-lowest": "#0c0e10",
+            "outline-variant": "#3b4a3d",
+            "inverse-primary": "#006d34"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-lg": "1rem",
+            "space-xl": "1.5rem",
+            "gutter": "0.75rem",
+            "space-md": "0.75rem",
+            "margin": "1rem",
+            "space-sm": "0.5rem",
+            "space-xs": "0.25rem"
+          },
+          "fontFamily": {
+            "headline-sm": ["Space Grotesk"],
+            "headline-md": ["Space Grotesk"],
+            "body-sm": ["JetBrains Mono"],
+            "body-lg": ["JetBrains Mono"],
+            "label-lg": ["JetBrains Mono"],
+            "body-md": ["JetBrains Mono"],
+            "headline-lg-mobile": ["Space Grotesk"],
+            "label-sm": ["JetBrains Mono"],
+            "headline-lg": ["Space Grotesk"]
+          },
+          "fontSize": {
+            "headline-sm": ["18px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "headline-md": ["24px", { "lineHeight": "30px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "body-sm": ["12px", { "lineHeight": "18px", "fontWeight": "400" }],
+            "body-lg": ["14px", { "lineHeight": "22px", "fontWeight": "400" }],
+            "label-lg": ["12px", { "lineHeight": "16px", "letterSpacing": "0.06em", "fontWeight": "600" }],
+            "body-md": ["13px", { "lineHeight": "20px", "fontWeight": "400" }],
+            "headline-lg-mobile": ["26px", { "lineHeight": "32px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.08em", "fontWeight": "500" }],
+            "headline-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .terminal-grid {
+      background-image:
+        linear-gradient(to right, rgba(59, 74, 61, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(59, 74, 61, 0.14) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .scanlines {
+      background-image: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.015) 0px,
+        rgba(255, 255, 255, 0.015) 1px,
+        transparent 1px,
+        transparent 2px
+      );
+    }
+    .phosphor-glow {
+      box-shadow: 0 0 8px rgba(57, 255, 136, 0.2);
+    }
+    .amber-glow {
+      box-shadow: 0 0 8px rgba(253, 175, 0, 0.2);
+    }
+  </style>
+</head>
+<body class="bg-surface-container-lowest text-on-surface font-body-md text-body-md terminal-grid min-h-screen antialiased selection:bg-primary-container selection:text-on-primary-fixed">
+<!-- Top Navigation Bar -->
+<header class="sticky top-0 z-50 w-full bg-surface-container-lowest border-b border-outline-variant">
+<div class="flex justify-between items-center w-full px-margin max-w-7xl mx-auto h-14">
+<div class="flex items-center gap-space-xl">
+<a class="flex items-center gap-space-sm" href="#">
+<span class="w-2.5 h-2.5 rounded-sm bg-primary-container phosphor-glow inline-block"></span>
+<span class="font-headline-sm text-headline-sm text-primary tracking-tight font-bold">OpenWeights</span>
+</a>
+<nav class="hidden md:flex items-center gap-space-lg">
+<a class="text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container transition-colors duration-150" href="#">Discover</a>
+<a class="text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container transition-colors duration-150" href="#">Search</a>
+<a class="text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container transition-colors duration-150" href="#">Swarm</a>
+<a class="text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container transition-colors duration-150" href="#">Publish</a>
+<a class="text-primary-container border-b-2 border-primary-container pb-1 font-label-lg text-label-lg transition-colors duration-150" href="#">Guides</a>
+<a class="text-on-surface-variant font-label-lg text-label-lg hover:text-primary-container transition-colors duration-150" href="#">Settings</a>
+</nav>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-xs px-space-sm py-1 bg-surface border border-outline-variant rounded-lg">
+<span class="w-2 h-2 rounded-full bg-primary-container animate-pulse"></span>
+<span class="font-label-sm text-label-sm text-primary-container">3/3 relays</span>
+</div>
+<div class="flex items-center gap-space-xs px-space-sm py-1 bg-surface-container-low border border-outline-variant rounded-lg">
+<span class="material-symbols-outlined text-primary-container text-[16px]">terminal</span>
+<span class="font-label-sm text-label-sm text-on-surface">npub1...8f4a</span>
+</div>
+</div>
+</div>
+</header>
+<main class="max-w-7xl mx-auto px-margin py-space-xl space-y-space-xl">
+<!-- Top Split Hero -->
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-stretch">
+<!-- Left Column -->
+<div class="lg:col-span-6 bg-surface border border-outline-variant rounded-lg p-space-xl flex flex-col justify-between scanlines">
+<div>
+<div class="inline-flex items-center gap-space-xs px-space-sm py-1 bg-surface-container-lowest border border-outline-variant rounded mb-space-md">
+<span class="w-1.5 h-1.5 bg-primary-container rounded-full"></span>
+<span class="font-label-sm text-label-sm text-primary-container">FIELD MANUAL // ZERO CENTRAL STORAGE</span>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-primary mb-space-sm">Operator Field Manual</h1>
+<p class="font-body-lg text-body-lg text-on-surface-variant mb-space-lg max-w-xl">
+            Uncensorable Nostr + BitTorrent v2 open-weight AI archive. Pull verified weights, seed high-availability swarms, and publish cryptographic model manifests without centralized gatekeepers.
+          </p>
+</div>
+<div>
+<div class="font-label-sm text-label-sm text-outline mb-space-sm">SELECT_MISSION_GOAL:</div>
+<div class="flex flex-wrap gap-space-xs" id="goal-pills">
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-primary-container text-on-primary-fixed phosphor-glow transition-all duration-150" data-goal="pull">Pull Weights</button>
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150" data-goal="vllm">Python / vLLM</button>
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150" data-goal="ollama">Ollama GGUF</button>
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150" data-goal="seed">Cross-Seed</button>
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150" data-goal="publish">Publish on Nostr</button>
+<button class="goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150" data-goal="relay">Run a Relay</button>
+</div>
+</div>
+</div>
+<!-- Right Column: Live Terminal Command Preview -->
+<div class="lg:col-span-6 bg-surface-container-lowest border border-outline-variant rounded-lg flex flex-col justify-between overflow-hidden">
+<div class="flex items-center justify-between px-space-lg py-space-sm bg-surface-container-low border-b border-outline-variant">
+<div class="flex items-center gap-space-sm">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-error"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-secondary-container"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-primary-container"></span>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface-variant ml-space-xs">nf-cli — zsh</span>
+</div>
+<button class="inline-flex items-center gap-1 px-space-sm py-1 bg-surface border border-outline-variant rounded font-label-sm text-label-sm text-on-surface hover:border-primary-container hover:text-primary-container transition-colors duration-150" id="hero-copy-btn">
+<span class="material-symbols-outlined text-[14px]">content_copy</span>
+<span>COPY</span>
+</button>
+</div>
+<div class="p-space-lg font-body-md text-body-md space-y-space-sm flex-1">
+<div class="flex items-start gap-space-xs text-primary">
+<span class="text-primary-container select-none">$</span>
+<code class="break-all" id="hero-cmd">nf pull meta-llama/Llama-3.1-8B-Instruct --quant Q4_K_M --verify-sha256</code>
+</div>
+<div class="space-y-1 text-body-sm text-on-surface-variant pt-space-xs" id="hero-output">
+<div>[nostr] querying 3 relays for kind:2003 manifest... <span class="text-primary-container">OK (42ms)</span></div>
+<div>[bt-v2] magnet resolved: 14 peers, 8 webseeds active</div>
+<div>[bep-52] merkle root verified: <span class="text-tertiary-fixed-dim">e3b0c44298fc1c149afbf4c8996fb924</span></div>
+<div class="text-primary-container">[████████████████████] 100% // 4.92 GB written to ~/.nf/weights/</div>
+</div>
+</div>
+<div class="px-space-lg py-space-sm bg-surface border-t border-outline-variant flex flex-wrap items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-xs">
+<span class="px-space-sm py-0.5 bg-surface-container-lowest border border-outline-variant rounded font-label-sm text-label-sm text-primary-container">NOSTR kind:2003</span>
+<span class="px-space-sm py-0.5 bg-surface-container-lowest border border-outline-variant rounded font-label-sm text-label-sm text-tertiary-fixed-dim">BT v2</span>
+<span class="px-space-sm py-0.5 bg-surface-container-lowest border border-outline-variant rounded font-label-sm text-label-sm text-secondary-container">8x WebSeed</span>
+</div>
+<span class="font-label-sm text-label-sm text-outline">VERIFIED_SWARM</span>
+</div>
+</div>
+</section>
+<!-- 2-Column Editorial Layout -->
+<section class="flex flex-col lg:flex-row gap-space-lg items-start">
+<!-- Left Sticky Rail (260px) -->
+<aside class="w-full lg:w-[260px] shrink-0 lg:sticky lg:top-20 space-y-space-lg">
+<!-- Live Filter Input -->
+<div class="bg-surface border border-outline-variant rounded-lg p-space-md">
+<label class="block font-label-sm text-label-sm text-outline mb-space-xs" for="dossier-filter">FILTER_DOSSIERS</label>
+<div class="relative flex items-center">
+<span class="absolute left-space-sm text-primary-container font-body-md text-body-md">&gt;</span>
+<input class="w-full bg-surface-container-lowest border border-outline-variant rounded pl-6 pr-space-sm py-1.5 font-body-sm text-body-sm text-on-surface placeholder-outline focus:outline-none focus:border-primary-container focus:ring-0" id="dossier-filter" placeholder="filter dossiers..." type="text"/>
+</div>
+</div>
+<!-- Numbered Mission Tracks -->
+<div class="bg-surface border border-outline-variant rounded-lg p-space-md">
+<div class="font-label-sm text-label-sm text-outline mb-space-sm">MISSION_TRACKS</div>
+<ul class="space-y-1" id="track-list">
+<li>
+<button class="track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg bg-surface-container-low text-primary-container border-l-2 border-primary-container transition-colors duration-150" data-track="all">
+                00 All Dossiers
+              </button>
+</li>
+<li>
+<button class="track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container hover:bg-surface-container-low transition-colors duration-150" data-track="cli">
+                01 Download &amp; CLI
+              </button>
+</li>
+<li>
+<button class="track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container hover:bg-surface-container-low transition-colors duration-150" data-track="inference">
+                02 Local Inference
+              </button>
+</li>
+<li>
+<button class="track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container hover:bg-surface-container-low transition-colors duration-150" data-track="swarm">
+                03 Swarm Seeding
+              </button>
+</li>
+<li>
+<button class="track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container hover:bg-surface-container-low transition-colors duration-150" data-track="nostr">
+                04 Nostr &amp; Trust
+              </button>
+</li>
+</ul>
+</div>
+<!-- 3-Layer Cryptographic Stack Card -->
+<div class="bg-surface border border-outline-variant rounded-lg p-space-md space-y-space-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-outline">3-LAYER_STACK</span>
+<span class="w-2 h-2 rounded-full bg-primary-container"></span>
+</div>
+<div class="space-y-space-xs">
+<div class="p-space-sm bg-surface-container-lowest border border-outline-variant rounded">
+<div class="font-label-sm text-label-sm text-primary-container">LAYER 1 // DISCOVERY</div>
+<div class="font-body-sm text-body-sm text-on-surface">Nostr kind:2003</div>
+</div>
+<div class="p-space-sm bg-surface-container-lowest border border-outline-variant rounded">
+<div class="font-label-sm text-label-sm text-tertiary-fixed-dim">LAYER 2 // TRANSPORT</div>
+<div class="font-body-sm text-body-sm text-on-surface">BitTorrent v2 + WebSeed</div>
+</div>
+<div class="p-space-sm bg-surface-container-lowest border border-outline-variant rounded">
+<div class="font-label-sm text-label-sm text-secondary-container">LAYER 3 // VERIFICATION</div>
+<div class="font-body-sm text-body-sm text-on-surface">BEP-52 SHA-256</div>
+</div>
+</div>
+</div>
+</aside>
+<!-- Right Main Area: Asymmetric Bento Playbook Grid -->
+<div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-space-lg" id="dossier-grid">
+<!-- Featured Dossier Card: DOC-01 -->
+<article class="dossier-card md:col-span-2 bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-xl transition-all duration-150" data-track="cli">
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="px-space-sm py-0.5 bg-primary-container text-on-primary-fixed rounded font-label-sm text-label-sm font-bold">DOC-01</span>
+<span class="font-label-sm text-label-sm text-outline">FEATURED_PLAYBOOK</span>
+</div>
+<span class="px-space-sm py-0.5 bg-surface-container-lowest border border-outline-variant rounded font-label-sm text-label-sm text-on-surface-variant">2 MIN READ</span>
+</div>
+<h2 class="font-headline-md text-headline-md text-primary mb-space-sm">DOC-01 // Pull Any Model in 30s</h2>
+<p class="font-body-md text-body-md text-on-surface-variant mb-space-lg max-w-2xl">
+            Resolve signed Nostr kind:2003 manifests, connect to BitTorrent v2 swarms with WebSeed fallback, and verify every 16KB piece against BEP-52 SHA-256 Merkle roots before touching disk.
+          </p>
+<!-- Inline Mini Schematic Flow Diagram -->
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-space-sm mb-space-lg p-space-md bg-surface-container-lowest border border-outline-variant rounded-lg">
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-primary-container text-[18px]">hub</span>
+<div>
+<div class="font-label-sm text-label-sm text-primary-container">1. NOSTR RELAY</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">kind:2003 event</div>
+</div>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-tertiary-fixed-dim text-[18px]">lan</span>
+<div>
+<div class="font-label-sm text-label-sm text-tertiary-fixed-dim">2. MAGNET / BEP-52</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">P2P + 8x WebSeed</div>
+</div>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="material-symbols-outlined text-secondary-container text-[18px]">hard_drive</span>
+<div>
+<div class="font-label-sm text-label-sm text-secondary-container">3. LOCAL NVME</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">SHA-256 verified</div>
+</div>
+</div>
+</div>
+<!-- Copyable Terminal One-Liner -->
+<div class="flex items-center justify-between gap-space-sm bg-surface-container-lowest border border-outline-variant rounded px-space-md py-space-sm">
+<code class="font-body-sm text-body-sm text-primary truncate">$ nf pull Qwen/Qwen2.5-Coder-32B-Instruct --quant Q4_K_M --verify-sha256</code>
+<button class="copy-cmd-btn shrink-0 px-space-sm py-1 bg-surface border border-outline-variant rounded font-label-sm text-label-sm text-on-surface-variant hover:text-primary-container hover:border-primary-container transition-colors duration-150" data-cmd="nf pull Qwen/Qwen2.5-Coder-32B-Instruct --quant Q4_K_M --verify-sha256">COPY</button>
+</div>
+</article>
+<!-- DOC-02 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="inference">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-primary-container">DOC-02</span>
+<span class="font-label-sm text-label-sm text-outline">4 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">vLLM OpenAI-Compatible Serving</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Serve verified FP16 or AWQ weights directly from your local NVMe cache with tensor parallelism.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ nf serve vllm --tp 2 --port 8000</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf serve vllm --tp 2 --port 8000">COPY</button>
+</div>
+</article>
+<!-- DOC-03 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="inference">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-primary-container">DOC-03</span>
+<span class="font-label-sm text-label-sm text-outline">3 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Ollama GGUF Zero-Copy Import</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Generate Modelfiles automatically from Nostr kind:2003 metadata and link GGUF blobs without duplicating disk space.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ nf export ollama --model llama3.1:8b</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf export ollama --model llama3.1:8b">COPY</button>
+</div>
+</article>
+<!-- DOC-04 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="swarm">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-secondary-container">DOC-04</span>
+<span class="font-label-sm text-label-sm text-outline">5 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Cross-Seeding HuggingFace Mirrors</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Point <code class="text-on-surface">nf-daemon</code> at existing local safetensors directories to immediately seed endangered swarms.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ nf seed --watch ~/.cache/huggingface</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf seed --watch ~/.cache/huggingface">COPY</button>
+</div>
+</article>
+<!-- DOC-05 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="nostr">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-primary-container">DOC-05</span>
+<span class="font-label-sm text-label-sm text-outline">6 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Publishing kind:2003 Manifests</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Sign and broadcast BitTorrent v2 infohashes, quantization tags, and WebSeed URLs with your Nostr nsec.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ nf publish ./weights --sign-nip07</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf publish ./weights --sign-nip07">COPY</button>
+</div>
+</article>
+<!-- DOC-06 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="nostr">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-primary-container">DOC-06</span>
+<span class="font-label-sm text-label-sm text-outline">4 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Web-of-Trust Verification</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Filter out poisoned weights by requiring NIP-85 trust scores and cryptographic attestations from known researchers.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ nf trust verify --min-hops 2</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf trust verify --min-hops 2">COPY</button>
+</div>
+</article>
+<!-- DOC-07 -->
+<article class="dossier-card bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col justify-between transition-all duration-150" data-track="nostr">
+<div>
+<div class="flex items-center justify-between mb-space-sm">
+<span class="font-label-sm text-label-sm text-tertiary-fixed-dim">DOC-07</span>
+<span class="font-label-sm text-label-sm text-outline">7 MIN READ</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Running a Sovereign Nostr Relay</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant mb-space-md">
+              Deploy a lightweight strfry relay tuned for kind:2003 model manifests and negentropy set reconciliation.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-xs bg-surface-container-lowest border border-outline-variant rounded px-space-sm py-1.5">
+<code class="font-body-sm text-body-sm text-on-surface truncate">$ docker compose up -d nf-relay</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="docker compose up -d nf-relay">COPY</button>
+</div>
+</article>
+<!-- DOC-08 -->
+<article class="dossier-card md:col-span-2 bg-surface border border-outline-variant hover:border-l-2 hover:border-l-primary-container rounded-lg p-space-lg flex flex-col md:flex-row md:items-center justify-between gap-space-md transition-all duration-150" data-track="swarm">
+<div class="max-w-xl">
+<div class="flex items-center gap-space-sm mb-space-xs">
+<span class="font-label-sm text-label-sm text-secondary-container">DOC-08</span>
+<span class="font-label-sm text-label-sm text-outline">5 MIN READ // OPSEC</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-primary mb-space-xs">Tor / I2P Anonymous Seeding</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+              Route BitTorrent v2 peer announcements and Nostr relay WebSockets through SOCKS5 Tor hidden services to mask node IP addresses.
+            </p>
+</div>
+<div class="flex items-center justify-between gap-space-sm bg-surface-container-lowest border border-outline-variant rounded px-space-md py-space-sm shrink-0">
+<code class="font-body-sm text-body-sm text-on-surface">$ nf daemon --proxy socks5://127.0.0.1:9050</code>
+<button class="copy-cmd-btn shrink-0 font-label-sm text-label-sm text-outline hover:text-primary-container" data-cmd="nf daemon --proxy socks5://127.0.0.1:9050">COPY</button>
+</div>
+</article>
+</div>
+</section>
+</main>
+<script>
+    const goalData = {
+      pull: {
+        cmd: "nf pull meta-llama/Llama-3.1-8B-Instruct --quant Q4_K_M --verify-sha256",
+        out: [
+          '[nostr] querying 3 relays for kind:2003 manifest... <span class="text-primary-container">OK (42ms)</span>',
+          '[bt-v2] magnet resolved: 14 peers, 8 webseeds active',
+          '[bep-52] merkle root verified: <span class="text-tertiary-fixed-dim">e3b0c44298fc1c149afbf4c8996fb924</span>',
+          '<span class="text-primary-container">[████████████████████] 100% // 4.92 GB written to ~/.nf/weights/</span>'
+        ]
+      },
+      vllm: {
+        cmd: "nf serve vllm meta-llama/Llama-3.1-8B-Instruct --tp 2 --port 8000",
+        out: [
+          '[vllm] loading verified weights from ~/.nf/weights/',
+          '[cuda] tensor parallel size: 2x RTX 4090 (48GB VRAM)',
+          '[api] OpenAI-compatible endpoint listening on <span class="text-primary-container">http://127.0.0.1:8000/v1</span>'
+        ]
+      },
+      ollama: {
+        cmd: "nf export ollama --model Qwen2.5-Coder-32B-Q4_K_M --zero-copy",
+        out: [
+          '[ollama] generating Modelfile from Nostr kind:2003 metadata...',
+          '[fs] hardlinking GGUF blob (zero extra disk used)',
+          '<span class="text-primary-container">ready: run `ollama run Qwen2.5-Coder-32B-Q4_K_M`</span>'
+        ]
+      },
+      seed: {
+        cmd: "nf seed --watch ~/.cache/huggingface --max-upload 50MB/s",
+        out: [
+          '[scanner] indexed 12 local safetensors repositories',
+          '[swarm] announcing 4 endangered models to DHT + 3 relays',
+          '<span class="text-primary-container">seeding active: 1.42 TB uploaded // ratio 3.84</span>'
+        ]
+      },
+      publish: {
+        cmd: "nf publish ./DeepSeek-R1-Distill-32B --sign-nip07 --webseed https://cdn.node.local",
+        out: [
+          '[bep-52] hashing 32.4 GB into v2 merkle tree...',
+          '[nostr] signed kind:2003 event <span class="text-tertiary-fixed-dim">nevent1qqs...9x2k</span>',
+          '<span class="text-primary-container">broadcasted to 3/3 relays</span>'
+        ]
+      },
+      relay: {
+        cmd: "docker compose up -d nf-relay && nf relay status",
+        out: [
+          '[strfry] listening on wss://0.0.0.0:7777 (NIP-11 enabled)',
+          '[negentropy] syncing kind:2003 manifests with 6 peer relays',
+          '<span class="text-primary-container">relay healthy: 14,820 model manifests indexed</span>'
+        ]
+      }
+    };
+
+    const goalPills = document.querySelectorAll('.goal-pill');
+    const heroCmd = document.getElementById('hero-cmd');
+    const heroOutput = document.getElementById('hero-output');
+    const heroCopyBtn = document.getElementById('hero-copy-btn');
+
+    goalPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        goalPills.forEach(p => {
+          p.className = 'goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-surface-container-lowest text-on-surface-variant border border-outline-variant hover:border-primary-container hover:text-primary-container transition-all duration-150';
+        });
+        pill.className = 'goal-pill px-space-md py-1.5 rounded-lg font-label-lg text-label-lg bg-primary-container text-on-primary-fixed phosphor-glow transition-all duration-150';
+        const data = goalData[pill.dataset.goal];
+        heroCmd.textContent = data.cmd;
+        heroOutput.innerHTML = data.out.map(line => `<div>${line}</div>`).join('');
+      });
+    });
+
+    heroCopyBtn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(heroCmd.textContent);
+      const label = heroCopyBtn.querySelector('span:last-child');
+      label.textContent = 'COPIED';
+      heroCopyBtn.classList.add('text-primary-container', 'border-primary-container');
+      setTimeout(() => {
+        label.textContent = 'COPY';
+        heroCopyBtn.classList.remove('text-primary-container', 'border-primary-container');
+      }, 1200);
+    });
+
+    document.querySelectorAll('.copy-cmd-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(btn.dataset.cmd);
+        btn.textContent = 'COPIED';
+        btn.classList.add('text-primary-container');
+        setTimeout(() => {
+          btn.textContent = 'COPY';
+          btn.classList.remove('text-primary-container');
+        }, 1200);
+      });
+    });
+
+    const filterInput = document.getElementById('dossier-filter');
+    const trackBtns = document.querySelectorAll('.track-btn');
+    const cards = document.querySelectorAll('.dossier-card');
+    let activeTrack = 'all';
+
+    function applyFilters() {
+      const q = filterInput.value.trim().toLowerCase();
+      cards.forEach(card => {
+        const matchesTrack = activeTrack === 'all' || card.dataset.track === activeTrack;
+        const matchesQuery = !q || card.textContent.toLowerCase().includes(q);
+        card.style.display = (matchesTrack && matchesQuery) ? '' : 'none';
+      });
+    }
+
+    filterInput.addEventListener('input', applyFilters);
+
+    trackBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        trackBtns.forEach(b => {
+          b.className = 'track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg text-on-surface-variant hover:text-primary-container hover:bg-surface-container-low transition-colors duration-150';
+        });
+        btn.className = 'track-btn w-full text-left px-space-sm py-1.5 rounded font-label-lg text-label-lg bg-surface-container-low text-primary-container border-l-2 border-primary-container transition-colors duration-150';
+        activeTrack = btn.dataset.track;
+        applyFilters();
+      });
+    });
+  </script>
+</body></html>

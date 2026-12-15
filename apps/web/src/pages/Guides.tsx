@@ -1,22 +1,25 @@
 /**
- * Visual How-To Guides (`/guides` & `/guides/:slug`).
- * Category filter + instant search hub, interactive client/runtime tabs,
- * copyable command blocks, theme-aware inline SVG diagrams, and Prev/Next nav.
+ * NostrFace Operator Field Manual (`/guides` & `/guides/:slug`).
+ * Built from the NostrFace v2 Stitch designs (`docs/design/v2/guides-hub.png` &
+ * `docs/design/v2/guides-reader.png`): Split Mission Control Hero + live terminal
+ * command preview, sticky Mission Tracks & 3-Layer Stack rail, asymmetric Bento
+ * Dossier Grid (DOC-01..DOC-12), and 2-column Playbook Reader with On-This-Page
+ * outline and Blueprint Schematics.
  */
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
-  Clock,
   Copy,
   ExternalLink,
+  HardDrive,
   Info,
   Link2,
-  Search as SearchIcon,
+  Network,
+  Radio,
   ShieldCheck,
   Terminal,
   X,
@@ -25,15 +28,17 @@ import {
   findGuide,
   GUIDE_CATEGORIES,
   GUIDES,
+  HERO_MISSION_GOALS,
   type GuideCategory,
   type GuideCommand,
   type GuideItem,
+  type GuideStep,
   type GuideTab,
 } from "../lib/guides";
 import GuideDiagram from "../components/GuideDiagram";
-import { Badge, Button, Panel } from "../components/ui";
+import { Button, Panel } from "../components/ui";
 
-/** Safely render inline `code` and **bold** spans without dangerouslySetInnerHTML. */
+/** Safely render inline `code` and **bold** spans without raw HTML injection. */
 function RichInline({ text }: { text: string }) {
   const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return (
@@ -62,9 +67,13 @@ function RichInline({ text }: { text: string }) {
   );
 }
 
-function CommandBlock({ cmd, note }: GuideCommand) {
+function CommandBlock({ label, cmd, note }: GuideCommand) {
   const [copied, setCopied] = useState(false);
-  const isUrl = /^https?:\/\/|^ws:\/\/|^wss:\/\//.test(cmd.trim()) && !cmd.includes("\n") && !cmd.includes(" ");
+  const trimmed = cmd.trim();
+  const isUrl =
+    /^https?:\/\/|^ws:\/\/|^wss:\/\//.test(trimmed) &&
+    !trimmed.includes("\n") &&
+    !trimmed.includes(" ");
 
   const onCopy = async () => {
     try {
@@ -77,97 +86,197 @@ function CommandBlock({ cmd, note }: GuideCommand) {
   };
 
   return (
-    <div className="rounded border border-edge-strong bg-panel-subtle overflow-hidden">
-      <div className="flex items-start justify-between gap-2 px-3.5 py-2.5">
-        <pre className="flex-1 min-w-0 overflow-x-auto font-mono text-xs text-ink leading-relaxed whitespace-pre-wrap break-all">
-          <code>
-            {isUrl ? (
-              cmd.startsWith("http") ? (
+    <div className="space-y-1.5">
+      {label && (
+        <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+          {label}
+        </div>
+      )}
+      <div className="rounded border border-edge-strong bg-bg/90 overflow-hidden">
+        <div className="flex items-start justify-between gap-2 px-3.5 py-2.5">
+          <pre className="flex-1 min-w-0 overflow-x-auto font-mono text-xs text-ink leading-relaxed whitespace-pre-wrap break-all">
+            <code>
+              {!isUrl && <span className="text-primary select-none mr-2">$</span>}
+              {isUrl && trimmed.startsWith("http") ? (
                 <a
-                  href={cmd}
-                  target={cmd.startsWith("https://nostrface.co/") ? undefined : "_blank"}
-                  rel={cmd.startsWith("https://nostrface.co/") ? undefined : "noopener noreferrer"}
+                  href={trimmed}
+                  target={trimmed.startsWith("https://nostrface.co/") ? undefined : "_blank"}
+                  rel={trimmed.startsWith("https://nostrface.co/") ? undefined : "noopener noreferrer"}
                   className="text-primary hover:underline"
                 >
-                  {cmd}
+                  {trimmed}
                 </a>
               ) : (
                 cmd
-              )
+              )}
+            </code>
+          </pre>
+          <button
+            type="button"
+            onClick={onCopy}
+            className="shrink-0 inline-flex items-center gap-1 rounded border border-edge bg-panel px-2.5 py-1 font-mono text-[11px] font-semibold text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
+            title="Copy command"
+          >
+            {copied ? (
+              <Check className="w-3 h-3 text-ok" aria-hidden="true" />
             ) : (
-              cmd
+              <Copy className="w-3 h-3" aria-hidden="true" />
             )}
-          </code>
-        </pre>
-        <button
-          type="button"
-          onClick={onCopy}
-          className="shrink-0 inline-flex items-center gap-1 rounded border border-edge bg-panel px-2.5 py-1 font-mono text-[11px] font-semibold text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
-          title="Copy command"
-        >
-          {copied ? (
-            <Check className="w-3 h-3 text-ok" aria-hidden="true" />
-          ) : (
-            <Copy className="w-3 h-3" aria-hidden="true" />
-          )}
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
-      {note && (
-        <div className="border-t border-edge/80 bg-panel px-3.5 py-1.5 font-mono text-[11px] text-ink-faint">
-          {note}
+            {copied ? "Copied" : "Copy"}
+          </button>
         </div>
-      )}
+        {note && (
+          <div className="border-t border-edge/80 bg-panel-subtle px-3.5 py-1.5 font-mono text-[11px] text-ink-faint">
+            {note}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function TabGroup({ tabs }: { tabs: GuideTab[] }) {
-  const [activeId, setActiveId] = useState(tabs[0]?.id ?? "");
-  useEffect(() => {
-    if (!tabs.some((t) => t.id === activeId)) {
-      setActiveId(tabs[0]?.id ?? "");
-    }
-  }, [tabs, activeId]);
+function InlineCopyBar({ cmd }: { cmd: string }) {
+  const [copied, setCopied] = useState(false);
 
-  const current = tabs.find((t) => t.id === activeId) ?? tabs[0];
-  if (!current) return null;
+  const onCopy = async (e: MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      /* clipboard denied */
+    }
+  };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-1.5 flex-wrap" role="tablist">
-        {tabs.map((tab) => {
-          const active = tab.id === current.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setActiveId(tab.id)}
-              className={`rounded border px-3 py-1.5 font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                active
-                  ? "border-primary bg-primary text-on-primary"
-                  : "border-edge-strong bg-panel-subtle text-ink-dim hover:border-primary hover:text-ink"
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+    <div className="flex items-center justify-between gap-2 rounded border border-edge bg-bg/90 px-3 py-2 font-mono text-[11px]">
+      <div className="flex items-center gap-1.5 min-w-0 truncate text-ink-dim">
+        <span className="text-primary select-none shrink-0">$</span>
+        <code className="truncate text-ink">{cmd}</code>
+      </div>
+      <button
+        type="button"
+        onClick={onCopy}
+        className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-faint hover:text-primary transition-colors cursor-pointer"
+        title="Copy command"
+      >
+        {copied ? "COPIED" : "COPY"}
+      </button>
+    </div>
+  );
+}
+
+function StepPanel({ step, index }: { step: GuideStep; index: number }) {
+  const tabs: GuideTab[] = step.tabs ?? [];
+  const [activeTabId, setActiveTabId] = useState(tabs[0]?.id ?? "");
+
+  useEffect(() => {
+    if (tabs.length > 0 && !tabs.some((t) => t.id === activeTabId)) {
+      setActiveTabId(tabs[0].id);
+    }
+  }, [tabs, activeTabId]);
+
+  const currentTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const stepNum = String(index + 1).padStart(2, "0");
+
+  return (
+    <section id={`step-${stepNum}`} className="scroll-mt-20">
+      <Panel className="p-5 sm:p-6 space-y-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
+            STEP {stepNum}
+          </span>
+          <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
+            {step.title}
+          </h2>
+        </div>
+
+        {/* Inline segmented runtime switcher inside step header (Stitch Reader layout) */}
+        {tabs.length > 0 && (
+          <div
+            className="inline-flex items-center gap-1 rounded border border-edge-strong bg-bg/90 p-0.5 flex-wrap"
+            role="tablist"
+          >
+            {tabs.map((tab) => {
+              const active = tab.id === currentTab?.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTabId(tab.id)}
+                  className={`rounded px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? "bg-primary text-on-primary"
+                      : "text-ink-dim hover:text-ink"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div className="space-y-2.5">
-        {current.description && (
-          <p className="text-xs sm:text-sm text-ink-dim leading-relaxed">
-            <RichInline text={current.description} />
-          </p>
-        )}
-        {current.commands.map((c, idx) => (
-          <CommandBlock key={`${current.id}-${idx}`} cmd={c.cmd} note={c.note} />
-        ))}
-      </div>
-    </div>
+      <p className="text-sm text-ink-dim leading-relaxed">
+        <RichInline text={step.body} />
+      </p>
+
+      {currentTab && (
+        <div className="space-y-2.5">
+          {currentTab.description && (
+            <p className="font-mono text-xs text-ink-dim leading-relaxed">
+              <RichInline text={currentTab.description} />
+            </p>
+          )}
+          {currentTab.commands.map((c, idx) => (
+            <CommandBlock key={`${currentTab.id}-${idx}`} label={c.label} cmd={c.cmd} note={c.note} />
+          ))}
+        </div>
+      )}
+
+      {step.commands && step.commands.length > 0 && (
+        <div className="space-y-3">
+          {step.commands.map((c, idx) => (
+            <CommandBlock key={idx} label={c.label} cmd={c.cmd} note={c.note} />
+          ))}
+        </div>
+      )}
+
+      {step.callout && (
+        <div
+          className={`rounded border px-4 py-3 flex items-start gap-2.5 text-xs leading-relaxed ${
+            step.callout.tone === "ok"
+              ? "border-ok/45 bg-ok-tint/45 text-ink"
+              : step.callout.tone === "warn"
+                ? "border-warn/45 bg-warn-tint/50 text-ink"
+                : "border-info/45 bg-info-tint/45 text-ink"
+          }`}
+        >
+          {step.callout.tone === "ok" ? (
+            <ShieldCheck className="w-4 h-4 text-ok shrink-0 mt-0.5" aria-hidden="true" />
+          ) : step.callout.tone === "warn" ? (
+            <AlertTriangle className="w-4 h-4 text-warn shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <Info className="w-4 h-4 text-info shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <div className="space-y-0.5">
+            <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink">
+              {step.callout.title}
+            </div>
+            <p className="text-ink-dim">
+              <RichInline text={step.callout.body} />
+            </p>
+          </div>
+        </div>
+      )}
+      </Panel>
+    </section>
   );
 }
 
@@ -177,11 +286,12 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
   const idx = GUIDES.findIndex((g) => g.slug === guide.slug);
   const prev = idx > 0 ? GUIDES[idx - 1] : null;
   const next = idx >= 0 && idx < GUIDES.length - 1 ? GUIDES[idx + 1] : null;
+  const flagsStepNum = String(guide.steps.length + 1).padStart(2, "0");
 
   useEffect(() => {
-    document.title = `${guide.title} — NostrFace Guides`;
+    document.title = `${guide.docCode} ${guide.title} — NostrFace Field Manual`;
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-  }, [guide.slug, guide.title]);
+  }, [guide.slug, guide.docCode, guide.title]);
 
   const copyShareUrl = async () => {
     try {
@@ -195,200 +305,281 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
   };
 
   return (
-    <main className="mx-auto max-w-[980px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      {/* Breadcrumb + Share */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Link
-          to="/guides"
-          className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          All Guides
-        </Link>
-        <div className="flex items-center gap-2">
-          <Badge tone="verified">{guide.badge}</Badge>
-          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-faint">
-            <Clock className="w-3 h-3" aria-hidden="true" />
-            {guide.readTime} read
-          </span>
-          <Button variant="secondary" size="sm" onClick={copyShareUrl}>
-            {copiedLink ? (
-              <Check className="w-3 h-3 text-ok" aria-hidden="true" />
-            ) : (
-              <Link2 className="w-3 h-3" aria-hidden="true" />
-            )}
-            {copiedLink ? "Link Copied" : "Share"}
-          </Button>
-        </div>
-      </div>
+    <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-6 sm:py-8">
+      <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
+        {/* Left Sticky Rail (240px — Stitch Playbook Reader layout) */}
+        <aside className="w-full lg:w-[240px] shrink-0 lg:sticky lg:top-20 space-y-5">
+          <Link
+            to="/guides"
+            className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim hover:text-primary transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Field Manual
+          </Link>
 
-      {/* Hero */}
-      <header className="space-y-3">
-        <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-ink">
-          {guide.title}
-        </h1>
-        <p className="text-sm sm:text-base text-ink-dim leading-relaxed max-w-3xl">
-          {guide.summary}
-        </p>
-        <div className="flex items-center gap-1.5 flex-wrap pt-1">
-          {guide.highlights.map((chip) => (
-            <span
-              key={chip}
-              className="rounded border border-edge bg-panel-subtle px-2.5 py-0.5 font-mono text-[11px] text-ink-dim"
-            >
-              {chip}
-            </span>
-          ))}
-        </div>
-      </header>
+          {/* On This Page */}
+          <Panel className="p-4 space-y-3">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+              ON THIS PAGE
+            </div>
+            <nav aria-label="Playbook steps" className="space-y-1">
+              {guide.steps.map((s, i) => {
+                const num = String(i + 1).padStart(2, "0");
+                return (
+                  <a
+                    key={num}
+                    href={`#step-${num}`}
+                    className={`flex items-center justify-between gap-2 rounded px-2.5 py-1.5 font-mono text-xs transition-colors ${
+                      i === 0
+                        ? "border-l-2 border-primary bg-panel-subtle text-primary font-semibold"
+                        : "border-l-2 border-transparent text-ink-dim hover:bg-panel-subtle hover:text-ink"
+                    }`}
+                  >
+                    <span className="truncate">{s.shortLabel}</span>
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        i === 0 ? "bg-primary" : "bg-edge-strong"
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </a>
+                );
+              })}
+              {guide.quickRef && guide.quickRef.length > 0 && (
+                <a
+                  href={`#step-${flagsStepNum}`}
+                  className="flex items-center justify-between gap-2 rounded border-l-2 border-transparent px-2.5 py-1.5 font-mono text-xs text-ink-dim hover:bg-panel-subtle hover:text-ink transition-colors"
+                >
+                  <span className="truncate">
+                    {flagsStepNum} {guide.quickRefTitle ?? "Quick Reference"}
+                  </span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-edge-strong shrink-0" aria-hidden="true" />
+                </a>
+              )}
+            </nav>
 
-      {/* Architecture Diagram */}
-      <GuideDiagram slug={guide.slug} caption={guide.diagramCaption} />
+            <div className="pt-2 border-t border-edge">
+              <Button variant="secondary" size="sm" onClick={copyShareUrl} className="w-full justify-center">
+                {copiedLink ? (
+                  <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
+                ) : (
+                  <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {copiedLink ? "Dossier Link Copied" : "Share Dossier"}
+              </Button>
+            </div>
+          </Panel>
 
-      {/* Steps */}
-      <div className="space-y-5">
-        {guide.steps.map((step, i) => (
-          <Panel key={i} className="p-5 sm:p-6 space-y-4">
-            <div className="space-y-1.5">
-              <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
-                {step.title}
-              </h2>
-              <p className="text-sm text-ink-dim leading-relaxed">
-                <RichInline text={step.body} />
-              </p>
+          {/* Sibling Playbook Index */}
+          <Panel className="p-4 space-y-2.5 hidden lg:block">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+              PLAYBOOK INDEX ({GUIDES.length})
+            </div>
+            <ul className="space-y-1 font-mono text-[11px]">
+              {GUIDES.map((item) => {
+                const active = item.slug === guide.slug;
+                return (
+                  <li key={item.slug}>
+                    <Link
+                      to={`/guides/${item.slug}`}
+                      className={`flex items-center gap-2 rounded px-2 py-1.5 transition-colors ${
+                        active
+                          ? "border border-primary/50 bg-primary-tint/50 text-primary font-semibold"
+                          : "text-ink-dim hover:bg-panel-subtle hover:text-ink"
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] shrink-0 ${
+                          active
+                            ? "text-primary"
+                            : item.opsec
+                              ? "text-warn"
+                              : "text-ink-faint"
+                        }`}
+                      >
+                        {item.docCode}
+                      </span>
+                      <span className="truncate">{item.shortTitle}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+        </aside>
+
+        {/* Right Main Reader Column */}
+        <article className="flex-1 min-w-0 max-w-[880px] w-full space-y-6">
+          {/* Dossier Header */}
+          <Panel className="p-5 sm:p-6 space-y-4">
+            <div className="inline-flex items-center gap-2 rounded border border-edge-strong bg-bg/90 px-2.5 py-1 font-mono text-[11px]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  guide.opsec ? "bg-warn" : "bg-primary"
+                }`}
+                aria-hidden="true"
+              />
+              <span className={guide.opsec ? "text-warn font-semibold" : "text-primary font-semibold"}>
+                {guide.docCode} // {guide.badge.toUpperCase()} · {guide.readTime}
+              </span>
             </div>
 
-            {step.tabs && step.tabs.length > 0 && <TabGroup tabs={step.tabs} />}
+            <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-ink">
+              {guide.title}
+            </h1>
 
-            {step.commands && step.commands.length > 0 && (
-              <div className="space-y-2.5">
-                {step.commands.map((c, j) => (
-                  <CommandBlock key={j} cmd={c.cmd} note={c.note} />
-                ))}
-              </div>
-            )}
+            <p className="text-sm sm:text-base text-ink-dim leading-relaxed max-w-2xl">
+              {guide.summary}
+            </p>
 
-            {step.callout && (
-              <div
-                className={`rounded border px-4 py-3 flex items-start gap-2.5 text-xs leading-relaxed ${
-                  step.callout.tone === "ok"
-                    ? "border-ok/40 bg-ok-tint/50 text-ink"
-                    : step.callout.tone === "warn"
-                      ? "border-warn/45 bg-warn-tint/60 text-ink"
-                      : "border-info/40 bg-info-tint/50 text-ink"
-                }`}
-              >
-                {step.callout.tone === "ok" ? (
-                  <ShieldCheck className="w-4 h-4 text-ok shrink-0 mt-0.5" aria-hidden="true" />
-                ) : step.callout.tone === "warn" ? (
-                  <AlertTriangle className="w-4 h-4 text-warn shrink-0 mt-0.5" aria-hidden="true" />
-                ) : (
-                  <Info className="w-4 h-4 text-info shrink-0 mt-0.5" aria-hidden="true" />
-                )}
-                <div className="space-y-0.5">
-                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink">
-                    {step.callout.title}
-                  </div>
-                  <p className="text-ink-dim">
-                    <RichInline text={step.callout.body} />
-                  </p>
-                </div>
-              </div>
-            )}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {guide.highlights.map((chip, i) => (
+                <span
+                  key={chip}
+                  className={`rounded border border-edge-strong bg-bg/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                    i === 0
+                      ? "text-primary"
+                      : i === guide.highlights.length - 1
+                        ? "text-warn"
+                        : "text-info"
+                  }`}
+                >
+                  {chip}
+                </span>
+              ))}
+            </div>
           </Panel>
-        ))}
-      </div>
 
-      {/* Quick Reference Table */}
-      {guide.quickRef && guide.quickRef.length > 0 && (
-        <Panel className="p-5 sm:p-6 space-y-3">
-          <h2 className="font-display text-lg font-bold text-ink">
-            {guide.quickRefTitle ?? "Quick Reference"}
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {guide.quickRef.map((row) => (
-              <div
-                key={row.flag}
-                className="rounded border border-edge bg-panel-subtle p-3 space-y-1"
-              >
-                <code className="font-mono text-xs font-semibold text-primary break-all">
-                  {row.flag}
-                </code>
-                <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-                  {row.description}
-                </p>
-              </div>
+          {/* Blueprint Schematic */}
+          <GuideDiagram
+            slug={guide.slug}
+            title={guide.schematicTitle}
+            figure={guide.schematicFigure}
+            transport={guide.schematicTransport}
+            caption={guide.diagramCaption}
+          />
+
+          {/* Execution Steps */}
+          <div className="space-y-5">
+            {guide.steps.map((step, i) => (
+              <StepPanel key={`${guide.slug}-${i}`} step={step} index={i} />
             ))}
           </div>
-        </Panel>
-      )}
 
-      {/* Primary Action Strip */}
-      <Panel className="p-5 border-primary/40 flex items-center justify-between gap-4 flex-wrap">
-        <div className="space-y-1">
-          <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
-            NEXT STEP
-          </div>
-          <div className="font-display text-base sm:text-lg font-bold text-ink">
-            Ready to try this live on NostrFace?
-          </div>
-        </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Link
-            to={guide.cta.to}
-            className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
-          >
-            {guide.cta.label}
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </Link>
-          <Link
-            to="/cli"
-            className="ow-btn-secondary inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3.5 py-2 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary"
-          >
-            <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-            CLI / Node Hub
-          </Link>
-        </div>
-      </Panel>
+          {/* Quick Reference Grid */}
+          {guide.quickRef && guide.quickRef.length > 0 && (
+            <section id={`step-${flagsStepNum}`} className="scroll-mt-20">
+              <Panel className="p-5 sm:p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <span className="rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
+                  STEP {flagsStepNum}
+                </span>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
+                  {guide.quickRefTitle ?? "Quick Reference"}
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {guide.quickRef.map((row) => (
+                  <div
+                    key={row.flag}
+                    className="rounded border border-edge bg-bg/90 p-3.5 space-y-1"
+                  >
+                    <code className="font-mono text-xs font-semibold text-primary break-all">
+                      {row.flag}
+                    </code>
+                    <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
+                      {row.description}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              </Panel>
+            </section>
+          )}
 
-      {/* Prev / Next Navigation */}
-      <nav
-        aria-label="Adjacent guides"
-        className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2"
-      >
-        {prev ? (
-          <Link
-            to={`/guides/${prev.slug}`}
-            className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1"
-          >
-            <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
-              <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-              Previous Guide
+          {/* Action CTA Strip */}
+          <Panel className="p-5 border-primary/40 flex items-center justify-between gap-4 flex-wrap">
+            <div className="space-y-1">
+              <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
+                EXECUTE LIVE
+              </div>
+              <div className="font-display text-base sm:text-lg font-bold text-ink">
+                Ready to run {guide.docCode} on NostrFace?
+              </div>
             </div>
-            <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
-              {prev.title}
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Link
+                to={guide.cta.to}
+                className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
+              >
+                {guide.cta.label}
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+              <Link
+                to="/cli"
+                className="ow-btn-secondary inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3.5 py-2 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary"
+              >
+                <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                CLI / Node
+              </Link>
             </div>
-          </Link>
-        ) : (
-          <div />
-        )}
-        {next ? (
-          <Link
-            to={`/guides/${next.slug}`}
-            className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1 sm:text-right"
-          >
-            <div className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary sm:justify-end">
-              Next Guide
-              <ArrowRight className="w-3 h-3" aria-hidden="true" />
-            </div>
-            <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
-              {next.title}
-            </div>
-          </Link>
-        ) : (
-          <div />
-        )}
-      </nav>
+          </Panel>
+
+          {/* Prev / Next Dossier Footer */}
+          <nav aria-label="Adjacent dossiers" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {prev ? (
+              <Link
+                to={`/guides/${prev.slug}`}
+                className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1"
+              >
+                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
+                  ← PREVIOUS
+                </div>
+                <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
+                  {prev.docCode} // {prev.shortTitle}
+                </div>
+              </Link>
+            ) : (
+              <Link
+                to="/guides"
+                className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1"
+              >
+                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
+                  ← PREVIOUS
+                </div>
+                <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
+                  Field Manual Index
+                </div>
+              </Link>
+            )}
+            {next ? (
+              <Link
+                to={`/guides/${next.slug}`}
+                className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1 sm:text-right"
+              >
+                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
+                  NEXT DOSSIER →
+                </div>
+                <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
+                  {next.docCode} // {next.shortTitle}
+                </div>
+              </Link>
+            ) : (
+              <Link
+                to="/guides"
+                className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1 sm:text-right"
+              >
+                <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
+                  COMPLETE →
+                </div>
+                <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
+                  Back to All {GUIDES.length} Dossiers
+                </div>
+              </Link>
+            )}
+          </nav>
+        </article>
+      </div>
     </main>
   );
 }
@@ -401,8 +592,14 @@ function GuidesHubView() {
     : "all";
   const query = params.get("q") ?? "";
 
+  const [goalId, setGoalId] = useState(HERO_MISSION_GOALS[0].id);
+  const [copiedHero, setCopiedHero] = useState(false);
+
+  const activeGoal =
+    HERO_MISSION_GOALS.find((g) => g.id === goalId) ?? HERO_MISSION_GOALS[0];
+
   useEffect(() => {
-    document.title = "Visual Guides — NostrFace";
+    document.title = "Operator Field Manual — NostrFace Guides";
   }, []);
 
   const setFilter = (patch: { cat?: GuideCategory; q?: string }) => {
@@ -416,16 +613,29 @@ function GuidesHubView() {
     setParams(next, { replace: true });
   };
 
+  const copyHeroCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(activeGoal.command);
+      setCopiedHero(true);
+      setTimeout(() => setCopiedHero(false), 1500);
+    } catch {
+      /* denied */
+    }
+  };
+
   const visibleGuides = useMemo(() => {
     const q = query.trim().toLowerCase();
     return GUIDES.filter((g) => {
       if (activeCat !== "all" && g.category !== activeCat) return false;
       if (!q) return true;
       const haystack = [
+        g.docCode,
         g.title,
+        g.shortTitle,
         g.summary,
         g.badge,
         g.slug,
+        g.oneLiner,
         ...g.highlights,
         ...g.steps.map((s) => `${s.title} ${s.body}`),
       ]
@@ -437,171 +647,409 @@ function GuidesHubView() {
 
   return (
     <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-      {/* Header */}
-      <header className="flex items-end justify-between gap-4 flex-wrap">
-        <div className="space-y-1.5 max-w-2xl">
-          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">
-            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            NOSTRFACE // VISUAL HOW-TO GUIDES
+      {/* Top Split Mission Control Hero (Stitch Field Manual Hub) */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left: Mission Title & Goal Selector */}
+        <Panel className="lg:col-span-6 p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="space-y-3">
+            <div className="inline-flex items-center gap-2 rounded border border-edge-strong bg-bg/90 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
+              <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
+              FIELD MANUAL // ZERO CENTRAL STORAGE
+            </div>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
+              Operator Field Manual
+            </h1>
+            <p className="text-sm text-ink-dim leading-relaxed max-w-xl">
+              Uncensorable Nostr + BitTorrent v1+v2 open-weight AI archive. Pull verified weights, wire local inference, cross-seed with zero extra disk, and publish signed manifests without centralized gatekeepers.
+            </p>
           </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
-            Step-by-Step Guides
-          </h1>
-          <p className="text-sm sm:text-base text-ink-dim leading-relaxed">
-            Focused, copy-paste workflows for pulling open weights, dropping into Python/vLLM/Ollama, zero-copy cross-seeding, verifying Nostr signatures, and running censorship-proof infrastructure.
-          </p>
-        </div>
-        <Link
-          to="/cli"
-          className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
-        >
-          Interactive CLI / Node setup →
-        </Link>
-      </header>
 
-      {/* Category Filter + Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="Guide categories">
-          {GUIDE_CATEGORIES.map((cat) => {
-            const active = activeCat === cat.id;
-            const count =
-              cat.id === "all"
-                ? GUIDES.length
-                : GUIDES.filter((g) => g.category === cat.id).length;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter({ cat: cat.id })}
-                className={`rounded border px-3 py-1.5 font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? "border-primary bg-primary text-on-primary"
-                    : "border-edge-strong bg-panel text-ink-dim hover:border-primary hover:text-ink"
-                }`}
-              >
-                {cat.label}{" "}
-                <span className={active ? "opacity-80" : "text-ink-faint"}>({count})</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative w-full md:w-72">
-          <SearchIcon
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-faint"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setFilter({ q: e.target.value })}
-            placeholder="Filter guides (vllm, gguf, tor, zap…)"
-            aria-label="Filter guides"
-            className="w-full rounded border border-edge-strong bg-panel pl-8 pr-8 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setFilter({ q: "" })}
-              aria-label="Clear guide filter"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Cards Grid */}
-      {visibleGuides.length === 0 ? (
-        <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-3">
-          <p>No guides match &ldquo;{query}&rdquo;.</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setFilter({ cat: "all", q: "" })}
-          >
-            Show all {GUIDES.length} guides
-          </Button>
+          <div className="space-y-2">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+              SELECT_MISSION_GOAL:
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Mission goal selector">
+              {HERO_MISSION_GOALS.map((goal) => {
+                const active = goal.id === activeGoal.id;
+                return (
+                  <button
+                    key={goal.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setGoalId(goal.id)}
+                    className={`rounded border px-2.5 py-1.5 font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? "border-primary bg-primary text-on-primary ow-glow"
+                        : "border-edge-strong bg-bg/90 text-ink-dim hover:border-primary hover:text-primary"
+                    }`}
+                  >
+                    {goal.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </Panel>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {visibleGuides.map((g) => (
-            <Link
-              key={g.slug}
-              to={`/guides/${g.slug}`}
-              className="group rounded border border-edge bg-panel p-5 flex flex-col justify-between gap-4 hover:border-primary transition-colors"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <Badge tone="verified">{g.badge}</Badge>
-                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-ink-faint">
-                    <Clock className="w-3 h-3" aria-hidden="true" />
-                    {g.readTime}
-                  </span>
-                </div>
-                <div className="space-y-1.5">
-                  <h2 className="font-display text-lg font-bold text-ink group-hover:text-primary transition-colors leading-snug">
-                    {g.title}
-                  </h2>
-                  <p className="text-xs sm:text-[13px] text-ink-dim leading-relaxed">
-                    {g.summary}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                  {g.highlights.map((chip) => (
-                    <span
-                      key={chip}
-                      className="rounded border border-edge bg-panel-subtle px-2 py-0.5 font-mono text-[10px] text-ink-faint"
-                    >
-                      {chip}
-                    </span>
-                  ))}
-                </div>
-              </div>
 
-              <div className="pt-2 border-t border-edge/70 flex items-center justify-between font-mono text-xs font-semibold text-primary">
-                <span>Read guide</span>
-                <ArrowRight
-                  className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
+        {/* Right: Live Interactive Terminal Preview */}
+        <div className="lg:col-span-6 rounded border border-edge-strong bg-bg/95 flex flex-col justify-between overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-panel-subtle border-b border-edge">
+            <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-1.5" aria-hidden="true">
+                <span className="w-2.5 h-2.5 rounded-full bg-danger/85" />
+                <span className="w-2.5 h-2.5 rounded-full bg-warn/90" />
+                <span className="w-2.5 h-2.5 rounded-full bg-primary" />
               </div>
-            </Link>
-          ))}
-        </div>
-      )}
-
-      {/* Reference Docs Banner */}
-      <Panel className="p-5 bg-panel-subtle flex items-center justify-between gap-4 flex-wrap">
-        <div className="space-y-1">
-          <div className="font-display text-base font-bold text-ink">
-            Looking for raw protocol specs or AI agent setup docs?
+              <span className="font-mono text-[11px] text-ink-dim">nf-cli — zsh</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to={`/guides/${activeGoal.slug}`}
+                className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline"
+              >
+                Open {activeGoal.docCode} →
+              </Link>
+              <button
+                type="button"
+                onClick={copyHeroCommand}
+                className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary transition-colors cursor-pointer"
+              >
+                {copiedHero ? (
+                  <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                )}
+                {copiedHero ? "COPIED" : "COPY"}
+              </button>
+            </div>
           </div>
-          <p className="font-mono text-xs text-ink-dim">
-            Read the auditable Markdown node guide, Packing Standard v1.1 interop spec, or explore live swarms in 3D.
-          </p>
+
+          <div className="p-4 sm:p-5 font-mono text-xs space-y-2.5 flex-1">
+            <div className="flex items-start gap-2 text-ink font-semibold">
+              <span className="text-primary select-none">$</span>
+              <code className="break-all leading-relaxed">{activeGoal.command}</code>
+            </div>
+            <div className="space-y-1 text-[11px] leading-relaxed pt-1">
+              {activeGoal.outputLines.map((line, i) => (
+                <div
+                  key={i}
+                  className={
+                    line.tone === "ok"
+                      ? "text-primary"
+                      : line.tone === "info"
+                        ? "text-info"
+                        : line.tone === "warn"
+                          ? "text-warn"
+                          : "text-ink-dim"
+                  }
+                >
+                  {line.text}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="px-4 py-2.5 bg-panel border-t border-edge flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {activeGoal.badges.map((b) => (
+                <span
+                  key={b.label}
+                  className={`rounded border border-edge bg-bg/90 px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                    b.tone === "ok"
+                      ? "text-primary"
+                      : b.tone === "warn"
+                        ? "text-warn"
+                        : "text-info"
+                  }`}
+                >
+                  {b.label}
+                </span>
+              ))}
+            </div>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+              {activeGoal.statusTag}
+            </span>
+          </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <a
-            href="https://github.com/nostrface/nostrface/blob/main/docs/node-setup.md"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
-          >
-            docs/node-setup.md
-            <ExternalLink className="w-3 h-3" aria-hidden="true" />
-          </a>
-          <Link
-            to="/discover/3d"
-            className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
-          >
-            3D Model Forest →
-          </Link>
+      </section>
+
+      {/* 2-Column Editorial Field Manual Layout */}
+      <section className="flex flex-col lg:flex-row gap-5 items-start">
+        {/* Left Sticky Rail (260px) */}
+        <aside className="w-full lg:w-[260px] shrink-0 lg:sticky lg:top-20 space-y-4">
+          {/* Live Dossier Filter */}
+          <Panel className="p-3.5 space-y-2">
+            <label
+              htmlFor="dossier-filter"
+              className="block font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint"
+            >
+              FILTER_DOSSIERS
+            </label>
+            <div className="relative flex items-center">
+              <span
+                className="pointer-events-none absolute left-2.5 font-mono text-xs text-primary font-bold"
+                aria-hidden="true"
+              >
+                &gt;
+              </span>
+              <input
+                id="dossier-filter"
+                type="search"
+                value={query}
+                onChange={(e) => setFilter({ q: e.target.value })}
+                placeholder="filter dossiers..."
+                className="w-full rounded border border-edge-strong bg-bg/90 pl-6 pr-7 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setFilter({ q: "" })}
+                  aria-label="Clear filter"
+                  className="absolute right-2 rounded p-0.5 text-ink-faint hover:text-ink cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </Panel>
+
+          {/* Numbered Mission Tracks */}
+          <Panel className="p-3.5 space-y-2">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+              MISSION_TRACKS
+            </div>
+            <ul className="space-y-1" role="tablist" aria-label="Mission tracks">
+              {GUIDE_CATEGORIES.map((cat) => {
+                const active = activeCat === cat.id;
+                const count =
+                  cat.id === "all"
+                    ? GUIDES.length
+                    : GUIDES.filter((g) => g.category === cat.id).length;
+                return (
+                  <li key={cat.id}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter({ cat: cat.id })}
+                      className={`w-full flex items-center justify-between gap-2 rounded px-2.5 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+                        active
+                          ? "border-l-2 border-primary bg-panel-subtle text-primary font-semibold"
+                          : "border-l-2 border-transparent text-ink-dim hover:bg-panel-subtle hover:text-ink"
+                      }`}
+                    >
+                      <span className="truncate">
+                        {cat.code} {cat.label}
+                      </span>
+                      <span className="text-[10px] opacity-70 tabular-nums">{count}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+
+          {/* 3-Layer Cryptographic Stack Status Card */}
+          <Panel className="p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                3-LAYER_STACK
+              </span>
+              <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
+            </div>
+            <div className="space-y-2">
+              <div className="rounded border border-edge bg-bg/90 p-2.5">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
+                  LAYER 1 // DISCOVERY
+                </div>
+                <div className="font-mono text-xs text-ink mt-0.5">Nostr kind:2003</div>
+              </div>
+              <div className="rounded border border-edge bg-bg/90 p-2.5">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-info">
+                  LAYER 2 // TRANSPORT
+                </div>
+                <div className="font-mono text-xs text-ink mt-0.5">BitTorrent v1+v2 + WebSeed</div>
+              </div>
+              <div className="rounded border border-edge bg-bg/90 p-2.5">
+                <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-warn">
+                  LAYER 3 // VERIFICATION
+                </div>
+                <div className="font-mono text-xs text-ink mt-0.5">BEP-52 SHA-256 + NIP-05</div>
+              </div>
+            </div>
+          </Panel>
+        </aside>
+
+        {/* Right Main Area: Asymmetric Bento Dossier Grid */}
+        <div className="flex-1 min-w-0 space-y-4">
+          {visibleGuides.length === 0 ? (
+            <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-3">
+              <p>No dossiers match &ldquo;{query}&rdquo;.</p>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setFilter({ cat: "all", q: "" })}
+              >
+                Show all {GUIDES.length} dossiers
+              </Button>
+            </Panel>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {visibleGuides.map((g) => {
+                // Featured wide DOC-01 dossier
+                if (g.featured && activeCat === "all" && !query.trim()) {
+                  return (
+                    <Link
+                      key={g.slug}
+                      to={`/guides/${g.slug}`}
+                      className="group md:col-span-2 rounded border border-edge-strong bg-panel p-5 sm:p-6 hover:border-primary hover:border-l-2 transition-all space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="rounded bg-primary px-2 py-0.5 font-mono text-[10px] font-bold text-on-primary">
+                            {g.docCode}
+                          </span>
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                            FEATURED_PLAYBOOK
+                          </span>
+                        </div>
+                        <span className="rounded border border-edge bg-bg/90 px-2 py-0.5 font-mono text-[10px] text-ink-dim">
+                          {g.readTime}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h2 className="font-display text-xl sm:text-2xl font-bold text-ink group-hover:text-primary transition-colors">
+                          {g.docCode} // {g.title}
+                        </h2>
+                        <p className="text-xs sm:text-sm text-ink-dim leading-relaxed max-w-3xl">
+                          {g.summary}
+                        </p>
+                      </div>
+
+                      {/* Inline 3-Stage Mini Schematic */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded border border-edge bg-bg/90 p-3.5">
+                        <div className="flex items-center gap-2.5">
+                          <Radio className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          <div>
+                            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">
+                              1. NOSTR RELAY
+                            </div>
+                            <div className="font-mono text-[11px] text-ink-dim">kind:2003 event</div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <Network className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
+                          <div>
+                            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-info">
+                              2. MAGNET / BEP-52
+                            </div>
+                            <div className="font-mono text-[11px] text-ink-dim">P2P + 8× WebSeed</div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <HardDrive className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
+                          <div>
+                            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-warn">
+                              3. LOCAL NVME
+                            </div>
+                            <div className="font-mono text-[11px] text-ink-dim">SHA-256 verified</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <InlineCopyBar cmd={g.oneLiner} />
+                    </Link>
+                  );
+                }
+
+                // Wide Amber OPSEC Footer Dossier (DOC-12)
+                if (g.opsec && visibleGuides.length > 1) {
+                  return (
+                    <Link
+                      key={g.slug}
+                      to={`/guides/${g.slug}`}
+                      className="group md:col-span-2 rounded border border-warn/45 bg-panel p-5 hover:border-warn transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1.5 max-w-2xl">
+                        <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-warn">
+                          {g.docCode} · {g.readTime} // OPSEC
+                        </div>
+                        <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-warn transition-colors">
+                          {g.title}
+                        </h2>
+                        <p className="text-xs text-ink-dim leading-relaxed">{g.summary}</p>
+                      </div>
+                      <div className="w-full lg:w-[360px] shrink-0">
+                        <InlineCopyBar cmd={g.oneLiner} />
+                      </div>
+                    </Link>
+                  );
+                }
+
+                // Standard Numbered Technical Dossier Card (DOC-02 .. DOC-11)
+                return (
+                  <Link
+                    key={g.slug}
+                    to={`/guides/${g.slug}`}
+                    className="group rounded border border-edge bg-panel p-5 hover:border-primary transition-colors flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
+                        <span className="font-bold text-primary">
+                          {g.docCode} · {g.badge}
+                        </span>
+                        <span className="text-ink-faint">{g.readTime}</span>
+                      </div>
+                      <h2 className="font-display text-lg font-bold text-ink group-hover:text-primary transition-colors leading-snug">
+                        {g.title}
+                      </h2>
+                      <p className="text-xs text-ink-dim leading-relaxed">{g.summary}</p>
+                    </div>
+                    <InlineCopyBar cmd={g.oneLiner} />
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Reference Docs Strip */}
+          <Panel className="p-4 sm:p-5 bg-panel-subtle flex items-center justify-between gap-4 flex-wrap">
+            <div className="space-y-0.5">
+              <div className="font-display text-sm sm:text-base font-bold text-ink">
+                Need raw Markdown node docs or interactive CLI role tabs?
+              </div>
+              <p className="font-mono text-[11px] text-ink-dim">
+                Read the auditable GitHub node guide or jump into the live 3D Model Lineage Forest.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <a
+                href="https://github.com/nostrface/nostrface/blob/main/docs/node-setup.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
+              >
+                docs/node-setup.md
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </a>
+              <Link
+                to="/cli"
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
+              >
+                CLI / Node Hub →
+              </Link>
+              <Link
+                to="/discover/3d"
+                className="inline-flex items-center gap-1.5 rounded border border-primary/50 bg-primary-tint/50 px-3 py-1.5 font-mono text-xs font-semibold text-primary hover:bg-primary hover:text-on-primary transition-colors"
+              >
+                3D Forest →
+              </Link>
+            </div>
+          </Panel>
         </div>
-      </Panel>
+      </section>
     </main>
   );
 }
@@ -616,20 +1064,20 @@ export default function Guides() {
     return (
       <main className="mx-auto max-w-xl px-4 py-16 text-center space-y-4">
         <div className="font-mono text-xs uppercase tracking-widest text-primary">
-          GUIDE NOT FOUND
+          DOSSIER NOT FOUND
         </div>
         <h1 className="font-display text-2xl font-bold text-ink">
-          No guide found for &ldquo;{slug}&rdquo;
+          No Field Manual dossier found for &ldquo;{slug}&rdquo;
         </h1>
         <p className="font-mono text-xs text-ink-dim">
-          Browse all {GUIDES.length} visual NostrFace guides for pulling, inference, seeding, and Nostr verification.
+          Browse all {GUIDES.length} NostrFace Operator Field Manual dossiers (DOC-01 – DOC-12).
         </p>
         <Link
           to="/guides"
           className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Back to Guides
+          Back to Field Manual
         </Link>
       </main>
     );

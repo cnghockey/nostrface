@@ -15,6 +15,8 @@ Redesign in **Archive Dashboard × Terminal Identity** (C+A direction) with full
 | Swarm | Dark | `2d4116d962044ea0903467b26a4e5bee` | [swarm.jpg](swarm.jpg) | [swarm.html](swarm.html) |
 | Publish | Dark | `f6540a1c5ee740fd92b6c405887537e6` | [publish.jpg](publish.jpg) | [publish.html](publish.html) |
 | Settings | Dark | `da1006ab622c48578d381aebacd9354c` | [settings.jpg](settings.jpg) | [settings.html](settings.html) |
+| Guides Field Manual Hub | Dark | `6753966fb3734f5fa7646979cddaf8db` | [guides-hub.png](guides-hub.png) | [guides-hub.html](guides-hub.html) |
+| Guide Playbook Reader | Dark | `00e71a758c3f46f3ba43bc76646b528b` | [guides-reader.png](guides-reader.png) | [guides-reader.html](guides-reader.html) |
 
 ## Implementation notes vs mockups
 
