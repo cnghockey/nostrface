@@ -577,9 +577,10 @@ export function parse6529Manifest(
       shaSet.add(f.sha256.toLowerCase());
     }
     const src = f.source as Record<string, unknown> | undefined;
-    if (src && typeof src.repo === "string" && src.repo.includes("/")) {
-      // Prefer weights file's source repo over README model-card source
-      if (f.role === "weights" || !hfRepo) {
+    if (isWeight && src && typeof src.repo === "string" && src.repo.includes("/")) {
+      // Only trust weights files for source repo+revision — locally-quantized pins
+      // frequently borrow tokenizer/mmproj files from a different base model repo.
+      if (!hfRepo || f.role === "weights") {
         hfRepo = src.repo;
         if (typeof src.revision === "string" && src.revision.trim()) {
           hfRevision = src.revision.trim();

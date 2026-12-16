@@ -381,13 +381,22 @@ describe("ow import (OpenFace + PirateFace)", () => {
       .sort((a, b) => b.event.created_at - a.event.created_at)[0];
     expect(newest.ipfsCids).toEqual([CID]);
 
-    // Non-weight files (e.g. 11 MB tokenizer.json shared across fine-tunes) must NOT enter fileSha256s
+    // Non-weight files (e.g. 11 MB tokenizer.json shared across fine-tunes) must NOT enter
+    // fileSha256s or hijack hfRepo/hfRevision when weights were locally converted without a source.
     const parsedPin = parse6529Manifest("tok-test", CID, {
       files: [
-        { path: "tokenizer.json", bytes: 11_422_654, role: "tokenizer", sha256: SHA_B },
+        {
+          path: "tokenizer.json",
+          bytes: 11_422_654,
+          role: "tokenizer",
+          sha256: SHA_B,
+          source: { host: "huggingface.co", repo: "Qwen/Qwen3-8B-Base", revision: "deadbeef" },
+        },
         { path: "model-00001.safetensors", bytes: 4_000_000_000, role: "weights", sha256: SHA_A },
       ],
     });
     expect(parsedPin?.fileSha256s).toEqual([SHA_A]);
+    expect(parsedPin?.hfRepo).toBeUndefined();
+    expect(parsedPin?.hfRevision).toBeUndefined();
   });
 });
