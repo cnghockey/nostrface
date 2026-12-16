@@ -100,7 +100,7 @@ const MAX_HISTORY_JOBS = 100;
 
 const TRENDING_ENABLED = (process.env.ARCHIVER_TRENDING ?? "1") !== "0";
 const TRENDING_INTERVAL_MS = Number(process.env.ARCHIVER_TRENDING_INTERVAL_MS || String(30 * 60_000));
-const TRENDING_BATCH_LIMIT = Number(process.env.ARCHIVER_TRENDING_BATCH || "3");
+const TRENDING_BATCH_LIMIT = Number(process.env.ARCHIVER_TRENDING_BATCH || "4");
 
 const RATE_WINDOW_MS = 10 * 60_000;
 const RATE_MAX_PER_IP = 8;
@@ -1758,10 +1758,10 @@ async function runTrendingPoll() {
       return;
     }
 
-    const candidates = [];
+    const byType = { model: [], dataset: [] };
     for (const [type, endpoint] of [
       ["model", "https://huggingface.co/api/models?sort=trendingScore&direction=-1&limit=25"],
-      ["dataset", "https://huggingface.co/api/datasets?sort=trendingScore&direction=-1&limit=10"],
+      ["dataset", "https://huggingface.co/api/datasets?sort=trendingScore&direction=-1&limit=25"],
     ]) {
       try {
         const res = await fetch(endpoint, {
@@ -1772,11 +1772,18 @@ async function runTrendingPoll() {
         const rows = await res.json();
         for (const row of rows) {
           if (!row?.id || row.private || row.gated) continue;
-          candidates.push({ repoId: row.id, type });
+          byType[type].push({ repoId: row.id, type });
         }
       } catch {
         // ignore transient HF list error
       }
+    }
+    // Interleave models and datasets so trending datasets are never starved behind models.
+    const candidates = [];
+    const maxLen = Math.max(byType.model.length, byType.dataset.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (i < byType.model.length) candidates.push(byType.model[i]);
+      if (i < byType.dataset.length) candidates.push(byType.dataset[i]);
     }
 
     for (const c of candidates) {
