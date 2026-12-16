@@ -350,6 +350,7 @@ function buildHttpViews(stored: Event[], trustedHealthPubkeys?: ReadonlySet<stri
       eventId: m.event.id,
       hashesPublished,
       filesCount: m.files.length,
+      ...(m.ipfsCids.length > 0 ? { ipfsCids: m.ipfsCids } : {}),
       seeders,
       leechers,
       completed: live?.completed ?? null,

@@ -69,6 +69,7 @@ export default function Publish() {
   const [quantization, setQuantization] = useState("Q4_K_M");
   const [params, setParams] = useState("");
   const [webSeedsText, setWebSeedsText] = useState("");
+  const [ipfsCidsText, setIpfsCidsText] = useState("");
   const [description, setDescription] = useState("");
   const [trackersText, setTrackersText] = useState(DEFAULT_TRACKERS.join("\n"));
   const [revision, setRevision] = useState("");
@@ -97,6 +98,14 @@ export default function Publish() {
         .map((s) => s.trim())
         .filter(Boolean),
     [webSeedsText],
+  );
+  const ipfsCids = useMemo(
+    () =>
+      ipfsCidsText
+        .split(/[\s,]+/)
+        .map((s) => s.trim().replace(/^ipfs:\/\//i, "").replace(/\/+$/, ""))
+        .filter((s) => /^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,})$/i.test(s)),
+    [ipfsCidsText],
   );
   const trackers = useMemo(
     () => resolveTrackers({ trackers: trackersText.split(/[\s,]+/), noDefaultTrackers: true }),
@@ -186,6 +195,7 @@ export default function Publish() {
       params: itemType === "model" ? params || undefined : undefined,
       files: hashed.map((h) => ({ name: h.name, size: h.size, sha256: h.sha256 })),
       webSeeds: webSeeds.length > 0 ? webSeeds : undefined,
+      ipfsCids: ipfsCids.length > 0 ? ipfsCids : undefined,
       description,
     }),
     [
@@ -204,6 +214,7 @@ export default function Publish() {
       params,
       hashed,
       webSeeds,
+      ipfsCids,
       description,
     ],
   );
@@ -646,6 +657,17 @@ export default function Publish() {
                 value={webSeedsText}
                 onChange={(e) => setWebSeedsText(e.target.value)}
                 placeholder="https://mirror.example.com/weights/"
+              />
+            </label>
+
+            <label className="block space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
+              IPFS CIDs (CIDv0 / CIDv1, 1 per line, optional — auto-fallback in nf pull)
+              <textarea
+                className={`${inputClass} font-mono text-[11px]`}
+                rows={2}
+                value={ipfsCidsText}
+                onChange={(e) => setIpfsCidsText(e.target.value)}
+                placeholder="bafybeig… (or ipfs://bafybeig…)"
               />
             </label>
 

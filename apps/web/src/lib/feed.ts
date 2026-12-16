@@ -63,6 +63,7 @@ interface HttpStatsArchive {
   eventId?: string;
   hashesPublished?: boolean;
   filesCount: number;
+  ipfsCids?: string[];
   seeders: number;
   leechers: number;
   completed?: number | null;
@@ -183,7 +184,7 @@ function summaryToParsedModel(a: HttpStatsArchive): ParsedModelEvent {
       : [],
     webSeeds: [],
     webSeedEntries: [],
-    ipfsCids: [],
+    ipfsCids: Array.isArray(a.ipfsCids) ? a.ipfsCids : [],
     categories: [],
     description: "",
   };

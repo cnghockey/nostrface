@@ -95,6 +95,7 @@ export default function ModelCard({
       {/* Row 3: Technical metadata chips */}
       <div className="flex flex-wrap gap-1.5">
         {m.quantization && <Chip tone="primary">{m.quantization}</Chip>}
+        {m.ipfsCids.length > 0 && <Chip tone="info">IPFS</Chip>}
         {m.formats.map((f) => (
           <Chip key={f}>{f}</Chip>
         ))}

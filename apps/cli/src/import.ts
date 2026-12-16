@@ -722,9 +722,10 @@ async function runImport6529(
       for (const sha of pin.fileSha256s) {
         for (const ev of byFirstWeightSha.get(sha) ?? []) {
           const wShas = weightShasByEvent.get(ev.infoHashHex) ?? [];
-          // Require EVERY weight shard of the event to exist in the 6529 pin so
-          // fine-tunes sharing a single frozen shard never get cross-tagged.
+          // Require EVERY weight shard of the event to exist in the 6529 pin AND
+          // matching hfRepo (when declared) so bundled sub-models in other repos never cross-tag.
           if (wShas.length === 0 || !wShas.every((s) => pinShaSet.has(s))) continue;
+          if (pin.hfRepo && pin.hfRepo.toLowerCase() !== ev.modelId.toLowerCase()) continue;
           const pk = `${ev.infoHashHex}:${pin.filesCid}`;
           if (!seenPair.has(pk)) {
             seenPair.add(pk);
