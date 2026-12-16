@@ -45,6 +45,8 @@ export default function App() {
       <div className="flex-1">
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/models" element={<Discover defaultType="model" />} />
+          <Route path="/datasets" element={<Discover defaultType="dataset" />} />
           <Route path="/discover" element={<Discover />} />
           <Route path="/discover/3d" element={<Discover forceTree />} />
           <Route path="/search" element={<Search />} />

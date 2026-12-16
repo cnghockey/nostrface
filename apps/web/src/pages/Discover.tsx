@@ -5,7 +5,7 @@
  * right rail (Endangered + Recently published), and dense Archive Index table.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
@@ -58,8 +58,15 @@ const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
   { value: "name", label: "Name A–Z" },
 ];
 
-export default function Discover({ forceTree = false }: { forceTree?: boolean } = {}) {
+export default function Discover({
+  forceTree = false,
+  defaultType = "model",
+}: {
+  forceTree?: boolean;
+  defaultType?: ModelType;
+} = {}) {
   const [params, setParams] = useSearchParams();
+  const { pathname } = useLocation();
   const previewPublicCatalog =
     import.meta.env.DEV &&
     (forceTree || params.get("view") === "tree") &&
@@ -81,7 +88,12 @@ export default function Discover({ forceTree = false }: { forceTree?: boolean } 
     }
   }, [forceTree, params, navigate]);
 
-  const type: ModelType = params.get("type") === "dataset" ? "dataset" : "model";
+  const type: ModelType =
+    params.get("type") === "dataset"
+      ? "dataset"
+      : params.get("type") === "model"
+        ? "model"
+        : defaultType;
   const pageParam = Math.max(1, Number(params.get("page")) || 1);
   const sortParam = (params.get("sort") as SortKey) || "newest";
   const sort: SortKey = DISCOVER_SORTS.some((s) => s.value === sortParam) ? sortParam : "newest";
@@ -98,8 +110,8 @@ export default function Discover({ forceTree = false }: { forceTree?: boolean } 
 
   const setNav = (t: ModelType, p: number, s: SortKey = sort, v: ViewMode = view) => {
     const next = new URLSearchParams();
-    if (t !== "model") next.set("type", t);
     if (v === "tree") {
+      if (t !== "model") next.set("type", t);
       if (params.get("q")) next.set("q", params.get("q")!);
       if (params.get("catalog")) next.set("catalog", params.get("catalog")!);
       if (params.get("mode")) next.set("mode", params.get("mode")!);
@@ -111,8 +123,9 @@ export default function Discover({ forceTree = false }: { forceTree?: boolean } 
     if (p > 1) next.set("page", String(p));
     if (s !== "newest") next.set("sort", s);
     const qs = next.toString();
-    if (forceTree) {
-      navigate(`/discover${qs ? `?${qs}` : ""}`);
+    const targetPath = t === "dataset" ? "/datasets" : pathname === "/discover" ? "/discover" : "/models";
+    if (forceTree || pathname !== targetPath) {
+      navigate(`${targetPath}${qs ? `?${qs}` : ""}`);
     } else {
       setParams(next, { replace: true });
     }

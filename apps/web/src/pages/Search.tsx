@@ -393,20 +393,19 @@ export default function Search() {
             </div>
           </form>
 
-          {/* Active chips + result count + sort + view toggle */}
+          {/* Prominent Type switcher (All | Models | Datasets) + active chips + sort + view */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
-              {s.type !== "all" && (
-                <button
-                  type="button"
-                  onClick={() => update({ type: "all" })}
-                  className="inline-flex items-center gap-1 rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[11px] font-semibold text-primary hover:bg-primary hover:text-on-primary transition-colors cursor-pointer"
-                  title="Show all types (models & datasets)"
-                >
-                  {s.type === "dataset" ? "Dataset" : "Model"}
-                  <X className="w-3 h-3" aria-hidden="true" />
-                </button>
-              )}
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <Segmented<FacetType>
+                ariaLabel="Filter by archive type"
+                value={s.type}
+                onChange={(v) => update({ type: v })}
+                options={[
+                  { value: "all", label: `All (${typeCounts.all})` },
+                  { value: "model", label: `Models (${typeCounts.model})` },
+                  { value: "dataset", label: `Datasets (${typeCounts.dataset})` },
+                ]}
+              />
               {s.wot !== "all" && (
                 <button
                   type="button"

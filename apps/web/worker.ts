@@ -983,6 +983,41 @@ function buildPageOgSpec(slug: string, stats: RelayStats | null): PageOgSpec | n
   const endangeredVal = stats ? stats.endangered.toLocaleString("en-US") : "Tracked";
 
   switch (slug) {
+    case "models":
+      return {
+        kicker: "CATALOG · OPEN MODELS",
+        accent: "#39FF88",
+        title: "Uncensorable Open-Weight AI Models",
+        subtitle:
+          "Browse SHA-256 verified LLMs, VLMs, and GGUF/Safetensors/MLX checkpoints indexed on Nostr relays — pull via BitTorrent v1+v2 or 8× WebSeeds.",
+        cards: [
+          { label: "OPEN MODELS", value: modelsVal, sub: `${archivesVal} total indexed archives` },
+          { label: "PRESERVED WEIGHTS", value: bytesVal, sub: "BEP-52 Merkle + SHA-256" },
+          { label: "LIVE SEEDERS", value: seedersVal, sub: "P2P swarm + WebSeed mirrors" },
+        ],
+        command: "nf search qwen --verified",
+        routePath: "/models",
+      };
+    case "datasets": {
+      const dsBytes = stats
+        ? stats.archives.filter((a) => a.type === "dataset").reduce((s, a) => s + a.totalSize, 0)
+        : 0;
+      const dsBytesVal = dsBytes > 0 ? humanSize(dsBytes) : "Verified";
+      return {
+        kicker: "CATALOG · OPEN DATASETS",
+        accent: "#4DD8FF",
+        title: "Uncensorable Open AI Datasets",
+        subtitle:
+          "Parquet, JSONL, audio, and code training corpora indexed as signed Nostr kind:2003 events and distributed over Packing v1.1 BitTorrent swarms.",
+        cards: [
+          { label: "OPEN DATASETS", value: datasetsVal, sub: "SHA-256 + BEP-52 verified" },
+          { label: "DATASET VOLUME", value: dsBytesVal, sub: "Zero central storage" },
+          { label: "LIVE SEEDERS", value: seedersVal, sub: "Shared Packing v1.1 swarms" },
+        ],
+        command: "nf search fineweb --type dataset",
+        routePath: "/datasets",
+      };
+    }
     case "discover":
       return {
         kicker: "CATALOG · DISCOVER",
@@ -1161,6 +1196,8 @@ function buildPageOgSpec(slug: string, stats: RelayStats | null): PageOgSpec | n
 function buildSitemapXml(stats: RelayStats | null): string {
   const staticPaths = [
     "/",
+    "/models",
+    "/datasets",
     "/discover",
     "/discover/3d",
     "/search",
@@ -1784,7 +1821,7 @@ export default {
       const cached = await cache.match(cacheKey);
       if (cached) return cached;
 
-      const needsStats = new Set(["discover", "discover-3d", "search", "swarm", "swarm-3d", "donate"]).has(slug);
+      const needsStats = new Set(["models", "datasets", "discover", "discover-3d", "search", "swarm", "swarm-3d", "donate"]).has(slug);
       const stats = needsStats ? await fetchRelayJson<RelayStats>("/stats.json", 120, ctx) : null;
       const spec = buildPageOgSpec(slug, stats);
       if (!spec) {
@@ -1950,6 +1987,8 @@ export default {
 
     const KNOWN_STATIC_ROUTES = new Set([
       "/",
+      "/models",
+      "/datasets",
       "/discover",
       "/discover/3d",
       "/search",
@@ -2032,19 +2071,36 @@ export default {
       pageOgImage = "https://nostrface.co/og/page/discover-3d.png";
       pageOgAlt = "3D Model Lineage Forest on NostrFace — interactive WebGL botanical trees";
       fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
-    } else if (cleanPath === "/discover" || cleanPath === "/search") {
+    } else if (cleanPath === "/datasets") {
+      pageTitle = stats
+        ? `${stats.datasets} Uncensorable Open AI Datasets — NostrFace`
+        : "Uncensorable Open AI Datasets — NostrFace";
+      pageDesc = stats
+        ? `Browse and pull ${stats.datasets} SHA-256 verified open AI training datasets indexed on Nostr relays — BitTorrent v1+v2 + 8× parallel HTTP WebSeeds.`
+        : "Uncensorable open AI datasets indexed on Nostr (kind:2003) + BitTorrent v1+v2.";
+      pageOgImage = "https://nostrface.co/og/page/datasets.png";
+      pageOgAlt = "Uncensorable Open AI Datasets on NostrFace";
+      fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
+    } else if (cleanPath === "/models" || cleanPath === "/discover" || cleanPath === "/search") {
       const isSearch = cleanPath === "/search";
+      const isModels = cleanPath === "/models";
       if (stats) {
         pageTitle = isSearch
           ? `Search ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`
-          : `Discover ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`;
+          : isModels
+            ? `${stats.models} Open-Weight AI Models (${humanSize(stats.totalBytes)}) — NostrFace`
+            : `Discover ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`;
       }
       pageOgImage = isSearch
         ? "https://nostrface.co/og/page/search.png"
-        : "https://nostrface.co/og/page/discover.png";
+        : isModels
+          ? "https://nostrface.co/og/page/models.png"
+          : "https://nostrface.co/og/page/discover.png";
       pageOgAlt = isSearch
         ? "Search verified open-weight AI models & datasets on NostrFace"
-        : "Discover uncensorable open-weight AI models & datasets on NostrFace";
+        : isModels
+          ? "Uncensorable open-weight AI models on NostrFace"
+          : "Discover uncensorable open-weight AI models & datasets on NostrFace";
       fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
     } else if (cleanPath === "/swarm/3d") {
       pageTitle = "3D Swarm Galaxy — NostrFace";

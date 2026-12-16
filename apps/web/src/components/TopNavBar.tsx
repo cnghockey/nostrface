@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { Menu, Moon, Search as SearchIcon, Sun, X } from "lucide-react";
+import { Menu, Moon, Search as SearchIcon, Settings as SettingsIcon, Sun, X } from "lucide-react";
 import { isImportedLocalKey, isNip07Available, loadOrCreateLocalKey } from "@nostrface/core";
 import { loadRelays, probeRelay, RELAYS_CHANGED_EVENT } from "../lib/store";
 import { getSocialRelation, setSocialGraphViewer, useSocialGraph } from "../lib/socialGraph";
@@ -20,14 +20,13 @@ import SocialDistanceBadge from "./SocialDistanceBadge";
 import { openCommandPalette } from "./CommandPalette";
 
 const NAV_ITEMS = [
-  { to: "/discover", label: "Discover", end: false },
-  { to: "/search", label: "Search", end: false },
+  { to: "/models", label: "Models", end: false },
+  { to: "/datasets", label: "Datasets", end: false },
   { to: "/swarm", label: "Swarm", end: false },
   { to: "/archive", label: "Archive", end: false },
   { to: "/publish", label: "Publish", end: false },
-  { to: "/cli", label: "CLI / Node", end: false },
+  { to: "/cli", label: "CLI", end: false },
   { to: "/guides", label: "Guides", end: false },
-  { to: "/settings", label: "Settings", end: false },
 ];
 
 export default function TopNavBar() {
@@ -121,9 +120,27 @@ export default function TopNavBar() {
         ? "connecting"
         : "online";
 
-  const linkCls = ({ isActive }: { isActive: boolean }) =>
+  const isDiscoverDataset =
+    location.pathname === "/discover" &&
+    new URLSearchParams(location.search).get("type") === "dataset";
+  const isNavActive = (to: string, routerActive: boolean) => {
+    if (to === "/models") {
+      return (
+        routerActive ||
+        location.pathname === "/discover/3d" ||
+        (location.pathname === "/discover" && !isDiscoverDataset)
+      );
+    }
+    if (to === "/datasets") {
+      return routerActive || isDiscoverDataset;
+    }
+    return routerActive;
+  };
+  const isSettingsActive = location.pathname.startsWith("/settings");
+
+  const linkCls = (to: string) => ({ isActive }: { isActive: boolean }) =>
     `ow-nav-link inline-flex items-center h-14 px-2.5 font-mono text-xs font-medium tracking-wide whitespace-nowrap transition-colors ${
-      isActive ? "text-primary font-semibold" : "text-ink-dim hover:text-ink"
+      isNavActive(to, isActive) ? "text-primary font-semibold" : "text-ink-dim hover:text-ink"
     }`;
 
   return (
@@ -143,7 +160,7 @@ export default function TopNavBar() {
         {/* Primary nav (desktop) */}
         <nav className="hidden lg:flex items-center gap-0.5 ml-2" aria-label="Primary">
           {NAV_ITEMS.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={linkCls}>
+            <NavLink key={item.to} to={item.to} end={item.end} className={linkCls(item.to)}>
               {item.label}
             </NavLink>
           ))}
@@ -200,6 +217,19 @@ export default function TopNavBar() {
               )}
             </Link>
           )}
+
+          <Link
+            to="/settings"
+            className={`inline-flex items-center justify-center w-8 h-8 rounded border transition-colors ${
+              isSettingsActive
+                ? "border-primary bg-primary-tint text-primary"
+                : "border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary"
+            }`}
+            aria-label="Settings (Relays, Signer & Web of Trust)"
+            title="Settings (Relays, Signer & Web of Trust)"
+          >
+            <SettingsIcon className="w-4 h-4" aria-hidden="true" />
+          </Link>
 
           <a
             href="https://github.com/nostrface/nostrface"
@@ -259,7 +289,7 @@ export default function TopNavBar() {
               end={item.end}
               className={({ isActive }) =>
                 `block rounded px-3 py-2 font-mono text-xs font-semibold uppercase tracking-wider ${
-                  isActive
+                  isNavActive(item.to, isActive)
                     ? "bg-primary-tint text-primary border border-primary/40"
                     : "text-ink-dim hover:bg-panel-elevated hover:text-ink"
                 }`
@@ -268,6 +298,18 @@ export default function TopNavBar() {
               {item.label}
             </NavLink>
           ))}
+          <NavLink
+            to="/settings"
+            className={({ isActive }) =>
+              `block rounded px-3 py-2 font-mono text-xs font-semibold uppercase tracking-wider ${
+                isActive
+                  ? "bg-primary-tint text-primary border border-primary/40"
+                  : "text-ink-dim hover:bg-panel-elevated hover:text-ink"
+              }`
+            }
+          >
+            Settings
+          </NavLink>
           {identity && (
             <Link
               to="/settings#keys"
