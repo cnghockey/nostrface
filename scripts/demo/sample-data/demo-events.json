@@ -1,0 +1,125 @@
+{
+  "note": "Deterministic snapshot of the local demo kind-2003 events (regenerate with: pnpm --filter @nostrface/demo sample). Health reports carry live timestamps at runtime and are described by rescueStages instead.",
+  "modelCreatedAt": 1767225600,
+  "publisherPubkey": "c9c67a77cc581003829225a1cb42f83cad4bd08077177f5d8b27039283db1643",
+  "healthReporterPubkey": "ca4207bfd18f38fb347ada85762c81ef6479e3c7dda23a7971903061cb5c48b0",
+  "models": [
+    {
+      "key": "qwen-base",
+      "title": "Qwen3-Pandora-Base",
+      "modelId": "demo-local/Qwen3-Pandora-Base",
+      "infoHashHex": "2d7ba435514a1beb927880e29c2e3f7553b3480f",
+      "lineage": "base",
+      "eventId": "db50ef2aae83fe62c00e0e7e8844e2d0fe80f80246bc05d967db5c5643682ed2",
+      "baseModel": null,
+      "architecture": "qwen3",
+      "sharedWeightSha256": "bb151f5615ec63621d915b6d38f4423c86d95668b472195edff2736981e4765b",
+      "baselineHealth": {
+        "seeders": 15,
+        "leechers": 2,
+        "completed": 120
+      },
+      "rescueStages": null
+    },
+    {
+      "key": "qwen-7b",
+      "title": "Qwen3-Pandora-7B-GGUF",
+      "modelId": "demo-local/Qwen3-Pandora-7B-GGUF--Q4_K_M",
+      "infoHashHex": "eb21f50d23a109d31c97eac4b5de741bafe9bdc4",
+      "lineage": "derivative-of-qwen-base",
+      "eventId": "66d502c9fd0a27ebe49b96abb3f737f6bfe6e01c0fec780279f143d5b28f6288",
+      "baseModel": "demo-local/Qwen3-Pandora-Base",
+      "architecture": "qwen3",
+      "sharedWeightSha256": "8b6f638a72c495c4b4510b6cd026e4198b7c751a524b513faf58e49def640ce6",
+      "baselineHealth": {
+        "seeders": 12,
+        "leechers": 3,
+        "completed": 90
+      },
+      "rescueStages": null
+    },
+    {
+      "key": "qwen-32b",
+      "title": "Qwen3-Pandora-32B-GGUF",
+      "modelId": "demo-local/Qwen3-Pandora-32B-GGUF--Q8_0",
+      "infoHashHex": "2e2778b7dd5f1b9afddd1749f024f0857defce5e",
+      "lineage": "derivative-of-qwen-base",
+      "eventId": "5ac15a395480181c8b3b348b1516bfc09d42248c6088964ec274583ec026335a",
+      "baseModel": "demo-local/Qwen3-Pandora-Base",
+      "architecture": "qwen3",
+      "sharedWeightSha256": "bb151f5615ec63621d915b6d38f4423c86d95668b472195edff2736981e4765b",
+      "baselineHealth": {
+        "seeders": 4,
+        "leechers": 1,
+        "completed": 30
+      },
+      "rescueStages": null
+    },
+    {
+      "key": "qwen-legacy",
+      "title": "Qwen2.5-Pandora-Legacy-72B",
+      "modelId": "demo-local/Qwen2.5-Pandora-Legacy-72B",
+      "infoHashHex": "a9fc5891bffeb24072e793ce0a93460a49ced288",
+      "lineage": "cross-family-compatible",
+      "eventId": "5bf0001bce79f2ac8541cf53a6ddbe57ce49ad794019d3b9fdd539c44bb3db26",
+      "baseModel": null,
+      "architecture": "qwen3",
+      "sharedWeightSha256": "8b6f638a72c495c4b4510b6cd026e4198b7c751a524b513faf58e49def640ce6",
+      "baselineHealth": {
+        "seeders": 7,
+        "leechers": 0,
+        "completed": 15
+      },
+      "rescueStages": null
+    },
+    {
+      "key": "llama-8b",
+      "title": "Llama-Pandora-8B",
+      "modelId": "demo-local/Llama-Pandora-8B",
+      "infoHashHex": "b94beba0869578be9d540be3f59284d6fe86d9ce",
+      "lineage": "unrelated",
+      "eventId": "d176c7396b7fdcef2c92913ee5965e403a8af9734d51336650fb75f165acdb7b",
+      "baseModel": null,
+      "architecture": "llama",
+      "sharedWeightSha256": "58327c63a07791d686f254a17f903de8ab4d0138c7a58abd8092bc8801779c00",
+      "baselineHealth": {
+        "seeders": 0,
+        "leechers": 3,
+        "completed": 0
+      },
+      "rescueStages": null
+    },
+    {
+      "key": "rescue",
+      "title": "Pandora-Sakura-13B",
+      "modelId": "demo-local/Pandora-Sakura-13B",
+      "infoHashHex": "42965046c0406002ba7c0949fb3bafaf817e97bc",
+      "lineage": "rescue-target",
+      "eventId": "715b50bad6ff4ffebc73f8cf82e46b9df643e989148cf8a39f4e68f42d8918d2",
+      "baseModel": null,
+      "architecture": "qwen3",
+      "sharedWeightSha256": "4764eaa52bbe113ea53182a33f00d2369dd174c2854c9a809f1944ee82d25ec5",
+      "baselineHealth": null,
+      "rescueStages": [
+        {
+          "seeders": 0,
+          "leechers": 5,
+          "completed": 0,
+          "label": "endangered (zero seeders)"
+        },
+        {
+          "seeders": 3,
+          "leechers": 2,
+          "completed": 8,
+          "label": "rescued to vulnerable (≥3)"
+        },
+        {
+          "seeders": 10,
+          "leechers": 1,
+          "completed": 21,
+          "label": "flourishing immortal (≥10)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@nostrface/demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local demo dataset + loader for the Pandora 3D scenes (plan v1.1 §3.1 living forest, §3.2 social/hybrid, §3.8 Forest×Galaxy focus links, §3.9 rescue mode). Self-contained: only talks to a local relay.",
+  "scripts": {
+    "demo": "node src/demo.js",
+    "sample": "node src/demo.js --write-sample",
+    "test": "node --test src/demo.test.js"
+  },
+  "dependencies": {
+    "@nostrface/core": "workspace:*",
+    "@nostrface/relay": "workspace:*",
+    "nostr-tools": "^2.10.4"
+  }
+}

@@ -36,6 +36,7 @@ import {
 } from "@nostrface/core";
 import { loadRelays } from "./store";
 import { buildHealthIndex, EMPTY_HEALTH_INDEX, type HealthIndex } from "./health";
+import { runTimeSlicedSlices, runTimeSliced } from "./incremental";
 import { cacheGet, cacheSet } from "./cache";
 import { getSocialRelation, observeSocialGraphEvent, useSocialGraph } from "./socialGraph";
 import { getCachedProfileName, rememberProfile } from "./profiles";
@@ -489,6 +490,45 @@ function parseAll(events: Event[]): ParsedModelEvent[] {
   return out;
 }
 
+/** Merge pages can stream into the current feed. Replacement pages publish only once. */
+export async function readModelPage(
+  raw: Event[],
+  mergeWithExisting: boolean,
+  current: () => ParsedModelEvent[],
+  publish: (models: ParsedModelEvent[]) => void,
+  isCancelled: () => boolean,
+): Promise<ParsedModelEvent[]> {
+  const seen = new Set<string>();
+  const parsed = await runTimeSlicedSlices<Event, ParsedModelEvent>(
+    raw,
+    (ev) => {
+      if (!ev || seen.has(ev.id)) return null;
+      seen.add(ev.id);
+      let p: ParsedModelEvent | null = null;
+      try {
+        p = parseModelEvent(ev);
+      } catch {
+        p = null;
+      }
+      return p;
+    },
+    (batch) => {
+      if (isCancelled()) return;
+      for (const p of batch) storeFullModel(p);
+      if (!mergeWithExisting) return;
+      const next = mergeModelLists(current(), batch);
+      publish(next);
+    },
+    { sliceSize: 128, sliceBudgetMs: 8 },
+  );
+  if (isCancelled()) return current();
+  // Publish replacement pages atomically, preserving parseAll ordering and duplicates.
+  const next = mergeWithExisting
+    ? current()
+    : parsed.sort((a, b) => b.event.created_at - a.event.created_at);
+  return next;
+}
+
 export interface UseModelFeedOptions {
   /** Set false to pause relay/edge subscriptions (e.g. when a cached full event is already loaded). */
   enabled?: boolean;
@@ -543,6 +583,39 @@ export function useModelFeed(
     const next = mergeWithExisting
       ? mergeModelLists(modelsRef.current, parsed)
       : parsed;
+    modelsRef.current = next;
+    rawRef.current = next.filter((p) => Boolean(p.event.sig)).map((p) => p.event);
+    if (rawRef.current.length > 0 && rawRef.current.length <= 400) {
+      cacheSet(cacheKey, rawRef.current);
+    }
+    committedTagKeyRef.current = tagKey;
+    setModels(next);
+    return next;
+  };
+
+  /**
+   * Relay-flood fix: large kind-2003 pages (production relays stream up to
+   * FEED_PAGE_LIMIT full signed events, each Schnorr-verified during parse)
+   * are parsed + merged in time slices, yielding to the main thread between
+   * slices so pointer/keyboard input and rendering stay responsive. Partial
+   * batches are committed to React state incrementally instead of one giant
+   * synchronous parse-then-render burst.
+   */
+  const COMMIT_SLICE_THRESHOLD = 300;
+
+  const commitSliced = async (
+    raw: Event[],
+    mergeWithExisting: boolean,
+    isCancelled: () => boolean,
+  ): Promise<ParsedModelEvent[]> => {
+    if (raw.length < COMMIT_SLICE_THRESHOLD) {
+      return commit(raw, mergeWithExisting);
+    }
+    const next = await readModelPage(raw, mergeWithExisting, () => modelsRef.current, (batch) => {
+      modelsRef.current = batch;
+      setModels(batch);
+    }, isCancelled);
+    if (isCancelled()) return modelsRef.current;
     modelsRef.current = next;
     rawRef.current = next.filter((p) => Boolean(p.event.sig)).map((p) => p.event);
     if (rawRef.current.length > 0 && rawRef.current.length <= 400) {
@@ -763,7 +836,8 @@ export function useModelFeed(
       if (events.length > 0) {
         setHasMore(events.length >= limit);
         const shouldMerge = hasSnapshot || events.length < modelsRef.current.length;
-        commit(events, shouldMerge);
+        // Relay-flood fix: time-sliced parse/commit for large pages.
+        await commitSliced(events, shouldMerge, () => cancelled);
       } else if (modelsRef.current.length === 0) {
         commit([]);
       }
@@ -907,17 +981,25 @@ export function useSwarmHealth(): UseSwarmHealthResult {
       if (cancelled) return;
 
       // Keep only the newest tracker-scrape report per (pubkey, infohash)
+      // Relay-flood fix: time-sliced so a burst of kind-2005 reports cannot
+      // block the main thread in one long task.
       const latestByPair = new Map<string, Event>();
-      for (const e of raw) {
-        if (!e.tags.some((t) => t[0] === "source" && t[1] === TRACKER_SCRAPE_SOURCE)) continue;
-        const xTag = e.tags.find((t) => t[0] === "x")?.[1]?.toLowerCase();
-        if (!xTag) continue;
-        const pairKey = `${e.pubkey}:${xTag}`;
-        const prev = latestByPair.get(pairKey);
-        if (!prev || e.created_at > prev.created_at) {
-          latestByPair.set(pairKey, e);
-        }
-      }
+      await runTimeSliced<Event, null>(
+        raw,
+        (e) => {
+          if (!e.tags.some((t) => t[0] === "source" && t[1] === TRACKER_SCRAPE_SOURCE)) return null;
+          const xTag = e.tags.find((t) => t[0] === "x")?.[1]?.toLowerCase();
+          if (!xTag) return null;
+          const pairKey = `${e.pubkey}:${xTag}`;
+          const prev = latestByPair.get(pairKey);
+          if (!prev || e.created_at > prev.created_at) {
+            latestByPair.set(pairKey, e);
+          }
+          return null;
+        },
+        { sliceSize: 256, sliceBudgetMs: 8 },
+      );
+      if (cancelled) return;
       const reports = Array.from(latestByPair.values());
       if (reports.length > 0) {
         if (!deltaOnly && reports.length <= 1500) cacheSet(HEALTH_CACHE_KEY, reports);

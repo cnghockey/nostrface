@@ -13,9 +13,15 @@
  * - High-DPI 3D floating monospace labels for top swarms
  * - Smooth cinematic camera fly-to + Autopilot Tour mode (`T`) + Zen HUD mode (`H`)
  * - In-app inspector with one-click `nf pull --seed` / `nf run` + `/model/:hash`
+ * - §3.8 Forest×Galaxy deep link: `?focus=<infohash>` flies to the matching
+ *   node once feed data is ready (3s eased arrival + reticle highlight); the
+ *   inspector offers a "View in Forest" link back to `/discover/3d?focus=…`
+ * - §3.1 health-driven breathing glow: node emissive/halo breathe at tiers
+ *   derived from seeders counts (see lib/swarm3d.ts GLOW_TIER_SPECS)
+ * - Palette extracted to `Swarm3DPalette` (lib/swarm3d.ts) per plan v1.1 §5 P0
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -46,8 +52,67 @@ import { resolveHealth, type ModelHealth } from "../lib/health";
 import { isLineageRelated } from "../lib/lineage";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { downloadCommandFor, humanSize, runCommandFor } from "../lib/format";
+import {
+  nodeSizeFactorFor,
+  FOCUS_FLY_DURATION_MS,
+  GLOW_TIER_SPECS,
+  breathGlow,
+  focusFlyEase,
+  galaxyBlipEligible,
+  glowTierForBucket,
+  matchFocusIndex,
+  normalizeFocusHash,
+  pickGalaxyAudioFocus,
+  type GalaxyAudioNodeInput,
+  type GlowTierSpec,
+  type Swarm3DPaletteConfig,
+  type SwarmBucket,
+} from "../lib/swarm3d";
+import {
+  attachSceneAudio,
+  playParticleBlip,
+  type SceneAudioHandle,
+} from "../lib/sceneAudio";
+import { SoundHudToggle } from "../components/SoundHudToggle";
+import { LocaleToggle } from "../components/LocaleToggle";
 import { Badge, Chip, LoadingLine } from "../components/ui";
 import { TypeBadge } from "../components/HealthBadge";
+/* §3.4 weather/season engine + FX renderer (galaxy sky/fog/aurora/流萤) */
+import { createWeatherEngine, type WeatherEngineInput } from "../lib/weather";
+import { createWeatherFx, type WeatherFx } from "../lib/weatherFx";
+/* §3.6/§3.12 skin catalogue (galaxy palettes, Nebula dark default) */
+import {
+  effectiveSkinId,
+  hexCss,
+  resolveSkin,
+  subscribeSkinChanges,
+  type GalaxySkinDef,
+  type SkinId,
+} from "../lib/skins";
+/* §3.3/§3.10 identity: firefly avatar + contribution visuals + HUD */
+import { createIdentityFx, type IdentityFx, type TrajectoryPoint } from "../lib/identityFx";
+import { createIdentityHudController } from "../lib/identityHud";
+import { useViewer, useViewerContributions, useZapBadges } from "../lib/useViewer";
+/* §3.13 co-explore client + HUD */
+import { useCoopClient } from "../lib/useCoopClient";
+import { createDebouncedApplier, type DebouncedApplier } from "../lib/incremental";
+import { CoopHud } from "../components/CoopHud";
+/* §3.11 time travel: snapshot recorder + replay HUD + in-place node views */
+import {
+  applySnapshotToNodes,
+  createHistoryRecorder,
+  createSnapshotStore,
+  type HistoryBucket,
+  type HistoryRecorder,
+  type HistorySnapshot,
+  type NodeVisualView,
+  type ReplayFrame,
+  type SnapshotStore,
+} from "../lib/history";
+/* §3.6 / §3.11 / §3.13 HUD overlays (glassmorphic, same pattern as SoundHudToggle) */
+import { SkinHudSelect } from "../components/SkinHudSelect";
+import { IdentityHud } from "../components/IdentityHud";
+import { TimelineHud } from "../components/TimelineHud";
 
 type HealthFilter = "all" | "immortal" | "vulnerable" | "endangered" | "webseed";
 type FormatFilter = "all" | "gguf" | "safetensors" | "parquet" | "other";
@@ -65,19 +130,7 @@ interface SwarmNode {
   yOffset: number;
 }
 
-const BUCKET_COLORS: Record<Exclude<HealthFilter, "all">, number> = {
-  immortal: 0x22c55e,
-  vulnerable: 0xf59e0b,
-  endangered: 0xef4444,
-  webseed: 0x38bdf8,
-};
-
-const BUCKET_HEX: Record<Exclude<HealthFilter, "all">, string> = {
-  immortal: "#22c55e",
-  vulnerable: "#f59e0b",
-  endangered: "#ef4444",
-  webseed: "#38bdf8",
-};
+/** Scene palette comes from the resolved §3.6 galaxy skin (see skinPalette). */
 
 const BUCKET_LABEL: Record<Exclude<HealthFilter, "all">, string> = {
   immortal: "Immortal",
@@ -88,6 +141,9 @@ const BUCKET_LABEL: Record<Exclude<HealthFilter, "all">, string> = {
 
 const MAX_INTERACTIVE_NODES = 140;
 const TOP_3D_LABELS = 14;
+// Hard cap on photonic packet ("fountain") particles — bounded regardless of
+// node count so a data burst can never grow the packet buffers unboundedly.
+const MAX_PACKETS = 480;
 const DEFAULT_CAM_POS = new THREE.Vector3(0, 21, 44);
 
 function classifyBucket(seeders: number): Exclude<HealthFilter, "all"> {
@@ -171,7 +227,7 @@ function createLabelSprite(title: string, badge: string, accentHex: string): {
     const x = (w - pillW) / 2;
     const y = (h - pillH) / 2;
 
-    // Translucent terminal pill
+       // Translucent terminal pill
     ctx.fillStyle = "rgba(6, 12, 10, 0.82)";
     ctx.strokeStyle = accentHex;
     ctx.lineWidth = 2;
@@ -211,6 +267,304 @@ function createLabelSprite(title: string, badge: string, accentHex: string): {
   return { sprite, texture, material };
 }
 
+/* ------------------------------------------------------------------ */
+/* §3.12/§3.6 skin hot-swap applier seam — fixes the label texture  */
+/* leak (textures were never disposed nor registered) and the stale  */
+/* P2P packet vertex colors (they stayed on the creation palette). Pure  */
+/* and offline-testable: the scene effect builds the live handles     */
+/* once; applyGalaxySkin recolors the scene in place without ever     */
+/* rebuilding the three.js scene or the WebGL context.                */
+/* ------------------------------------------------------------------ */
+
+export interface SkinColorLike {
+  setHex(hex: number): void;
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface SkinAttrLike {
+  array: Float32Array;
+  needsUpdate: boolean;
+}
+
+export interface SkinGeoLike {
+  getAttribute(name: string): SkinAttrLike | null;
+}
+
+export interface SkinTextureLike {
+  dispose(): void;
+}
+
+/** One floating 3D label slot whose texture follows the active skin. */
+export interface GalaxyLabelSlot {
+  sprite: {
+    material: { map: SkinTextureLike | null; needsUpdate: boolean };
+    /** label rides above the node — y follows the driver-driven radius () */
+    position: { y: number };
+  };
+  node: {
+    m: { title: string; totalSize: number; params?: string };
+    health: { seeders: number };
+    bucket: SwarmBucket;
+  };
+  badge: string;
+   /** the texture currently bound to the sprite (disposed on replacement) */
+  texture: SkinTextureLike;
+}
+
+export interface GalaxySkinHandles {
+  scene: { background: SkinColorLike; fog: THREE.Fog | null };
+  bloomPass: { strength: number; radius: number; threshold: number };
+  ambientLight: { color: SkinColorLike };
+  coreLight: { color: SkinColorLike };
+  rimLight: { color: SkinColorLike };
+  coreWireMat: { color: SkinColorLike };
+  innerMat: { color: SkinColorLike };
+  gimbalMat1: { color: SkinColorLike };
+  gimbalMat2: { color: SkinColorLike };
+  coreHaloMat: { color: SkinColorLike };
+  ringMats: { mat: { color: SkinColorLike }; bucket: SwarmBucket }[];
+  starGeo: SkinGeoLike;
+  starCount: number;
+  allRows: ReadonlyArray<{ bucket: SwarmBucket } | undefined>;
+  entries: {
+    node: {
+      bucket: SwarmBucket;
+      /** size-driver inputs kept on the handle so the applier can rescale
+       *  nodes IN PLACE on skin switches without rebuilding the scene () */
+      m: { totalSize: number; params?: string };
+      health: { seeders: number };
+      /** current rendered radius — kept in sync by the applier so the
+       *  selection reticle, fly-to/focus camera distance and §3.11 history
+       *  views all match the driver-driven node size () */
+      radius: number;
+    };
+    mat: { color: SkinColorLike; emissive: SkinColorLike };
+    halo: {
+      material: { color: SkinColorLike };
+      scale: { setScalar(n: number): void };
+    };
+    mesh: { scale: { setScalar(n: number): void } };
+    /** seeder satellites — orbit radius updated in place with node size */
+    satellites: { radius: number }[];
+    filamentIdx: number;
+  }[];
+  /** §3.11 history view rows parallel to `entries` — the applier keeps their
+   *  radius in sync with the driver-driven node radius () */
+  views: { radius: number }[];
+  filamentGeo: SkinGeoLike | null;
+  packetGeo: SkinGeoLike | null;
+  packets: { entryIdx: number }[];
+  labelMeta: GalaxyLabelSlot[];
+  disposables: { dispose: () => void }[];
+  tmpCol: SkinColorLike;
+   /** palette the scene (and its initial label textures) were built with */
+  initialPalette: Swarm3DPaletteConfig;
+  createLabel: (title: string, badge: string, accentHex: string) => {
+    texture: SkinTextureLike;
+    material: { dispose(): void };
+  };
+  hexCss: (n: number) => string;
+}
+
+/**
+ * §3.2 P2P packet vertex colors for the given palette — each bucket color
+ * lerped 35% toward white. Shared by scene creation and the skin hot-swap
+ * applier so both paths compute byte-identical colors.
+ */
+export function galaxyPacketColorArray(
+  packets: { entryIdx: number }[],
+  colorOf: (packetIdx: number) => number,
+  tmpCol: SkinColorLike,
+): Float32Array {
+  const col = new Float32Array(packets.length * 3);
+  for (let i = 0; i < packets.length; i++) {
+    tmpCol.setHex(colorOf(i));
+    col[i * 3] = tmpCol.r + (1 - tmpCol.r) * 0.35;
+    col[i * 3 + 1] = tmpCol.g + (1 - tmpCol.g) * 0.35;
+    col[i * 3 + 2] = tmpCol.b + (1 - tmpCol.b) * 0.35;
+  }
+  return col;
+}
+
+/**
+ * §3.6 node radius from the active skin's nodeSizeDriver — shared by the
+ * nodes memo (build-time baseline) and the hot-swap applier (in-place
+ * rescale), so both paths compute byte-identical radii.
+ */
+export function galaxyNodeRadiusFor(
+  driver: "totalSize" | "params",
+  totalSize: number,
+  params: string | undefined,
+  seeders: number,
+): number {
+  const sizeFactor = nodeSizeFactorFor(driver, totalSize, params);
+  const seederBoost = Math.min(0.28, Math.log10(seeders + 1) * 0.14);
+  return 0.28 + sizeFactor * 0.62 + seederBoost;
+}
+
+/**
+ * §3.12 skin hot-swap applier (label texture, packet colors, node size, scene-rebuild fixes):
+ * recolors the live scene in place — background/fog/bloom/lights/materials/
+ * starfield/node spheres, filaments, packet vertex colors, label textures
+ * and node sizes — without rebuilding the three.js scene or the WebGL
+ * context, and without re-running the scene-build effect (§3.12 hot swap).
+ *
+ * Label textures are only rebuilt when the palette actually changed (the
+ * initial mount applies the creation palette and is a no-op for labels);
+ * the replaced texture is disposed AND removed from `disposables` while
+ * the new one is registered, so `disposables` stays bounded (one texture
+ * generation per label) across ≥10 skin switches. Node sizes
+ * follow `sizeDriver` on EVERY apply — the nodes memo no longer depends on
+ * the driver, so orbital-dark ↔ Nebula switches never rebuild the scene
+ * or the WebGL context.
+ */
+export function createGalaxySkinApplier(
+  h: GalaxySkinHandles,
+): (palette: Swarm3DPaletteConfig, sizeDriver: "totalSize" | "params") => void {
+  let appliedPalette = h.initialPalette;
+  return (palette: Swarm3DPaletteConfig, sizeDriver: "totalSize" | "params") => {
+    h.scene.background.setHex(palette.bg);
+    const fog = h.scene.fog;
+    if (fog instanceof THREE.FogExp2) fog.color.setHex(palette.fog.color);
+    h.bloomPass.strength = palette.bloom.strength;
+    h.bloomPass.radius = palette.bloom.radius;
+    h.bloomPass.threshold = palette.bloom.threshold;
+    h.ambientLight.color.setHex(palette.ambient.color);
+    h.coreLight.color.setHex(palette.core.halo);
+    h.rimLight.color.setHex(palette.rim.color);
+    h.coreWireMat.color.setHex(palette.core.wire);
+    h.innerMat.color.setHex(palette.core.inner);
+    h.gimbalMat1.color.setHex(palette.nodes.immortal);
+    h.gimbalMat2.color.setHex(palette.nodes.webseed);
+    h.coreHaloMat.color.setHex(palette.core.halo);
+    for (const ringRec of h.ringMats) {
+      ringRec.mat.color.setHex(palette.nodes[ringRec.bucket]);
+    }
+       // starfield bucket colors
+    const starAttr = h.starGeo.getAttribute("color");
+    if (starAttr) {
+      const starArr = starAttr.array;
+      for (let i = 0; i < h.starCount; i++) {
+        const row = h.allRows[i];
+        h.tmpCol.setHex(row ? palette.nodes[row.bucket] : 0x38bdf8);
+        starArr[i * 3] = h.tmpCol.r;
+        starArr[i * 3 + 1] = h.tmpCol.g;
+        starArr[i * 3 + 2] = h.tmpCol.b;
+      }
+      starAttr.needsUpdate = true;
+    }
+    // node spheres + halos
+    for (const e of h.entries) {
+      const hex = palette.nodes[e.node.bucket];
+      e.mat.color.setHex(hex);
+      e.mat.emissive.setHex(hex);
+      e.halo.material.color.setHex(hex);
+    }
+    // P2P filaments
+    if (h.filamentGeo) {
+      const fAttr = h.filamentGeo.getAttribute("color");
+      if (fAttr) {
+        const fArr = fAttr.array;
+        for (const e of h.entries) {
+          if (e.filamentIdx < 0) continue;
+          const base = e.filamentIdx * 6;
+          h.tmpCol.setHex(palette.nodes[e.node.bucket]);
+          fArr[base] = h.tmpCol.r * 0.35;
+          fArr[base + 1] = h.tmpCol.g * 0.35;
+          fArr[base + 2] = h.tmpCol.b * 0.35;
+          fArr[base + 3] = h.tmpCol.r;
+          fArr[base + 4] = h.tmpCol.g;
+          fArr[base + 5] = h.tmpCol.b;
+        }
+        fAttr.needsUpdate = true;
+      }
+    }
+    // §3.2 P2P packets: vertex colors follow the new bucket palette
+    // previously left on the scene-creation palette).
+    if (h.packetGeo && h.packets.length > 0) {
+      const pAttr = h.packetGeo.getAttribute("color");
+      if (pAttr) {
+        pAttr.array.set(
+          galaxyPacketColorArray(
+            h.packets,
+            (i) => palette.nodes[h.entries[h.packets[i].entryIdx].node.bucket],
+            h.tmpCol,
+          ),
+        );
+        pAttr.needsUpdate = true;
+      }
+    }
+    // §3.12 fix: node sizes follow the skin's nodeSizeDriver IN PLACE
+    // (mesh/halo scale, satellite orbit radii, label height) — the nodes
+    // memo no longer depends on the driver, so switching orbital-dark ↔
+    // Nebula never re-runs the scene effect or the WebGL context.
+    for (let i = 0; i < h.entries.length; i++) {
+      const e = h.entries[i];
+      const radius = galaxyNodeRadiusFor(
+        sizeDriver,
+        e.node.m.totalSize,
+        e.node.m.params,
+        e.node.health.seeders,
+      );
+      // keep node.radius + §3.11 history view radius in sync with the
+      // driver-driven radius — the selection reticle (node.radius × pulse),
+      // flyToNode/focus camera distance (node.radius × 14.5) and history
+      // views must match the rendered node. The driver inputs
+      // (totalSize/params/seeders) stay on the entry, so switching back to
+      // the totalSize driver recomputes the exact legacy baseline — ≥10
+      // round-trip switches are drift-free and reversible.
+      e.node.radius = radius;
+      const view = h.views[i];
+      if (view) view.radius = radius;
+      e.mesh.scale.setScalar(radius);
+      e.halo.scale.setScalar(radius * 4.0);
+      for (let s = 0; s < e.satellites.length; s++) {
+        e.satellites[s].radius = radius + 0.55 + s * 0.22;
+      }
+    }
+    for (const lm of h.labelMeta) {
+      lm.sprite.position.y =
+        galaxyNodeRadiusFor(
+          sizeDriver,
+          lm.node.m.totalSize,
+          lm.node.m.params,
+          lm.node.health.seeders,
+        ) + 1.15;
+    }
+    // Label textures: rebuild ONLY when the palette actually changed — the
+    // scene was built with `initialPalette`, so the initial-mount apply
+    // regenerates nothing (no extra texture generation on mount).
+    // The replaced texture is disposed AND removed from `disposables` while
+    // the new one is registered there, so the registry stays bounded —
+    // one texture generation per label, zero accumulation over ≥10 skin
+    // switches.
+    if (palette !== appliedPalette) {
+      for (const lm of h.labelMeta) {
+        const built = h.createLabel(
+          lm.node.m.title,
+          lm.badge,
+          h.hexCss(palette.nodes[lm.node.bucket]),
+        );
+        const sm = lm.sprite.material;
+        const prev = sm.map;
+        sm.map = built.texture;
+        sm.needsUpdate = true;
+        built.material.dispose();
+        if (prev && prev !== built.texture) {
+          const prevIdx = h.disposables.indexOf(prev);
+          if (prevIdx >= 0) h.disposables.splice(prevIdx, 1);
+          prev.dispose();
+        }
+        h.disposables.push(built.texture);
+        lm.texture = built.texture;
+      }
+      appliedPalette = palette;
+    }
+  };
+}
+
 function supportsWebGL(): boolean {
   try {
     const c = document.createElement("canvas");
@@ -220,10 +574,21 @@ function supportsWebGL(): boolean {
   }
 }
 
+/** §3.8 timed focus fly-in state (deterministic eased arrival over ~FOCUS_FLY_DURATION_MS). */
+interface FocusFly {
+  fromCam: THREE.Vector3;
+  fromTarget: THREE.Vector3;
+  toCam: THREE.Vector3;
+  toTarget: THREE.Vector3;
+  startMs: number;
+}
+
 export default function Swarm3D() {
   const { models, status } = useModelFeed();
   const { index } = useSwarmHealth();
   const sg = useSocialGraph();
+  const [searchParams] = useSearchParams();
+  const focusParam = searchParams.get("focus");
 
   const [query, setQuery] = useState("");
   const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
@@ -256,8 +621,123 @@ export default function Swarm3D() {
   const selectedHashRef = useRef(selectedHash);
   selectedHashRef.current = selectedHash;
   const hoveredHashRef = useRef<string | null>(null);
+  const focusFlyRef = useRef<FocusFly | null>(null);
+  const appliedFocusRef = useRef<string | null>(null);
+  // §3.7 scene-audio handle (attached inside the WebGL effect, released on teardown)
+  const sceneAudioRef = useRef<SceneAudioHandle | null>(null);
+  // §3.7 live swarm-wide seeder total for the ambience layer (read in animate)
+  const countsRef = useRef<{ seeders: number } | null>(null);
 
-  // Deduplicated catalog rows sorted by seeders desc, leechers desc, size desc
+  // §3.3/§3.10 Nostr viewer identity + contribution index (mine sets, trajectory)
+  const viewer = useViewer();
+  const { contributions } = useViewerContributions();
+
+  // §3.6/§3.12 galaxy skin: resolved from openweights:sceneSkin (dark default
+  // = Nebula per §3.6.2); re-resolves when the skin HUD switches it.
+  const [skinId, setSkinId] = useState<SkinId>(() =>
+    typeof window === "undefined" ? "orbital-dark" : effectiveSkinId("galaxy", false),
+  );
+  useEffect(() => subscribeSkinChanges(() => setSkinId(effectiveSkinId("galaxy", false))), []);
+  const skinDef = useMemo(() => resolveSkin(skinId, "galaxy") as GalaxySkinDef, [skinId]);
+  const skinPalette = skinDef.palette;
+  const bucketHex = useMemo(
+    () => ({
+      immortal: hexCss(skinPalette.nodes.immortal),
+      vulnerable: hexCss(skinPalette.nodes.vulnerable),
+      endangered: hexCss(skinPalette.nodes.endangered),
+      webseed: hexCss(skinPalette.nodes.webseed),
+    }),
+    [skinPalette],
+  );
+
+  // §3.4 weather: per-frame input read by animate() through a ref (no re-render);
+  // newModelsPerHour from a rolling baseline over the kind-2003 feed count.
+  const activityRef = useRef({ t0: Date.now(), n0: models.length, rate: 0 });
+  if (models.length !== activityRef.current.n0) {
+    const hours = Math.max(1 / 60, (Date.now() - activityRef.current.t0) / 3_600_000);
+    activityRef.current.rate = Math.max(0, (models.length - activityRef.current.n0) / hours);
+    activityRef.current.t0 = Date.now();
+    activityRef.current.n0 = models.length;
+  }
+  const weatherEngineRef = useRef(createWeatherEngine());
+  const weatherFxRef = useRef<WeatherFx | null>(null);
+  const weatherInputRef = useRef<WeatherEngineInput>({
+    models: [],
+    seedersByHash: new Map(),
+    nightMode: true,
+    newModelsPerHour: 0,
+  });
+
+   // §3.3/§3.10 identity FX handle + HUD controller (shared with IdentityHud)
+  const identityFxRef = useRef<IdentityFx | null>(null);
+  const identityHudCtrl = useMemo(() => createIdentityHudController(), []);
+  const mineViewRef = useRef(false);
+  const mineHashesRef = useRef<ReadonlySet<string>>(new Set());
+  const viewerPubkeyRef = useRef<string | null>(null);
+  viewerPubkeyRef.current = viewer.viewerPubkey;
+  mineHashesRef.current = contributions.mine;
+ // Bumped once per scene build so contribution wiring re-syncs the fresh fx
+  const [fxEpoch, setFxEpoch] = useState(0);
+
+ // §3.11 history recorder + snapshot store + timeline snapshots state
+  const historyRef = useRef<{ recorder: HistoryRecorder; store: SnapshotStore } | null>(null);
+  const [snapshots, setSnapshots] = useState<readonly HistorySnapshot[]>([]);
+  const nodeViewsRef = useRef<NodeVisualView[]>([]);
+
+ // §3.11 `["params", "70B"]` tag per infoHash for replay sizing —
+ // snapshot rows only carry seeders/size, but the params-driven (Nebula)
+ // driver needs the params tag; indexed at scene build time.
+  const replayParamsRef = useRef<Map<string, string | undefined>>(new Map());
+
+ // §3.13 co-explore client (opt-in; zero broadcast while disabled).
+ // created inside an effect via useCoopClient so
+ // the StrictMode double-render can no longer leak a render-phase session;
+ // the scene animate loop still reads it through coopRef (available after mount).
+  const coop = useCoopClient();
+  const coopRef = useRef(coop);
+  coopRef.current = coop;
+
+ // §3.12 skin hot-swap applier — skin changes recolor the live
+ // scene (materials/uniforms/instance colors) in place; the WebGL effect
+ // must NOT rebuild (no renderer.dispose / forceContextLoss on skin change)
+  const galaxySkinApplyRef =
+    useRef<
+      ((palette: GalaxySkinDef["palette"], sizeDriver: "totalSize" | "params") => void) | null
+    >(null);
+
+ // Avatar steering: held WASD/QE keys, applied per-frame in animate
+  const steerKeysRef = useRef<Set<string>>(new Set());
+
+  const applyReplayFrame = useCallback(
+    (frame: ReplayFrame) => {
+ // §3.11: mutate existing node visuals in place — the scene is NEVER rebuilt.
+ // respect the ACTIVE nodeSizeDriver — scrub and the automatic
+ // live tick must size nodes exactly like the hot-swap applier, so the
+ // rendered size stays consistent with the synced node.radius
+ // (reticle / flyToNode camera distance) under Nebula (params) as well
+ // as orbital-dark (totalSize).
+      applySnapshotToNodes(nodeViewsRef.current, frame.snapshot, {
+        immortal: skinPalette.nodes.immortal,
+        vulnerable: skinPalette.nodes.vulnerable,
+        endangered: skinPalette.nodes.endangered,
+        webseed: skinPalette.nodes.webseed,
+      }, {
+        sizeDriver: skinDef.nodeSizeDriver,
+        paramsByHash: replayParamsRef.current,
+      });
+    },
+    [skinPalette, skinDef.nodeSizeDriver],
+  );
+
+   // §3.13 rally: ease the camera to the squad centroid (CoopHud onRally)
+  const rallyTo = useCallback((centroid: [number, number, number]) => {
+    const target = new THREE.Vector3(centroid[0], centroid[1], centroid[2]);
+    flyTargetRef.current = target.clone();
+    flyCamPosRef.current = target.clone().add(new THREE.Vector3(7, 9, 14));
+    setTourActive(false);
+  }, []);
+
+   // Deduplicated catalog rows sorted by seeders desc, leechers desc, size desc
   const allRows = useMemo(() => {
     const seen = new Set<string>();
     const out: { m: ParsedModelEvent; health: ModelHealth; bucket: Exclude<HealthFilter, "all"> }[] = [];
@@ -276,7 +756,7 @@ export default function Swarm3D() {
         b.m.totalSize - a.m.totalSize,
     );
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+       // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, index, sg.version]);
 
   const counts = useMemo(() => {
@@ -289,6 +769,24 @@ export default function Swarm3D() {
     }
     return c;
   }, [allRows]);
+  countsRef.current = counts;
+
+  // §3.4 weather input snapshot read by the animate() loop every frame
+  {
+    const seedersByHash = new Map<string, number>();
+    for (const r of allRows) {
+      seedersByHash.set(r.m.infoHashHex.toLowerCase(), r.health.seeders);
+    }
+    weatherInputRef.current = {
+      models: allRows.map((r) => ({
+        infoHashHex: r.m.infoHashHex,
+        totalSize: r.m.totalSize,
+      })),
+      seedersByHash,
+      nightMode: true, // galaxy is always the dark scheme
+      newModelsPerHour: activityRef.current.rate,
+    };
+  }
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -324,10 +822,18 @@ export default function Swarm3D() {
       const tilt = r.bucket === "immortal" ? 2.4 : r.bucket === "vulnerable" ? 4.2 : 6.2;
       const yOffset = (u3 - 0.5) * 2 * tilt;
 
-      const gb = Math.max(0.05, r.m.totalSize / 1e9);
-      const sizeFactor = Math.min(1, Math.max(0, Math.log10(gb + 1) / 3.0));
-      const seederBoost = Math.min(0.28, Math.log10(r.health.seeders + 1) * 0.14);
-      const radius = 0.28 + sizeFactor * 0.62 + seederBoost;
+      // §3.6/§3.12 fix: nodes always use the legacy totalSize baseline;
+      // the skin's nodeSizeDriver (e.g. Nebula's 参数量 sizing) is applied
+      // IN PLACE by the hot-swap applier via galaxyNodeRadiusFor, so this
+      // memo stays driver-independent — switching orbital-dark ↔ Nebula
+      // never produces a new nodes array and never re-runs the scene's
+      // WebGL effect (which would dispose/rebuild the whole scene).
+      const radius = galaxyNodeRadiusFor(
+        "totalSize",
+        r.m.totalSize,
+        r.m.params,
+        r.health.seeders,
+      );
       const orbitSpeed = (0.012 + (1 - orbitRadius / 52) * 0.032) * (u2 > 0.5 ? 1 : -1);
 
       const position = new THREE.Vector3(
@@ -347,7 +853,47 @@ export default function Swarm3D() {
         yOffset,
       };
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredRows]);
+
+  // Relay-flood fix: the WebGL scene effect below rebuilds the whole galaxy
+  // (starfield, node meshes, label canvases, packet/filament buffers, and a
+  // fresh WebGL context via forceContextLoss). Production relays deliver feed
+  // data in bursts (kind-2003/2005 deltas), and each burst previously tore
+  // down + rebuilt the scene repeatedly, producing long tasks that froze
+  // mouse/keyboard input. Coalesce bursts into ONE rebuild with a debounce;
+  // identity checks skip no-op updates.
+  const [sceneNodes, setSceneNodes] = useState(nodes);
+  const [sceneAllRows, setSceneAllRows] = useState(allRows);
+  const sceneSyncRef = useRef<
+    DebouncedApplier<{ nodes: typeof nodes; rows: typeof allRows }> | null
+  >(null);
+  if (sceneSyncRef.current === null) {
+    sceneSyncRef.current = createDebouncedApplier(
+      (v) => {
+        setSceneNodes((prev) => (prev === v.nodes ? prev : v.nodes));
+        setSceneAllRows((prev) => (prev === v.rows ? prev : v.rows));
+      },
+      350,
+    );
+  }
+  useEffect(() => {
+    sceneSyncRef.current?.schedule({ nodes, rows: allRows });
+  }, [nodes, allRows]);
+  useEffect(() => () => sceneSyncRef.current?.cancel(), []);
+
+ // Scene FX build counter: bumped whenever the WebGL scene effect rebuilds
+ // the identity FX handle, so the zap-coin push effect re-attaches to the
+ // fresh instance instead of a disposed one.
+  const [galaxyFxBuild, setGalaxyFxBuild] = useState(0);
+
+ // §3.3 验收 3 — checked zap badges (kind-9735 receipts) → gold-coin FX
+ // over zapped nodes.
+  const zapModels = useMemo(() => nodes.map((n) => n.m), [nodes]);
+  const zapBadges = useZapBadges(zapModels);
+  useEffect(() => {
+    identityFxRef.current?.setZapCoins(zapBadges);
+  }, [zapBadges, galaxyFxBuild]);
 
   const selectedNode = useMemo(
     () => (selectedHash ? nodes.find((n) => n.m.infoHashHex.toLowerCase() === selectedHash) ?? null : null),
@@ -370,7 +916,7 @@ export default function Swarm3D() {
     const livePos = (nodePositionsRef.current.get(h) ?? node.position).clone();
     flyTargetRef.current = livePos;
 
-    // Dramatic close-up camera offset angled outward from core
+       // Dramatic close-up camera offset angled outward from core
     const outward = livePos.clone().normalize();
     if (outward.lengthSq() < 0.01) outward.set(0, 0, 1);
     const side = new THREE.Vector3(-outward.z, 0, outward.x).normalize();
@@ -385,11 +931,118 @@ export default function Swarm3D() {
   const resetCamera = useCallback(() => {
     setTourActive(false);
     setSelectedHash(null);
+    focusFlyRef.current = null;
     flyTargetRef.current = new THREE.Vector3(0, 0, 0);
     flyCamPosRef.current = DEFAULT_CAM_POS.clone();
   }, []);
 
-  // Autopilot Cinematic Tour: cycles through top active swarms every 5.5s
+  // §3.11 history recorder: snapshot the health table when it changes plus a
+  // 15-minute breadcrumb tick; refresh the TimelineHud snapshot list after each
+  // capture (snapshots live in IndexedDB openweights:snapshots, never a relay).
+  useEffect(() => {
+    const store = createSnapshotStore();
+    const recorder = createHistoryRecorder({ store });
+    historyRef.current = { recorder, store };
+    let alive = true;
+    store.loadAll().then((s) => {
+      if (alive) setSnapshots(s);
+    }).catch(() => {
+           /* IndexedDB unavailable → replay disabled, scene unaffected */
+    });
+    const id = window.setInterval(() => {
+      recorder.tick().catch(() => {});
+    }, 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+      historyRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const h = historyRef.current;
+    if (!h || allRows.length === 0) return;
+    const rows = allRows.map((r) => ({
+      infoHash: r.m.infoHashHex.toLowerCase(),
+      seeders: r.health.seeders,
+      leechers: r.health.leechers,
+      size: r.m.totalSize,
+    }));
+    h.recorder
+      .onDataUpdate(rows)
+      .then((snap) => {
+        if (!snap) return;
+        h.store.loadAll().then((s) => setSnapshots(s)).catch(() => {});
+      })
+      .catch(() => {});
+  }, [allRows]);
+
+  // §3.3/§3.10 identity wiring: viewer login state + mine set + galaxy
+  // trajectory (sorted by created_at) pushed into the scene's identityFx.
+  useEffect(() => {
+    identityHudCtrl.setViewer(viewer.viewerPubkey);
+    identityHudCtrl.setMineTotal(contributions.mine.size, allRows.length);
+    const fx = identityFxRef.current;
+    if (!fx) return;
+    fx.setViewer(viewer.viewerPubkey);
+    fx.setMine(contributions.mine);
+    if (viewer.viewerPubkey) {
+      const pts: TrajectoryPoint[] = [];
+      for (const entry of contributions.entries.values()) {
+        const p = nodePositionsRef.current.get(entry.infoHashHex);
+        if (p) pts.push({ position: p.clone(), createdAt: entry.latestCreatedAt });
+      }
+      pts.sort((a, b) => a.createdAt - b.createdAt);
+      fx.setTrajectory(pts);
+    } else {
+      fx.setTrajectory([]);
+    }
+  }, [viewer.viewerPubkey, contributions, allRows.length, identityHudCtrl, fxEpoch]);
+
+  // §3.8 Forest×Galaxy deep link: once feed data is ready, fly to the
+  // matching ?focus=<infohash> node within FOCUS_FLY_DURATION_MS and keep it
+  // selected (reticle + inspector). Invalid/absent param → default behavior.
+  useEffect(() => {
+    const focus = normalizeFocusHash(focusParam);
+    if (!focus) {
+      appliedFocusRef.current = null;
+      return;
+    }
+    if (appliedFocusRef.current === focus) return;
+    const camera = cameraRef.current;
+    if (!camera) return;
+    const idx = matchFocusIndex(
+      nodes.map((n) => ({ infoHashHex: n.m.infoHashHex })),
+      focus,
+    );
+    if (idx < 0) return; // data not ready yet → retry when nodes change
+    appliedFocusRef.current = focus;
+    const node = nodes[idx];
+    setTourActive(false);
+    setSelectedHash(focus);
+    const livePos = (nodePositionsRef.current.get(focus) ?? node.position).clone();
+          // Dramatic close-up camera offset angled outward from core (same as flyToNode)
+    const outward = livePos.clone().normalize();
+    if (outward.lengthSq() < 0.01) outward.set(0, 0, 1);
+    const side = new THREE.Vector3(-outward.z, 0, outward.x).normalize();
+    const dist = Math.max(12.5, node.radius * 14.5);
+    const toCam = livePos
+      .clone()
+      .addScaledVector(outward, dist * 0.8)
+      .addScaledVector(side, dist * 0.48)
+      .add(new THREE.Vector3(0, dist * 0.45, 0));
+    focusFlyRef.current = {
+      fromCam: camera.position.clone(),
+      fromTarget: controlsRef.current?.target.clone() ?? new THREE.Vector3(0, 0, 0),
+      toCam,
+      toTarget: livePos,
+      startMs: performance.now(),
+    };
+    flyTargetRef.current = null;
+    flyCamPosRef.current = null;
+  }, [focusParam, nodes]);
+
+   // Autopilot Cinematic Tour: cycles through top active swarms every 5.5s
   useEffect(() => {
     if (!tourActive || nodes.length === 0) return;
     const tourPool = nodes.slice(0, Math.min(18, nodes.length));
@@ -405,7 +1058,7 @@ export default function Swarm3D() {
     return () => window.clearInterval(id);
   }, [tourActive, nodes, flyToNode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keyboard shortcuts (Space = Orbit, T = Tour, H = Zen, R = Reset, Esc = Clear)
+   // Keyboard shortcuts (Space = Orbit, T = Tour, H = Zen, R = Reset, Esc = Clear)
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement | null)?.tagName;
@@ -422,13 +1075,42 @@ export default function Swarm3D() {
       } else if (ev.key === "Escape") {
         setTourActive(false);
         setSelectedHash(null);
+               // §3.7 dismissal feedback (no-op while muted)
+        sceneAudioRef.current?.playInteraction("dismiss");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [resetCamera]);
 
-  // Main Three.js + UnrealBloomPass WebGL Scene
+  // §3.3 firefly-avatar steering: held WASD/QE (arrows also mapped) become a
+  // per-frame steer force pushed into identityFx in animate().
+  useEffect(() => {
+    const STEER_KEYS = new Set([
+      "w", "a", "s", "d", "q", "e",
+      "arrowup", "arrowdown", "arrowleft", "arrowright",
+    ]);
+    const onDown = (ev: KeyboardEvent) => {
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      steerKeysRef.current.add(ev.key.toLowerCase());
+    };
+    const onUp = (ev: KeyboardEvent) => {
+      steerKeysRef.current.delete(ev.key.toLowerCase());
+    };
+    const onBlur = () => steerKeysRef.current.clear();
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+      steerKeysRef.current.clear();
+    };
+  }, []);
+
+   // Main Three.js + UnrealBloomPass WebGL Scene
   useEffect(() => {
     if (!webglOk || !containerRef.current) return;
     const container = containerRef.current;
@@ -437,8 +1119,9 @@ export default function Swarm3D() {
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x040706);
-    scene.fog = new THREE.FogExp2(0x040706, 0.0072);
+       // §3.6 skin palette (default dark galaxy = Nebula per §3.6.2)
+    scene.background = new THREE.Color(skinPalette.bg);
+    scene.fog = new THREE.FogExp2(skinPalette.fog.color, skinPalette.fog.density);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 360);
     camera.position.copy(DEFAULT_CAM_POS);
@@ -455,10 +1138,15 @@ export default function Swarm3D() {
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Post-processing: crisp selective CRT phosphor bloom
+       // Post-processing: crisp selective CRT phosphor bloom
     const composer = new EffectComposer(renderer);
     const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.34, 0.38, 0.52);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      skinPalette.bloom.strength,
+      skinPalette.bloom.radius,
+      skinPalette.bloom.threshold,
+    );
     const outputPass = new OutputPass();
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
@@ -473,29 +1161,35 @@ export default function Swarm3D() {
     controls.autoRotateSpeed = 0.4;
     controlsRef.current = controls;
 
-    // Cancel camera fly-to if user manually grabs the scene
+       // Cancel camera fly-to if user manually grabs the scene
     const onControlStart = () => {
       flyCamPosRef.current = null;
       flyTargetRef.current = null;
+      focusFlyRef.current = null;
     };
     controls.addEventListener("start", onControlStart);
 
-    // Lights
-    scene.add(new THREE.AmbientLight(0xd8f5e6, 0.55));
-    const coreLight = new THREE.PointLight(0x22c55e, 4.2, 95, 1.4);
+    // Lights (colors/intensities from the resolved §3.6 galaxy skin palette)
+    // (ambientLight is kept for the §3.12 skin hot-swap applier below)
+    const ambientLight = new THREE.AmbientLight(
+      skinPalette.ambient.color,
+      skinPalette.ambient.intensity,
+    );
+    scene.add(ambientLight);
+    const coreLight = new THREE.PointLight(skinPalette.core.halo, 4.2, 95, 1.4);
     scene.add(coreLight);
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
+    const rimLight = new THREE.DirectionalLight(skinPalette.rim.color, skinPalette.rim.intensity);
     rimLight.position.set(32, 42, 24);
     scene.add(rimLight);
 
     const glowTexture = createGlowTexture();
     const disposables: { dispose: () => void }[] = [glowTexture];
 
-    // Central Dual-Gimbal Nostr Relay Core (EU + US + Tor .onion)
+       // Central Dual-Gimbal Nostr Relay Core (EU + US + Tor .onion)
     const coreGroup = new THREE.Group();
     const coreGeo = new THREE.IcosahedronGeometry(2.0, 1);
     const coreWireMat = new THREE.MeshBasicMaterial({
-      color: 0x4ade80,
+      color: skinPalette.core.wire,
       wireframe: true,
       transparent: true,
       opacity: 0.62,
@@ -505,7 +1199,7 @@ export default function Swarm3D() {
 
     const innerGeo = new THREE.OctahedronGeometry(1.05, 1);
     const innerMat = new THREE.MeshBasicMaterial({
-      color: 0x86efac,
+      color: skinPalette.core.inner,
       transparent: true,
       opacity: 0.9,
     });
@@ -514,12 +1208,12 @@ export default function Swarm3D() {
 
     const gimbalGeo = new THREE.TorusGeometry(3.15, 0.04, 12, 72);
     const gimbalMat1 = new THREE.MeshBasicMaterial({
-      color: 0x22c55e,
+      color: skinPalette.nodes.immortal,
       transparent: true,
       opacity: 0.55,
     });
     const gimbalMat2 = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: skinPalette.nodes.webseed,
       transparent: true,
       opacity: 0.45,
     });
@@ -531,7 +1225,7 @@ export default function Swarm3D() {
 
     const coreHaloMat = new THREE.SpriteMaterial({
       map: glowTexture,
-      color: 0x22c55e,
+      color: skinPalette.core.halo,
       transparent: true,
       opacity: 0.55,
       blending: THREE.AdditiveBlending,
@@ -543,7 +1237,7 @@ export default function Swarm3D() {
     scene.add(coreGroup);
     disposables.push(coreGeo, coreWireMat, innerGeo, innerMat, gimbalGeo, gimbalMat1, gimbalMat2, coreHaloMat);
 
-    // Subtle polar grid floor plane (deep holographic radar disk)
+       // Subtle polar grid floor plane (deep holographic radar disk)
     const polarGrid = new THREE.PolarGridHelper(46, 12, 4, 96, 0x163829, 0x0c2218);
     polarGrid.position.y = -7.5;
     (polarGrid.material as THREE.Material).transparent = true;
@@ -551,12 +1245,14 @@ export default function Swarm3D() {
     scene.add(polarGrid);
     disposables.push(polarGrid.geometry, polarGrid.material as THREE.Material);
 
-    // Concentric orbital guide rings
-    const ringConfigs = [
-      { r: 10.3, color: 0x22c55e, opacity: 0.26 },
-      { r: 19.0, color: 0xf59e0b, opacity: 0.18 },
-      { r: 28.8, color: 0xef4444, opacity: 0.14 },
-      { r: 40.0, color: 0x38bdf8, opacity: 0.13 },
+    // Concentric orbital guide rings (colors from Swarm3DPalette)
+    // (ring bucket tags feed the §3.12 skin hot-swap applier)
+    const ringMats: { mat: THREE.LineBasicMaterial; bucket: keyof typeof skinPalette.nodes }[] = [];
+    const ringConfigs: { r: number; color: number; opacity: number; bucket: keyof typeof skinPalette.nodes }[] = [
+      { r: 10.3, color: skinPalette.nodes.immortal, opacity: 0.26, bucket: "immortal" },
+      { r: 19.0, color: skinPalette.nodes.vulnerable, opacity: 0.18, bucket: "vulnerable" },
+      { r: 28.8, color: skinPalette.nodes.endangered, opacity: 0.14, bucket: "endangered" },
+      { r: 40.0, color: skinPalette.nodes.webseed, opacity: 0.13, bucket: "webseed" },
     ];
     for (const rc of ringConfigs) {
       const pts: THREE.Vector3[] = [];
@@ -568,10 +1264,11 @@ export default function Swarm3D() {
       const m = new THREE.LineBasicMaterial({ color: rc.color, transparent: true, opacity: rc.opacity });
       scene.add(new THREE.Line(g, m));
       disposables.push(g, m);
+      ringMats.push({ mat: m, bucket: rc.bucket });
     }
 
-    // Multi-layer deep-space starfield representing the entire 1,250+ archive halo
-    const starCount = Math.max(550, allRows.length);
+       // Multi-layer deep-space starfield representing the entire 1,250+ archive halo
+    const starCount = Math.max(550, sceneAllRows.length);
     const starPos = new Float32Array(starCount * 3);
     const starCols = new Float32Array(starCount * 3);
     const tmpCol = new THREE.Color();
@@ -583,8 +1280,8 @@ export default function Swarm3D() {
       starPos[i * 3 + 1] = r * Math.cos(phi) * 0.52;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      const row = allRows[i];
-      tmpCol.setHex(row ? BUCKET_COLORS[row.bucket] : 0x38bdf8);
+      const row = sceneAllRows[i];
+      tmpCol.setHex(row ? skinPalette.nodes[row.bucket] : 0x38bdf8);
       starCols[i * 3] = tmpCol.r;
       starCols[i * 3 + 1] = tmpCol.g;
       starCols[i * 3 + 2] = tmpCol.b;
@@ -604,7 +1301,7 @@ export default function Swarm3D() {
     scene.add(new THREE.Points(starGeo, starMat));
     disposables.push(starGeo, starMat);
 
-    // Interactive archive nodes + satellites + 3D floating labels
+       // Interactive archive nodes + satellites + 3D floating labels
     const sphereGeo = new THREE.SphereGeometry(1, 22, 22);
     const satGeo = new THREE.SphereGeometry(0.11, 8, 8);
     const satMat = new THREE.MeshBasicMaterial({ color: 0xbbf7d0 });
@@ -617,6 +1314,8 @@ export default function Swarm3D() {
       mat: THREE.MeshStandardMaterial;
       halo: THREE.Sprite;
       label?: THREE.Sprite;
+      tierSpec: GlowTierSpec;
+      breathPhase: number;
       satellites: { mesh: THREE.Mesh; radius: number; speed: number; phase: number }[];
       filamentIdx: number;
     }
@@ -629,22 +1328,32 @@ export default function Swarm3D() {
     }
 
     const entries: MeshEntry[] = [];
+    // §3.12 fix: label sprites + bucket, hot-swapped on skin change
+    // (texture tracked so the applier can dispose/replacement safely — )
+    const labelMeta: {
+      sprite: THREE.Sprite;
+      node: SwarmNode;
+      badge: string;
+      texture: THREE.CanvasTexture;
+    }[] = [];
     const pickableMeshes: THREE.Object3D[] = [];
     const packets: Packet[] = [];
 
-    const filamentPositions = new Float32Array(nodes.length * 6);
-    const filamentColors = new Float32Array(nodes.length * 6);
+    const filamentPositions = new Float32Array(sceneNodes.length * 6);
+    const filamentColors = new Float32Array(sceneNodes.length * 6);
     let filamentCount = 0;
 
-    nodes.forEach((node, idx) => {
-      const hex = BUCKET_COLORS[node.bucket];
+    sceneNodes.forEach((node, idx) => {
+      const hex = skinPalette.nodes[node.bucket];
+           // §3.1 brightness tier from swarm health — breathing base/amplitude/speed
+      const tierSpec = GLOW_TIER_SPECS[glowTierForBucket(node.bucket)];
       const group = new THREE.Group();
       group.position.copy(node.position);
 
       const mat = new THREE.MeshStandardMaterial({
         color: hex,
         emissive: hex,
-        emissiveIntensity: node.bucket === "immortal" ? 0.85 : node.bucket === "vulnerable" ? 0.55 : 0.42,
+        emissiveIntensity: tierSpec.baseEmissive,
         roughness: 0.3,
         metalness: 0.2,
       });
@@ -658,7 +1367,7 @@ export default function Swarm3D() {
         map: glowTexture,
         color: hex,
         transparent: true,
-        opacity: node.bucket === "immortal" ? 0.45 : 0.26,
+        opacity: tierSpec.haloOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -667,15 +1376,17 @@ export default function Swarm3D() {
       group.add(halo);
       disposables.push(mat, haloMat);
 
-      // 3D floating monospace label for top active swarms
+           // 3D floating monospace label for top active swarms
       let label: THREE.Sprite | undefined;
       if (idx < TOP_3D_LABELS && node.health.seeders > 0) {
         const badge = `${node.health.seeders}S`;
-        const built = createLabelSprite(node.m.title, badge, BUCKET_HEX[node.bucket]);
+        const built = createLabelSprite(node.m.title, badge, bucketHex[node.bucket]);
         built.sprite.position.set(0, node.radius + 1.15, 0);
         group.add(built.sprite);
         label = built.sprite;
         disposables.push(built.texture, built.material);
+        // §3.12 fix: label texture is hot-swapped on skin change
+        labelMeta.push({ sprite: built.sprite, node, badge, texture: built.texture });
       }
 
       // Orbiting seeder satellites around Immortal swarms
@@ -714,10 +1425,12 @@ export default function Swarm3D() {
         filamentColors[base + 5] = tmpCol.b;
         filamentCount++;
 
-        // Spawn photonic peer packets streaming along this swarm's filament
+               // Spawn photonic peer packets streaming along this swarm's filament
         const pktCount =
           node.bucket === "immortal" ? 3 : node.bucket === "vulnerable" ? 2 : 1;
         for (let p = 0; p < pktCount; p++) {
+          // Hard cap: the fountain can never exceed MAX_PACKETS particles.
+          if (packets.length >= MAX_PACKETS) break;
           packets.push({
             entryIdx: idx,
             phase: (p / pktCount + seededUnit(node.m.infoHashHex, 10 + p)) % 1,
@@ -728,8 +1441,87 @@ export default function Swarm3D() {
       }
 
       scene.add(group);
-      entries.push({ node, group, mesh, mat, halo, label, satellites, filamentIdx });
+      entries.push({
+        node,
+        group,
+        mesh,
+        mat,
+        halo,
+        label,
+        tierSpec,
+        breathPhase: seededUnit(node.m.infoHashHex, 7) * Math.PI * 2,
+        satellites,
+        filamentIdx,
+      });
     });
+
+    // §3.7 scene audio: attach the shared procedural WebAudio engine (a
+    // no-op while muted / before the user gesture). Per-frame the sound
+    // field is driven by camera→node distance × node health (seeders);
+    // live positions are read through getters so the per-node inputs stay
+    // in sync with the orbit animation without per-frame allocation.
+    const audio = attachSceneAudio();
+    sceneAudioRef.current = audio;
+    const audioNodes: GalaxyAudioNodeInput[] = entries.map((e) => ({
+      infoHashHex: e.node.m.infoHashHex.toLowerCase(),
+      seeders: e.node.health.seeders,
+      position: {
+        get x() {
+          return e.group.position.x;
+        },
+        get y() {
+          return e.group.position.y;
+        },
+        get z() {
+          return e.group.position.z;
+        },
+      },
+    }));
+
+    // §3.4 weather/season FX: the pure weather.ts engine drives sky/season/
+    // storm/aurora state from live feed inputs; weatherFx.ts renders it into
+    // this scene (rain clouds anchored at nodePositionsRef, 极光/流萤 at night,
+    // spring blossom). Frame is advanced every animate() tick.
+    const weatherEngine = createWeatherEngine();
+    const weatherFx = createWeatherFx({
+      scene,
+      resolveAnchorPosition: (hash) => nodePositionsRef.current.get(hash) ?? null,
+      isNightMode: () => true, // galaxy is always the dark scheme
+    });
+    weatherFxRef.current = weatherFx;
+
+    // §3.3/§3.10 identity FX: firefly avatar, mine halos, "你贡献过" highlight,
+    // territory badges, galaxy trajectory — all keyed off nodePositionsRef.
+    const identity = createIdentityFx({
+      scene,
+      resolveAnchorPosition: (hash) => nodePositionsRef.current.get(hash) ?? null,
+    });
+    identityFxRef.current = identity;
+    identity.setViewer(viewerPubkeyRef.current);
+    identity.setMine(mineHashesRef.current);
+ // FX handle is fresh — let the zap-coin push effect re-attach to this build.
+    setGalaxyFxBuild((v) => v + 1);
+
+ // §3.11 replay views: the animate loop mutates these in place when the
+ // TimelineHud scrubs — the scene is never rebuilt (acceptance 2).
+    nodeViewsRef.current = entries.map((e) => ({
+      infoHash: e.node.m.infoHashHex.toLowerCase(),
+      bucket: e.node.bucket as HistoryBucket,
+      radius: e.node.radius,
+      mesh: e.mesh,
+      material: e.mat,
+      halo: e.halo,
+      // replay keeps node.radius in sync with the driver-driven
+      // rendered radius (selection reticle / flyToNode camera distance).
+      node: e.node,
+    }));
+    // params tag per infoHash for params-driven replay sizing.
+    replayParamsRef.current = new Map(
+      entries.map((e) => [e.node.m.infoHashHex.toLowerCase(), e.node.m.params]),
+    );
+
+    // Bump the epoch so the contribution-wiring effect re-syncs the fresh fx
+    setFxEpoch((n) => n + 1);
 
     // Active P2P filaments
     let filamentGeo: THREE.BufferGeometry | null = null;
@@ -757,14 +1549,13 @@ export default function Swarm3D() {
     let packetGeo: THREE.BufferGeometry | null = null;
     if (packets.length > 0) {
       const pktPos = new Float32Array(packets.length * 3);
-      const pktCol = new Float32Array(packets.length * 3);
-      for (let i = 0; i < packets.length; i++) {
-        const entry = entries[packets[i].entryIdx];
-        tmpCol.setHex(BUCKET_COLORS[entry.node.bucket]).lerp(new THREE.Color(0xffffff), 0.35);
-        pktCol[i * 3] = tmpCol.r;
-        pktCol[i * 3 + 1] = tmpCol.g;
-        pktCol[i * 3 + 2] = tmpCol.b;
-      }
+      // §3.2 fix: packet vertex colors come from the shared seam so
+      // the skin hot-swap applier recomputes byte-identical colors.
+      const pktCol = galaxyPacketColorArray(
+        packets,
+        (i) => skinPalette.nodes[entries[packets[i].entryIdx].node.bucket],
+        tmpCol,
+      );
       packetGeo = new THREE.BufferGeometry();
       packetGeo.setAttribute("position", new THREE.BufferAttribute(pktPos, 3));
       packetGeo.setAttribute("color", new THREE.BufferAttribute(pktCol, 3));
@@ -780,6 +1571,52 @@ export default function Swarm3D() {
       scene.add(new THREE.Points(packetGeo, packetMat));
       disposables.push(packetGeo, packetMat);
     }
+
+    // §3.12 fix: skin hot-swap applier seam — recolors
+    // the live scene in place (materials / vertex colors / label textures);
+    // NO scene teardown on skin change. Weather drives fog density
+    // per-frame, so only the fog color is swapped here. Label textures are
+    // disposed on replacement and registered in `disposables`;
+    // P2P packet vertex colors follow the new palette.
+    const applyGalaxySkin = createGalaxySkinApplier({
+      scene: scene as unknown as GalaxySkinHandles["scene"],
+      bloomPass,
+      ambientLight,
+      coreLight,
+      rimLight,
+      coreWireMat,
+      innerMat,
+      gimbalMat1,
+      gimbalMat2,
+      coreHaloMat,
+      ringMats,
+      starGeo: starGeo as unknown as GalaxySkinHandles["starGeo"],
+      starCount,
+      allRows: sceneAllRows,
+      entries: entries as unknown as GalaxySkinHandles["entries"],
+      views: nodeViewsRef.current,
+      filamentGeo: filamentGeo as unknown as GalaxySkinHandles["filamentGeo"],
+      packetGeo: packetGeo as unknown as GalaxySkinHandles["packetGeo"],
+      packets,
+      labelMeta,
+      disposables,
+      tmpCol,
+      initialPalette: skinPalette,
+      createLabel: createLabelSprite,
+      hexCss,
+    });
+    galaxySkinApplyRef.current = applyGalaxySkin;
+    //  §3.12: every scene build applies the active skin palette AND
+    // nodeSizeDriver immediately — the hot-swap effect's deps
+    // ([skinPalette, skinDef.nodeSizeDriver]) do NOT change when the scene
+    // is rebuilt (first feed data arrival, filter/search change, feed
+    // refresh re-run this effect via `nodes`/`allRows`), so without this
+    // call a rebuild under the params-driven default dark skin (Nebula)
+    // would leave nodes on the totalSize baseline. Applying the creation
+    // palette here is label-safe: palette === initialPalette → no texture
+    // regeneration (/ stay intact), and the scene effect itself
+    // is not re-run (no renderer.dispose/forceContextLoss,  holds).
+    applyGalaxySkin(skinPalette, skinDef.nodeSizeDriver);
 
     // Dynamic Org-Family Constellation Lines (illuminates sibling models from the same org)
     const MAX_CONSTELLATION_SEGS = 48;
@@ -797,7 +1634,7 @@ export default function Swarm3D() {
     scene.add(constLines);
     disposables.push(constGeo, constMat);
 
-    // Dual Reticle Ring on selected node
+       // Dual Reticle Ring on selected node
     const reticleGroup = new THREE.Group();
     const reticleGeo1 = new THREE.RingGeometry(1.38, 1.54, 40);
     const reticleGeo2 = new THREE.RingGeometry(1.85, 1.92, 40);
@@ -818,7 +1655,7 @@ export default function Swarm3D() {
     scene.add(reticleGroup);
     disposables.push(reticleGeo1, reticleGeo2, reticleMat1, reticleMat2);
 
-    // Raycasting
+       // Raycasting
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
@@ -860,6 +1697,8 @@ export default function Swarm3D() {
         const hitNode = hits[0].object.userData.node as SwarmNode;
         setTourActive(false);
         flyToNode(hitNode);
+               // §3.7 interaction SFX (real selection gesture; no-op while muted)
+        audio.playInteraction("tap");
       }
     };
 
@@ -879,15 +1718,18 @@ export default function Swarm3D() {
     const ro = new ResizeObserver(onResize);
     ro.observe(container);
 
-    // 60 FPS Animation Loop
+       // 60 FPS Animation Loop
     let rafId = 0;
     const clock = new THREE.Clock();
+    let lastFrameT = 0;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
+      const dtSec = Math.min(0.1, Math.max(0, t - lastFrameT));
+      lastFrameT = t;
 
-      // Central dual-gimbal relay core animation
+           // Central dual-gimbal relay core animation
       coreMesh.rotation.y = t * 0.24;
       coreMesh.rotation.x = t * 0.12;
       gimbal1.rotation.z = t * 0.35;
@@ -904,6 +1746,10 @@ export default function Swarm3D() {
 
       const filAttr = filamentGeo?.getAttribute("position") as THREE.BufferAttribute | undefined;
 
+           // §3.10 mine view: non-contribution nodes dim toward 0.15 opacity
+      const mineViewActive = mineViewRef.current;
+      const mineSet = mineHashesRef.current;
+
       for (const e of entries) {
         const a = e.node.angle + (autoOrbitRef.current ? t * e.node.orbitSpeed : 0);
         const x = Math.cos(a) * e.node.orbitRadius;
@@ -919,6 +1765,21 @@ export default function Swarm3D() {
         }
         trackedPos.set(x, y, z);
 
+        // §3.1 health-driven breathing glow: emissive + halo breathe at the
+        // node's health tier (per-node seeded phase so the forest feels alive)
+        e.mat.emissiveIntensity = breathGlow(e.tierSpec, t + e.breathPhase / e.tierSpec.breatheSpeed);
+        (e.halo.material as THREE.SpriteMaterial).opacity = Math.max(
+          0.05,
+          e.tierSpec.haloOpacity * (1 + Math.sin(t * e.tierSpec.breatheSpeed + e.breathPhase) * 0.35),
+        );
+
+        // §3.10 "我的星系" view: dim nodes the viewer never contributed to
+        if (mineViewActive && !mineSet.has(hashKey)) {
+          e.mat.emissiveIntensity *= 0.15;
+          const hm = e.halo.material as THREE.SpriteMaterial;
+          hm.opacity = Math.max(0.02, hm.opacity * 0.15);
+        }
+
         for (const sat of e.satellites) {
           const sa = t * sat.speed + sat.phase;
           sat.mesh.position.set(
@@ -932,7 +1793,7 @@ export default function Swarm3D() {
           filAttr.setXYZ(e.filamentIdx * 2 + 1, x, y, z);
         }
 
-        // Distance-fade 3D labels so they never clutter from afar
+               // Distance-fade 3D labels so they never clutter from afar
         if (e.label) {
           const camDist = camera.position.distanceTo(e.group.position);
           const fade = THREE.MathUtils.clamp(1.25 - camDist / 72, 0.18, 0.92);
@@ -945,7 +1806,7 @@ export default function Swarm3D() {
 
       if (filAttr) filAttr.needsUpdate = true;
 
-      // Update streaming photonic data packets
+           // Update streaming photonic data packets
       const pktAttr = packetGeo?.getAttribute("position") as THREE.BufferAttribute | undefined;
       if (pktAttr) {
         for (let i = 0; i < packets.length; i++) {
@@ -976,7 +1837,7 @@ export default function Swarm3D() {
           cAttr.setXYZ(segCount * 2 + 1, p1.x, p1.y, p1.z);
           segCount++;
         }
-        // Fill remaining budget with same-org constellation siblings
+               // Fill remaining budget with same-org constellation siblings
         if (org) {
           for (const e of entries) {
             if (e === focusEntry || connected.has(e) || e.node.org !== org) continue;
@@ -991,7 +1852,7 @@ export default function Swarm3D() {
       constGeo.setDrawRange(0, segCount * 2);
       if (segCount > 0) cAttr.needsUpdate = true;
 
-      // Reticle on selected node
+           // Reticle on selected node
       if (activeEntry) {
         reticleGroup.visible = true;
         reticleGroup.position.copy(activeEntry.group.position);
@@ -1001,7 +1862,7 @@ export default function Swarm3D() {
         reticleGroup.visible = false;
       }
 
-      // Smooth cinematic fly-to (both target AND camera position)
+           // Smooth cinematic fly-to (both target AND camera position)
       if (flyTargetRef.current) {
         controls.target.lerp(flyTargetRef.current, 0.075);
         if (controls.target.distanceTo(flyTargetRef.current) < 0.06) {
@@ -1015,8 +1876,69 @@ export default function Swarm3D() {
         }
       }
 
+      // §3.8 focus deep-link timed fly-in: deterministic eased arrival over
+      // FOCUS_FLY_DURATION_MS (smoothstep ease-in-out = document flight feel)
+      const ff = focusFlyRef.current;
+      if (ff) {
+        const u = (performance.now() - ff.startMs) / FOCUS_FLY_DURATION_MS;
+        const e = focusFlyEase(u);
+        camera.position.lerpVectors(ff.fromCam, ff.toCam, e);
+        controls.target.lerpVectors(ff.fromTarget, ff.toTarget, e);
+        if (u >= 1) focusFlyRef.current = null;
+      }
+
       controls.autoRotate = autoOrbitRef.current && !flyCamPosRef.current;
       controls.update();
+
+      // §3.7 sound field: focus node (hover → selection → nearest active)
+      // drives ambient drone loudness via camera distance × health, and the
+      // swarm-wide seeder total drives the ambience layer. All engine calls
+      // are no-ops while muted (default) → zero overhead on the silent path.
+      const audioFrame = pickGalaxyAudioFocus({
+        cameraPosition: camera.position,
+        selectedHash: activeHash,
+        hoveredHash: hoveredHashRef.current,
+        nodes: audioNodes,
+        totalSeeders: countsRef.current?.seeders ?? 0,
+      });
+      if (audioFrame) {
+        audio.updateFrame(audioFrame);
+        // §3.7 particle layer: blips around seeder-active areas; the engine
+        // throttles to ≥80ms internally (BLIP_THROTTLE_MS).
+        if (galaxyBlipEligible(audioFrame)) playParticleBlip();
+      }
+
+      // §3.4 weather: advance the pure engine on the wall clock, render the
+      // frame into the scene and interpolate the fog density with the frame.
+      const wFrame = weatherEngine.advance(Date.now() / 1000, weatherInputRef.current);
+      weatherFx.update(t, wFrame);
+      const sceneFog = scene.fog as THREE.FogExp2 | null;
+      if (sceneFog) sceneFog.density = wFrame.fogDensity;
+
+      // §3.3 firefly avatar: held WASD/QE steering force + per-frame tick
+      const identity = identityFxRef.current;
+      if (identity && identity.avatarVisible()) {
+        const k = steerKeysRef.current;
+        const dx =
+          (k.has("d") || k.has("arrowright") ? 1 : 0) -
+          (k.has("a") || k.has("arrowleft") ? 1 : 0);
+        const dz =
+          (k.has("s") || k.has("arrowdown") ? 1 : 0) -
+          (k.has("w") || k.has("arrowup") ? 1 : 0);
+        const dy = (k.has("e") ? 1 : 0) - (k.has("q") ? 1 : 0);
+        if (dx !== 0 || dy !== 0 || dz !== 0) identity.steer(dx, dy, dz);
+        identity.update(dtSec);
+      }
+
+ // §3.13 co-explore presence broadcast (no-op while the session is disabled)
+      const coopClient = coopRef.current;
+      if (coopClient && coopClient.isEnabled()) {
+        coopClient.updatePosition(
+          [camera.position.x, camera.position.y, camera.position.z],
+          "galaxy",
+        );
+      }
+
       composer.render();
     };
     animate();
@@ -1028,17 +1950,48 @@ export default function Swarm3D() {
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      // §3.7 unmount release: detach the scene-audio handle (engine is shared)
+      audio.dispose();
+      sceneAudioRef.current = null;
+      // §3.4/§3.3/§3.11 scene-side releases
+      weatherFx.dispose();
+      weatherFxRef.current = null;
+      identityFxRef.current?.dispose();
+      identityFxRef.current = null;
+      nodeViewsRef.current = [];
+      galaxySkinApplyRef.current = null; // §3.12 fix
       controls.dispose();
+      // UnrealBloomPass owns its own render targets — EffectComposer.dispose()
+      // only frees the composer's two ping-pong targets (no GPU leak)
+      bloomPass.dispose();
       composer.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
+      // release the WebGL context reference so repeated enter/exit does not
+      // stack GPU contexts (browsers cap ~16 live WebGL contexts)
+      renderer.forceContextLoss();
     };
-  }, [webglOk, nodes, allRows, flyToNode]);
+    // §3.12 fix: skinId is intentionally NOT a dependency — skin
+    // changes are applied in place by galaxySkinApplyRef (hot swap), the
+    // scene/WebGL context is never torn down and rebuilt for a skin change.
+       // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webglOk, sceneNodes, sceneAllRows, flyToNode]);
+
+  // §3.12 fix /: skin hot-swap effect — recolor the live scene in
+  // place (materials/uniforms/label textures) AND rescale nodes per the
+  // skin's nodeSizeDriver when the resolved skin changes. The scene build
+  // effect never re-runs and the renderer is never disposed for a skin
+  // change (: nodeSizeDriver is not a dependency of `nodes` either).
+  useEffect(() => {
+    galaxySkinApplyRef.current?.(skinPalette, skinDef.nodeSizeDriver);
+  }, [skinPalette, skinDef.nodeSizeDriver]);
 
   const copyText = async (key: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(key);
+      // §3.7 confirmation SFX for the copy command gesture (no-op while muted)
+      sceneAudioRef.current?.playInteraction("confirm");
       setTimeout(() => setCopied((cur) => (cur === key ? null : cur)), 1500);
     } catch {
       /* denied */
@@ -1072,6 +2025,80 @@ export default function Swarm3D() {
     <main className="relative h-[calc(100dvh-56px)] min-h-[560px] w-full overflow-hidden bg-[#040706] text-ink select-none">
       {/* WebGL Canvas Container */}
       <div ref={containerRef} className="absolute inset-0 touch-none" />
+
+      {/* §3.7 sound opt-in toggle: default muted, gesture-enabled, persisted
+          under openweights:audio and restored across scenes/reloads */}
+      <SoundHudToggle
+        onToggle={(enabled) => {
+          if (enabled) sceneAudioRef.current?.playInteraction("tap");
+        }}
+      />
+
+      {/* i18n locale switcher: English default, Chinese optional, persisted under openweights:locale */}
+      <LocaleToggle className="absolute top-3 right-3 z-30" />
+
+      {/* §3.6 skin switcher: 8-skin catalogue, galaxy palettes hot-swap the scene */}
+      {!zenMode && (
+        <SkinHudSelect
+          scene="galaxy"
+          daylight={false}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30"
+        />
+      )}
+
+      {/* §3.3/§3.10 identity HUD: mine/total, contribution list, territory */}
+      {!zenMode && (
+        <IdentityHud
+          controller={identityHudCtrl}
+          totalModels={allRows.length}
+          className="absolute top-16 left-3 z-30"
+          focusedHash={selectedHash}
+          isTerritory={(h) =>
+            identityFxRef.current?.territories().has(h.toLowerCase()) ?? false
+          }
+          onToggleTerritory={(h) => {
+ // §3.3 领地标记: persist the badge on the identity FX instance
+            const fx = identityFxRef.current;
+            if (!fx) return;
+            const key = h.toLowerCase();
+            if (fx.territories().has(key)) fx.unmarkTerritory(key);
+            else fx.markTerritory(key);
+          }}
+          onToggleMineView={(active) => {
+            mineViewRef.current = active;
+            if (active) {
+ // camera flies to the contribution centroid; animate dims the rest
+              let cx = 0;
+              let cy = 0;
+              let cz = 0;
+              let n = 0;
+              for (const h of contributions.mine) {
+                const p = nodePositionsRef.current.get(h);
+                if (p) {
+                  cx += p.x;
+                  cy += p.y;
+                  cz += p.z;
+                  n++;
+                }
+              }
+              if (n > 0) {
+                const c = new THREE.Vector3(cx / n, cy / n, cz / n);
+                flyTargetRef.current = c.clone();
+                flyCamPosRef.current = c.clone().add(new THREE.Vector3(8, 10, 16));
+                setTourActive(false);
+              }
+            }
+          }}
+        />
+      )}
+
+      {/* §3.13 co-explore HUD (zero relay traffic until the user opts in) */}
+      {!zenMode && coop && <CoopHud client={coop} onRally={rallyTo} focusedHash={selectedHash} />}
+
+      {/* §3.11 timeline HUD: mounted once ≥2 snapshots exist in IndexedDB */}
+      {!zenMode && snapshots.length >= 2 && (
+        <TimelineHud snapshots={snapshots} onFrame={applyReplayFrame} />
+      )}
 
       {/* Zen Mode Floating Exit Pill */}
       {zenMode && (
@@ -1284,7 +2311,7 @@ export default function Swarm3D() {
           <div className="flex items-center gap-1.5 font-mono text-[10px]">
             <span
               className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: BUCKET_HEX[hovered.node.bucket] }}
+              style={{ backgroundColor: bucketHex[hovered.node.bucket] }}
             />
             <span className="uppercase tracking-wider text-ink-faint">
               {BUCKET_LABEL[hovered.node.bucket]}
@@ -1410,13 +2437,23 @@ export default function Swarm3D() {
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <Link
-              to={`/model/${selectedNode.m.infoHashHex}`}
-              className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
-            >
-              Open Model Page
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-            </Link>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Link
+                to={`/model/${selectedNode.m.infoHashHex}`}
+                className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
+              >
+                Open Model Page
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              </Link>
+              <Link
+                to={`/discover/3d?focus=${selectedNode.m.infoHashHex}`}
+                className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3 py-1.5 font-mono text-xs text-ink-dim hover:border-primary hover:text-ink transition-colors"
+                title="View this model in the forest (/discover/3d?focus=…)"
+              >
+                <Compass className="w-3 h-3" aria-hidden="true" />
+                View in Forest
+              </Link>
+            </div>
             <span className="font-mono text-[10px] text-ink-faint">
               btih:{selectedNode.m.infoHashHex.slice(0, 10)}…
             </span>
@@ -1471,7 +2508,7 @@ export default function Swarm3D() {
                         <div className="flex items-center gap-1.5">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: BUCKET_HEX[node.bucket] }}
+                            style={{ backgroundColor: bucketHex[node.bucket] }}
                           />
                           <span className="font-display text-xs font-semibold text-ink truncate">
                             {node.m.title}
@@ -1484,7 +2521,7 @@ export default function Swarm3D() {
                       </div>
                       <span
                         className="font-mono text-[11px] font-semibold tabular-nums shrink-0"
-                        style={{ color: BUCKET_HEX[node.bucket] }}
+                        style={{ color: bucketHex[node.bucket] }}
                       >
                         {node.health.seeders > 0 ? `${node.health.seeders} S` : "WS"}
                       </span>

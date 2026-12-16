@@ -13,7 +13,7 @@
  * - Continuous free-roam sweep across the entire meadow (orbit, right-drag /
  *   WASD pan, scroll dive-in, search & fly-to, autopilot tour, Sunlit/Twilight).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -45,7 +45,76 @@ import type { Row } from "../lib/facets";
 import { catalogForest, type LineageRole } from "../lib/lineage";
 import { downloadCommandFor, humanSize } from "../lib/format";
 import { useTheme } from "../lib/theme";
+import {
+  autumnForLeecherShare,
+  bloomForSeeders,
+  parseFocusHash,
+  WITHER_AGING_SECONDS,
+  type ForestSwarmStats,
+} from "../lib/forestVitality";
+import { attachSceneAudio, type SceneAudioHandle } from "../lib/sceneAudio";
+import { SoundHudToggle } from "./SoundHudToggle";
+import { LocaleToggle } from "./LocaleToggle";
+import { t, useLocale } from "../lib/i18n";
+import { CatalogDirectory, type CatalogDirectoryEntry } from "./CatalogDirectory";
 import { Badge, Chip } from "./ui";
+// §3.6/§3.12 theme skin presets (forest branch)
+import {
+  effectiveSkinId,
+  resolveSkin,
+  subscribeSkinChanges,
+  type ForestSkinDef,
+} from "../lib/skins";
+import { SkinHudSelect } from "./SkinHudSelect";
+// §3.4 weather & seasons
+import { createWeatherEngine, type WeatherEngineInput, type WeatherFrame } from "../lib/weather";
+import { createWeatherFx } from "../lib/weatherFx";
+// §3.2 social & hybrid drag-to-breed (+ root bridges / pollen flows)
+import {
+  createHybridBoard,
+  pollenPoint,
+  rootBridgePoint,
+  type HybridBoard,
+  type HybridTreeSpec,
+  type SocialGraph,
+  type Vec3,
+} from "../lib/forestSocial";
+// §3.5 treasure/gardener quests + §3.9 rescue HUD controllers
+import { isEndangered } from "../lib/quests";
+import { createQuestHudFor, type QuestHudController } from "../lib/questHud";
+import { GardenerHud, RescueHud, TreasureHud } from "./QuestHud";
+// §3.9 rescue FX (endangered markers + one-shot celebration burst)
+import { createRescueFx, type RescueFx } from "../lib/rescueFx";
+// §3.3/§3.10 identity FX (firefly avatar + contribution highlights)
+import { createIdentityFx, type IdentityFx } from "../lib/identityFx";
+import { IdentityHud } from "./IdentityHud";
+// §3.11 history snapshots + replay timeline
+import {
+  applySnapshotToNodes,
+  createHistoryRecorder,
+  createSnapshotStore,
+  type HistoryBucket,
+  type HistoryRecorder,
+  type HistorySnapshot,
+  type NodeVisualView,
+} from "../lib/history";
+import { TimelineHud } from "./TimelineHud";
+// §3.13 multiplayer co-explore
+import { type CoopClient } from "../lib/multiplayer";
+import { useCoopClient } from "../lib/useCoopClient";
+import { CoopHud } from "./CoopHud";
+// §3.5 flight race (canopy collision) — forest branch
+import {
+  createFlightRace,
+  nextRaceControls,
+  type FlightRaceController,
+  type RaceCanopy,
+  type RaceControlsHandoff,
+  type RaceInput,
+} from "../lib/flightRace";
+import { RaceHud } from "./RaceHud";
+import { useViewer, useViewerContributions, useZapBadges } from "../lib/useViewer";
+import type { ParsedModelEvent } from "@nostrface/core";
 
 type Forest = ReturnType<typeof catalogForest>;
 type ForestTree = Forest["trees"][number];
@@ -116,6 +185,13 @@ interface BotanicalForestData {
   leafWobbleX: number[];
   leafWobbleY: number[];
   leafSwayPhase: number[];
+  /** per-leaf §3.1 vitality scalars, parallel to leafMatrices/leafTreeIds */
+  leafBloom: number[];
+  leafAutumn: number[];
+  /** unix seconds of oldest member scrape report, -1 when unknown */
+  leafScrapedAt: number[];
+  /** 1 when the tree aggregates any known seeders (blocks withering) */
+  leafHasSeeders: number[];
   maxRadius: number;
 }
 
@@ -196,7 +272,7 @@ function createLeafTexture(): THREE.CanvasTexture {
   leafPath();
   ctx.clip();
 
-  // Central vein
+   // Central vein
   ctx.strokeStyle = "rgba(32, 58, 28, 0.2)";
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -204,7 +280,7 @@ function createLeafTexture(): THREE.CanvasTexture {
   ctx.quadraticCurveTo(size * 0.5, size * 0.5, size * 0.5, size * 0.92);
   ctx.stroke();
 
-  // Highlight along midrib
+   // Highlight along midrib
   ctx.strokeStyle = "rgba(155, 200, 145, 0.12)";
   ctx.lineWidth = 5;
   ctx.beginPath();
@@ -212,7 +288,7 @@ function createLeafTexture(): THREE.CanvasTexture {
   ctx.quadraticCurveTo(size * 0.48, size * 0.5, size * 0.5, size * 0.88);
   ctx.stroke();
 
-  // Side veins
+   // Side veins
   ctx.strokeStyle = "rgba(38, 64, 34, 0.12)";
   ctx.lineWidth = 1;
   for (let i = 0; i < 6; i++) {
@@ -364,6 +440,7 @@ function makeLabelSprite(
 function buildBotanicalForest(
   forest: Forest,
   seederMap: Map<string, number>,
+  swarmStatsMap: Map<string, ForestSwarmStats>,
   familiesOnly: boolean,
 ): BotanicalForestData {
   const sourceTrees = familiesOnly
@@ -382,6 +459,10 @@ function buildBotanicalForest(
   const leafWobbleX: number[] = [];
   const leafWobbleY: number[] = [];
   const leafSwayPhase: number[] = [];
+  const leafBloom: number[] = [];
+  const leafAutumn: number[] = [];
+  const leafScrapedAt: number[] = [];
+  const leafHasSeeders: number[] = [];
 
   const up = new THREE.Vector3(0, 1, 0);
   const quat = new THREE.Quaternion();
@@ -472,7 +553,7 @@ function buildBotanicalForest(
       leafMatrices.push(mat4.clone());
       leafTreeIds.push(treeIdx);
 
-      // Natural botanical green with subtle warm/sage variation
+           // Natural botanical green with subtle warm/sage variation
       let h = leafHue + (rand() - 0.5) * 0.05;
       let s = 0.55 + rand() * 0.16;
       let l = leafLightness + (rand() - 0.5) * 0.08;
@@ -504,7 +585,25 @@ function buildBotanicalForest(
       totalSeeders += seederMap.get(forest.nodes[id].m.infoHashHex.toLowerCase()) ?? 0;
     }
 
-    // Strength & growth driven directly by how many descendants/leaves the family has!
+       // §3.1 vitality aggregation across the family: swarm stats per member
+    let totalLeechers = 0;
+    let oldestScrapedAt = Number.POSITIVE_INFINITY;
+    let hasScrape = false;
+    for (const id of tree.ids) {
+      const stats = swarmStatsMap.get(forest.nodes[id].m.infoHashHex.toLowerCase());
+      if (!stats) continue;
+      totalLeechers += stats.leechers;
+      if (stats.scrapedAt != null && Number.isFinite(stats.scrapedAt)) {
+        hasScrape = true;
+        oldestScrapedAt = Math.min(oldestScrapedAt, stats.scrapedAt);
+      }
+    }
+    const treeBloom = bloomForSeeders(totalSeeders);
+    const treeAutumn = autumnForLeecherShare(totalLeechers, totalSeeders);
+    const treeScrapedAtValue = hasScrape ? oldestScrapedAt : -1;
+    const treeHasSeeders = totalSeeders > 0 ? 1 : 0;
+
+       // Strength & growth driven directly by how many descendants/leaves the family has!
     const seederBoost = Math.min(0.28, Math.log10(totalSeeders + 1) * 0.12);
     const treeScale =
       leafCount === 1
@@ -523,7 +622,7 @@ function buildBotanicalForest(
     const canopyRadius = trunkLength * (leafCount === 1 ? 0.48 : 0.95);
     const minClearance = leafCount === 1 ? 2.8 : canopyRadius * 1.38 + 2.4;
 
-    // Non-overlapping Fibonacci meadow clearing: ancient giant trees near center, saplings outward
+       // Non-overlapping Fibonacci meadow clearing: ancient giant trees near center, saplings outward
     let gx = 0;
     let gz = 0;
     if (treeIdx > 0) {
@@ -564,7 +663,7 @@ function buildBotanicalForest(
 
     const origin = new THREE.Vector3(gx, 0, gz);
     const treeRotation = rand() * Math.PI * 2;
-    // Healthy emerald/forest hues; strongly seeded trees lean richer emerald
+       // Healthy emerald/forest hues; strongly seeded trees lean richer emerald
     const leafHue = 0.26 + rand() * 0.1 + (totalSeeders > 0 ? 0.025 : 0);
     const leafLightness = 0.36 + rand() * 0.14;
 
@@ -595,7 +694,7 @@ function buildBotanicalForest(
       branchMatrices.push(mat4.clone());
       branchTreeIds.push(treeIdx);
 
-      // Attach lush painted botanical leaves across outer canopy boughs
+           // Attach lush painted botanical leaves across outer canopy boughs
       const leafStartLevel = leafCount >= 6 ? Math.max(1, maxLevels - 2) : Math.max(1, maxLevels - 1);
       if (level >= leafStartLevel) {
         if (level >= Math.max(1, maxLevels - 1)) terminalTips.push(end.clone());
@@ -644,7 +743,7 @@ function buildBotanicalForest(
             .applyAxisAngle(perp, bendAngle)
             .applyAxisAngle(direction, twistAngle)
             .normalize();
-          // Keep limbs gently aspiring upward so canopies never droop into the ground
+                   // Keep limbs gently aspiring upward so canopies never droop into the ground
           if (childDir.y < 0.12) {
             childDir.y = 0.18 + rand() * 0.25;
             childDir.normalize();
@@ -660,9 +759,19 @@ function buildBotanicalForest(
       }
     };
 
+    const leafAttrStart = leafMatrices.length;
     growBranch(origin, dir0, trunkLength, trunkRadius, 0);
 
-    // Place interactive lineage blossoms (archive nodes) onto real branch tips of this tree!
+    // Stamp this tree's vitality scalars onto every leaf it just grew
+    // (leaf arrays are pushed in lockstep inside growBranch → addFoliageLeaves).
+    for (let li = leafAttrStart; li < leafMatrices.length; li++) {
+      leafBloom.push(treeBloom);
+      leafAutumn.push(treeAutumn);
+      leafScrapedAt.push(treeScrapedAtValue);
+      leafHasSeeders.push(treeHasSeeders);
+    }
+
+       // Place interactive lineage blossoms (archive nodes) onto real branch tips of this tree!
     const rootLabel = tree.external || forest.nodes[tree.id].m.modelId;
     const rootId = tree.external ? -1 - treeIdx : tree.id;
     const rootRole: LineageRole | "external" = tree.external
@@ -682,7 +791,7 @@ function buildBotanicalForest(
       treeNodeIndices.push(idx);
     };
 
-    // Root blossom nestled right at the main trunk crown fork
+       // Root blossom nestled right at the main trunk crown fork
     const rootPos = trunkTopPos.clone().add(new THREE.Vector3(0, 0.25, 0));
     const rootBlossomR =
       leafCount === 1
@@ -737,11 +846,425 @@ function buildBotanicalForest(
     leafWobbleX,
     leafWobbleY,
     leafSwayPhase,
+    leafBloom,
+    leafAutumn,
+    leafScrapedAt,
+    leafHasSeeders,
     maxRadius,
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* §3.7 scene-audio source selection (pure, unit-testable)            */
+/* ------------------------------------------------------------------ */
+
+export interface ForestAudioVec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Minimal tree shape the audio source picker needs (PlacedTree is compatible). */
+export interface ForestAudioTreeLike {
+  origin: ForestAudioVec3;
+  /** aggregated seeder flow of the family tree (drone loudness input) */
+  totalSeeders: number;
+}
+
+export interface ForestAudioSource {
+  /** Focus-tree world position relative to the camera (drone HRTF panner input). */
+  sourcePosition: ForestAudioVec3;
+  /** Camera-to-focus-tree distance in world units (drone attenuation input). */
+  distance: number;
+  /** Focus-tree aggregated seeder count (drone loudness input). */
+  seeders: number;
+}
+
+/**
+ * §3.7 ("CatalogTree 同理用 PlacedTree.origin"): pick the audio source tree —
+ * the selected/focus tree when one exists, otherwise the tree nearest to the
+ * camera — and express it as a camera-relative source position plus the raw
+ * distance and health data consumed by attachSceneAudio().updateFrame().
+ * Returns null for an empty forest.
+ */
+export function computeForestAudioSource(
+  cameraPos: ForestAudioVec3,
+  trees: readonly ForestAudioTreeLike[],
+  selectedTreeIdx: number | null,
+): ForestAudioSource | null {
+  if (trees.length === 0) return null;
+  const selected = selectedTreeIdx !== null ? trees[selectedTreeIdx] : undefined;
+  let focus: ForestAudioTreeLike | undefined = selected;
+  if (!focus) {
+    let best = Infinity;
+    focus = trees[0];
+    for (const t of trees) {
+      const dx = t.origin.x - cameraPos.x;
+      const dy = t.origin.y - cameraPos.y;
+      const dz = t.origin.z - cameraPos.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < best) {
+        best = d2;
+        focus = t;
+      }
+    }
+  }
+  const dx = focus.origin.x - cameraPos.x;
+  const dy = focus.origin.y - cameraPos.y;
+  const dz = focus.origin.z - cameraPos.z;
+  return {
+    sourcePosition: { x: dx, y: dy, z: dz },
+    distance: Math.sqrt(dx * dx + dy * dy + dz * dz),
+    seeders: focus.totalSeeders,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* §3.4/§3.5/§3.11 scene-input derivation helpers (pure, unit-testable) */
+/* ------------------------------------------------------------------ */
+
+/**
+ * §3.5 race canopy list mapped from the placed forest trees — the exact
+ * {x, y, z, radius} shape flightRace.ts documents for PlacedTree
+ * ({x: origin.x, y: height, z: origin.z, radius: canopyRadius}).
+ */
+export function computeForestRaceCanopies(
+  trees: readonly {
+    origin: { x: number; y: number; z: number };
+    height: number;
+    canopyRadius: number;
+    rootLabel: string;
+  }[],
+): RaceCanopy[] {
+  return trees.map((t) => ({
+    id: t.rootLabel,
+    x: t.origin.x,
+    y: t.origin.y + t.height,
+    z: t.origin.z,
+    radius: Math.max(1, t.canopyRadius),
+  }));
+}
+
+/**
+ * §3.4 weather engine input derived from the catalog rows: per-model
+ * (infoHashHex, totalSize), the seeder index, the night flag, and Δ new
+ * kind-2003 models per hour (event.created_at is unix seconds).
+ */
+export function forestWeatherInput(
+  rows: readonly Row[],
+  nightMode: boolean,
+  nowMs: number,
+): WeatherEngineInput {
+  const models = rows.map((r) => ({
+    infoHashHex: r.m.infoHashHex,
+    totalSize: r.m.totalSize,
+  }));
+  const seedersByHash = new Map<string, number>();
+  const hourAgoMs = nowMs - 3_600_000;
+  let newPerHour = 0;
+  for (const r of rows) {
+    seedersByHash.set(r.m.infoHashHex.toLowerCase(), r.health.seeders);
+    const createdMs = Number.isFinite(r.m.event.created_at) ? r.m.event.created_at * 1000 : 0;
+    if (createdMs >= hourAgoMs) newPerHour += 1;
+  }
+  return { models, seedersByHash, nightMode, newModelsPerHour: newPerHour };
+}
+
+/** §3.11 recorder input (HealthRowInput[]) derived from the catalog rows. */
+export function forestHealthRows(
+  rows: readonly Row[],
+): { infoHash: string; seeders: number; leechers: number; size: number }[] {
+  return rows.map((r) => ({
+    infoHash: r.m.infoHashHex.toLowerCase(),
+    seeders: r.health.seeders,
+    leechers: r.health.leechers,
+    size: r.m.totalSize,
+  }));
+}
+
+/**
+ * §3.5 race thrust derived from held keys + the camera's horizontal axes.
+ * WASD/arrows map to the horizontal thrust (same semantics as the meadow
+ * sweep), Space ascends and Shift descends.
+ */
+export function deriveRaceInput(
+  keys: ReadonlySet<string>,
+  forward: { x: number; y: number; z: number },
+  right: { x: number; y: number; z: number },
+): RaceInput {
+  let fx = 0;
+  let fz = 0;
+  if (keys.has("w") || keys.has("arrowup")) fz += 1;
+  if (keys.has("s") || keys.has("arrowdown")) fz -= 1;
+  if (keys.has("d") || keys.has("arrowright")) fx += 1;
+  if (keys.has("a") || keys.has("arrowleft")) fx -= 1;
+  const thrust = {
+    x: forward.x * fz + right.x * fx,
+    y: 0,
+    z: forward.z * fz + right.z * fx,
+  };
+  const lift = keys.has(" ") ? 1 : keys.has("shift") ? -1 : 0;
+  return { thrust, lift };
+}
+
+/**
+ * §3.2 hybrid beacon point: midpoint of the two dragged trees, lifted above
+ * the canopies so the spawned hybrid is visible from the free-roam camera.
+ */
+export function hybridBeaconPoint(
+  a: { x: number; y: number; z: number },
+  b: { x: number; y: number; z: number },
+): { x: number; y: number; z: number } {
+  return { x: (a.x + b.x) / 2, y: Math.max(a.y, b.y) + 6, z: (a.z + b.z) / 2 };
+}
+
+/* ------------------------------------------------------------------ */
+/* §3.2 / §3.10 pure seams (unit-testable; regression guards) */
+/* ------------------------------------------------------------------ */
+
+/**
+ * §3.2 drag-to-breed pointerdown seam: starts a drag on the
+ * pressed tree WITHOUT overwriting an already-active drag source, so the
+ * second press selects the drop target instead of replacing the source.
+ * Returns the active drag source hash (or null when nothing to drag).
+ */
+export function beginForestDrag(
+  board: HybridBoard,
+  pressedHash: string | null,
+): string | null {
+  if (!pressedHash) return null;
+  const current = board.draggingHash();
+  if (current) return current; // keep the original drag source
+  return board.beginDrag(pressedHash) ? pressedHash.toLowerCase() : null;
+}
+
+/**
+ * §3.2 drag-to-breed pointerup seam: resolves the drop against
+ * the board state machine. Returns the hybrid spec when a cross-tree drop
+ * produced one; cancels (and returns null) when released on the source or
+ * off-target so a plain click still flies to the tree.
+ */
+export function finishForestDrag(
+  board: HybridBoard,
+  targetHash: string | null,
+): HybridTreeSpec | null {
+  const source = board.draggingHash();
+  if (!source) return null;
+  if (!targetHash || targetHash.toLowerCase() === source) {
+    board.cancelDrag();
+    return null;
+  }
+  board.dragOver(targetHash);
+  return board.endDrop();
+}
+
+/**
+ * §3.2 drag-to-breed pointer controller: owns the drag state
+ * machine across the REAL pointerdown/pointermove/pointerup handlers the
+ * scene registers on the canvas, so both acceptance paths work:
+ *  - press tree A → drag to tree B → release on B spawns a hybrid via
+ *    HybridBoard.dragOver/endDrop (the moved release resolves the drop
+ *    instead of being skipped by the click-vs-drag early return);
+ *  - tap A then tap B spawns a hybrid (a stationary tap on the drag
+ *    source keeps the selection alive so the next tap on another tree
+ *    drops onto it).
+ * A moved release on empty space or back on the source cancels the drag;
+ * a stationary tap on empty space cancels it too. Plain clicks (no drag
+ * active) fly the camera to the tapped tree exactly as before.
+ */
+export interface ForestPointerDeps {
+  /** live hybrid board (recreated when the model feed changes) */
+  board: () => HybridBoard;
+  /** tree infohash under the pointer, or null for empty space */
+  treeAt: (clientX: number, clientY: number) => string | null;
+  /** spawned hybrid beacon under the pointer, or null */
+  hybridAt: (clientX: number, clientY: number) => HybridTreeSpec | null;
+  /** plain click on a tree: fly the camera in */
+  flyToTree: (hash: string) => void;
+  /** a drop/tap produced a NEW hybrid: spawn its beacon + confirm SFX */
+  onHybrid: (spec: HybridTreeSpec) => void;
+  /** an existing hybrid beacon was clicked: open the parent panel */
+  onHybridClick: (spec: HybridTreeSpec) => void;
+  /** hover bookkeeping for the pointermove handler (cursor + tooltip) */
+  hoverAt?: (clientX: number, clientY: number) => void;
+  /**
+   * §3.2 fix: OrbitControls suppression for the breeding gesture.
+   * Called with `true` when a pointerdown starts/continues a forest drag
+   * (tree under the pointer) and `false` on pointerup/pointercancel, so
+   * the scene can disable OrbitControls while the drag is active —
+   * otherwise the camera orbits (~0.0065 rad/px) and tree B slides away
+   * from the release point, canceling endDrop.
+   */
+  onDragLockChange?: (locked: boolean) => void;
+}
+
+export interface ForestPointerHandlers {
+  onPointerDown: (e: { clientX: number; clientY: number }) => void;
+  onPointerMove: (e: { clientX: number; clientY: number }) => void;
+  onPointerUp: (e: { clientX: number; clientY: number }) => void;
+  /** an aborted gesture cancels the drag and releases the lock */
+  onPointerCancel: () => void;
+}
+
+/** Click-vs-drag slop in CSS pixels (matches the camera-orbit threshold). */
+export const FOREST_CLICK_SLOP_PX = 6;
+
+export function createForestPointerController(
+  deps: ForestPointerDeps,
+): ForestPointerHandlers {
+  let downX = 0;
+  let downY = 0;
+  // true only while THIS gesture holds the OrbitControls lock, so an
+  // empty-space press/release pair never emits a spurious unlock.
+  let gestureLocked = false;
+  const resolveUp = (e: { clientX: number; clientY: number }) => {
+      const board = deps.board();
+      const moved =
+        Math.hypot(e.clientX - downX, e.clientY - downY) > FOREST_CLICK_SLOP_PX;
+      const target = deps.treeAt(e.clientX, e.clientY);
+      if (!moved) {
+        // §3.2 fix: clicking a spawned hybrid beacon opens the parent
+        // panel with links to both real model pages (§3.2 acceptance 3).
+        const hybrid = deps.hybridAt(e.clientX, e.clientY);
+        if (hybrid) {
+          board.cancelDrag();
+          deps.onHybridClick(hybrid);
+          return;
+        }
+        const source = board.draggingHash();
+        if (source) {
+          if (target && target.toLowerCase() !== source) {
+            // tap-A-then-tap-B: the stationary release on another tree
+            // drops onto it through dragOver()/endDrop() (path B).
+            const spec = finishForestDrag(board, target);
+            if (spec) deps.onHybrid(spec);
+            return;
+          }
+          if (!target) {
+            // stationary tap on empty space cancels the pending selection
+            board.cancelDrag();
+            return;
+          }
+          // Stationary tap on the drag source: keep the selection alive so
+          // the NEXT tap on another tree breeds; still fly to the tree.
+          deps.flyToTree(source);
+          return;
+        }
+        // Plain click (no drag active): fly in; empty space is a no-op.
+        if (target) deps.flyToTree(target);
+        return;
+      }
+      // Moved release: resolve the drop where the pointer lifted — on
+      // another tree it breeds, on the source or empty space it cancels
+      // (path A: the drop is no longer skipped by the early return).
+      const spec = finishForestDrag(board, target);
+      if (spec) deps.onHybrid(spec);
+  };
+  return {
+    onPointerDown(e) {
+      downX = e.clientX;
+      downY = e.clientY;
+      // §3.2 fix: begin the board drag on the pressed tree; while a
+      // drag is active the source is kept so a second press selects the
+      // drop target instead of overwriting the drag source.
+      const source = beginForestDrag(deps.board(), deps.treeAt(e.clientX, e.clientY));
+      // §3.2 fix: suppress OrbitControls for the whole breeding
+      // gesture — a pointerdown on a tree can drag, and orbiting the
+      // camera mid-drag moves the drop target away from the release.
+      if (source && !gestureLocked) {
+        gestureLocked = true;
+        deps.onDragLockChange?.(true);
+      }
+    },
+    onPointerMove(e) {
+      deps.hoverAt?.(e.clientX, e.clientY);
+    },
+    onPointerUp(e) {
+      try {
+        resolveUp(e);
+      } finally {
+        // leaving the drag state → restore OrbitControls.
+        if (gestureLocked) {
+          gestureLocked = false;
+          deps.onDragLockChange?.(false);
+        }
+      }
+    },
+    onPointerCancel() {
+      // an aborted gesture (touch takeover, lost pointer) cancels
+      // the pending drag and releases the OrbitControls lock.
+      deps.board().cancelDrag();
+      if (gestureLocked) {
+        gestureLocked = false;
+        deps.onDragLockChange?.(false);
+      }
+    },
+  };
+}
+
+/**
+ * §3.2 root-bridge Bezier polyline: `segments + 1` samples along
+ * rootBridgePoint (the curve sags below both trees — intertwining roots).
+ */
+export function bridgeCurvePoints(a: Vec3, b: Vec3, segments = 12): Vec3[] {
+  const pts: Vec3[] = [];
+  const n = Math.max(1, Math.floor(segments));
+  for (let i = 0; i <= n; i++) pts.push(rootBridgePoint(a, b, i / n));
+  return pts;
+}
+
+/** Deterministic per-particle pollen slots (zero per-frame allocation). */
+export interface PollenSlot {
+  flowIdx: number;
+  /** start phase along the flow arc, in [0, 1) */
+  t: number;
+  /** globally unique particle index (drives the wobble phase) */
+  index: number;
+}
+
+/** §3.2 pollen particle slot layout for the scene's instanced Points buffer. */
+export function pollenParticleSlots(graph: SocialGraph): PollenSlot[] {
+  const slots: PollenSlot[] = [];
+  let index = 0;
+  graph.pollen.forEach((flow, flowIdx) => {
+    const n = Math.max(0, flow.particleCount);
+    for (let i = 0; i < n; i++) {
+      slots.push({ flowIdx, t: (i + 0.5) / n, index: index++ });
+    }
+  });
+  return slots;
+}
+
+/** §3.10 acceptance 3: non-contributed nodes dim toward 0.15. */
+export const MINE_VIEW_DIM_FACTOR = 0.15;
+
+/**
+ * §3.10 mine-view dimming seam: scales an RGB hex toward
+ * MINE_VIEW_DIM_FACTOR for trees the viewer never contributed to while the
+ * "我的森林" view is active. Mine trees / inactive view are untouched.
+ */
+export function mineViewDimmed(hex: number, isMine: boolean, active: boolean): number {
+  if (!active || isMine) return hex;
+  const f = MINE_VIEW_DIM_FACTOR;
+  const r = Math.min(255, Math.round(((hex >> 16) & 0xff) * f));
+  const g = Math.min(255, Math.round(((hex >> 8) & 0xff) * f));
+  const b = Math.min(255, Math.round((hex & 0xff) * f));
+  return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * §3.11 replay bucket tint map consumed by applySnapshotToNodes:
+ * mirrors the swarm health buckets (history.ts bucketForSeeders).
+ */
+export const REPLAY_BUCKET_HEX: Record<HistoryBucket, number> = {
+  immortal: 0x34d399,
+  vulnerable: 0x38bdf8,
+  endangered: 0xf43f5e,
+  webseed: 0x94a3b8,
+};
+
 export default function CatalogTree({ rows }: { rows: Row[] }) {
+  useLocale(); // re-render HUD overlays on locale switch
   const [params] = useSearchParams();
   const [webglOk] = useState(detectWebGL);
   const { resolved: siteTheme } = useTheme();
@@ -753,7 +1276,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         ? "night"
         : null,
   );
-  // Reset local override if the user switches the global site/OS theme
+   // Reset local override if the user switches the global site/OS theme
   const prevSiteThemeRef = useRef(siteTheme);
   useEffect(() => {
     if (prevSiteThemeRef.current !== siteTheme) {
@@ -801,14 +1324,27 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     return map;
   }, [rows]);
 
+   // §3.1 swarm stats per model (seeders/leechers/scrape age) for vitality shading
+  const swarmStatsMap = useMemo(() => {
+    const map = new Map<string, ForestSwarmStats>();
+    for (const r of rows) {
+      map.set(r.m.infoHashHex.toLowerCase(), {
+        seeders: r.health.seeders,
+        leechers: r.health.leechers,
+        scrapedAt: r.health.scrapedAt,
+      });
+    }
+    return map;
+  }, [rows]);
+
   const multiNodeCount = useMemo(
     () => forest.trees.filter((t) => t.ids.length > 1 || Boolean(t.external)).length,
     [forest],
   );
 
   const data = useMemo(
-    () => buildBotanicalForest(forest, seederMap, familiesOnly),
-    [forest, seederMap, familiesOnly],
+    () => buildBotanicalForest(forest, seederMap, swarmStatsMap, familiesOnly),
+    [forest, seederMap, swarmStatsMap, familiesOnly],
   );
 
   const term = query.trim().toLowerCase();
@@ -829,6 +1365,21 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         pt.tree.ids.some((id) => matchedForestIds?.has(id)),
     );
   }, [data.trees, term, matchedForestIds]);
+
+  // Model directory entries for the viewport-bounded catalog panel
+  // (virtualized list + search + family groups + top-N paging). data.trees is
+  // already sorted by leaf count descending, so the first N are the "top-N".
+  const directoryEntries = useMemo<CatalogDirectoryEntry[]>(
+    () =>
+      data.trees.map((pt) => ({
+        key: String(pt.treeIdx),
+        modelId: pt.tree.external || forest.nodes[pt.tree.id].m.modelId,
+        label: shortModelName(pt.rootLabel, 34),
+        role: pt.tree.external ? "external" : "base",
+        leafCount: pt.leafCount,
+      })),
+    [data.trees, forest.nodes],
+  );
 
   const selectedPlacedNode = useMemo(() => {
     if (!selectedHash) return null;
@@ -863,9 +1414,92 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
   matchedTreeIdxSetRef.current = term
     ? new Set(matchedTrees.map((t) => t.treeIdx))
     : null;
+  // §3.7 scene-audio handle (attached in the scene effect; null when unmounted)
+  const sceneAudioRef = useRef<SceneAudioHandle | null>(null);
+
+  // §3.6/§3.12 forest skin: resolved per lighting scheme; the HUD picker
+  // persists the choice under openweights:sceneSkin and the scene effect
+  // hot-swaps fog/sky/ground/palette/bloom on change (no scene rebuild).
+  const skinId = useSyncExternalStore(
+    subscribeSkinChanges,
+    () => effectiveSkinId("forest", daylight),
+    () => effectiveSkinId("forest", daylight),
+  );
+  const forestSkin = useMemo(() => resolveSkin(skinId, "forest") as ForestSkinDef, [skinId]);
+
+  // §3.3/§3.10 viewer identity + contributions (read-only; no relay writes)
+  const viewer = useViewer();
+  const { contributions } = useViewerContributions();
+  const forestModels = useMemo(() => rows.map((r) => r.m), [rows]);
+
+  // §3.5 treasure/gardener quest HUD controller (chests computed once per feed)
+  const questHud = useMemo(() => createQuestHudFor(forestModels), [forestModels]);
+  const seedersOf = useCallback(
+    (m: ParsedModelEvent) => seederMap.get(m.infoHashHex.toLowerCase()) ?? 0,
+    [seederMap],
+  );
+  const endangeredModels = useMemo(
+    () => forestModels.filter((m) => isEndangered(seedersOf(m))),
+    [forestModels, seedersOf],
+  );
+ // §3.5 race canopies from the placed forest trees (RaceHud start payload)
+  const raceCanopies = useMemo(() => computeForestRaceCanopies(data.trees), [data.trees]);
+
+ // §3.11 history snapshots + recorder (IndexedDB openweights:snapshots)
+  const [snapshots, setSnapshots] = useState<HistorySnapshot[]>([]);
+  const historyRecorderRef = useRef<HistoryRecorder | null>(null);
+  const replayApplyRef = useRef<((snapshot: HistorySnapshot) => void) | null>(null);
+
+ // §3.13 coop client + §3.5 race controller. the
+ // coop client is created inside an effect (useCoopClient) instead of the
+ // render body, so StrictMode's double render can no longer leak a session;
+ // the scene loop and HUD still reach it via coopRef/coop (non-null after mount).
+  const coop = useCoopClient({});
+  const coopRef = useRef<CoopClient | null>(coop);
+  coopRef.current = coop;
+  const raceRef = useRef<FlightRaceController | null>(null);
+  if (!raceRef.current) raceRef.current = createFlightRace({});
+  const raceInputRef = useRef<RaceInput>({ thrust: { x: 0, y: 0, z: 0 }, lift: 0 });
+ // OrbitControls handoff: race owns the camera only while active; the frame
+ // after it goes inactive (in-loop landing OR external HUD stop) the controls
+ // are handed back, so they can never stay disabled after 退出竞速.
+  const raceHandoffRef = useRef<RaceControlsHandoff>({ owned: false });
+
+ // Scene FX build counter: bumped whenever the WebGL scene effect rebuilds
+ // the FX handles (rescueFx/identityFx), so FX-side observers re-attach to
+ // the fresh instances instead of a disposed one.
+  const [forestFxBuild, setForestFxBuild] = useState(0);
+
+ // §3.3 验收 3 — checked zap badges (kind-9735 receipts) feeding the
+ // gold-coin FX on zapped trees.
+  const zapBadges = useZapBadges(forestModels);
+
+ // §3.2 hybrid board + scene FX handles (created inside the scene effect)
+  const hybridBoardRef = useRef<HybridBoard | null>(null);
+  if (!hybridBoardRef.current) hybridBoardRef.current = createHybridBoard({ models: [] });
+  const rescueFxRef = useRef<RescueFx | null>(null);
+  const identityFxRef = useRef<IdentityFx | null>(null);
+  const weatherInputRef = useRef<WeatherEngineInput | null>(null);
+  const viewerPubkeyRef = useRef<string | null>(null);
+  viewerPubkeyRef.current = viewer.loggedIn ? viewer.viewerPubkey : null;
+  const mineRef = useRef<ReadonlySet<string>>(new Set());
+  mineRef.current = contributions.mine;
+
+ // §3.10 "我的森林" mine-view state : IdentityHud toggles it and
+ // the scene dims non-contributed trees toward 0.15 via mineDimRef.
+  const mineViewRef = useRef(false);
+  const mineDimRef = useRef<((active: boolean) => void) | null>(null);
+ // hash → world position of placed nodes (mine-view centroid fly-to)
+  const nodePosByHashRef = useRef<Map<string, THREE.Vector3>>(new Map());
+ // §3.12 skin hot-swap applier : skin changes recolor the live
+ // scene in place — the WebGL effect must NOT rebuild on skin change.
+  const forestSkinApplyRef = useRef<((skin: ForestSkinDef) => void) | null>(null);
+ // §3.2 hybrid popup (click a hybrid beacon → parent panel with real links)
+  const [hybridPopup, setHybridPopup] = useState<HybridTreeSpec | null>(null);
 
   const flyToTree = useCallback(
     (pt: PlacedTree, focusNode?: PlacedNode) => {
+      sceneAudioRef.current?.playInteraction("confirm");
       const targetPos = focusNode
         ? focusNode.pos.clone()
         : new THREE.Vector3(pt.origin.x, pt.height * 0.52, pt.origin.z);
@@ -897,9 +1531,97 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     setSelectedHash(null);
     flyTargetRef.current = DEFAULT_CAM_TARGET.clone();
     flyCamPosRef.current = DEFAULT_CAM_POS.clone();
+    sceneAudioRef.current?.playInteraction("dismiss");
   }, []);
 
-  // Autopilot Cinematic Tour across top ancient trees
+  // §3.8 Forest⇄Galaxy deep link: /discover/3d?focus=<infohash> flies to the
+  // matching tree and highlights it once the forest data is ready.
+  const focusHash = useMemo(() => parseFocusHash(params.get("focus")), [params]);
+  const focusAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusHash || data.trees.length === 0) return;
+    if (focusAppliedRef.current === focusHash) return;
+    const target = data.nodes.find(
+      (pn) =>
+        pn.id >= 0 &&
+        forest.nodes[pn.id].m.infoHashHex.toLowerCase() === focusHash,
+    );
+    if (!target) return;
+    const pt = data.trees[target.treeIdx];
+    if (!pt) return;
+    focusAppliedRef.current = focusHash;
+    setTourActive(false);
+    flyToTree(pt, target);
+  }, [focusHash, data, forest.nodes, flyToTree]);
+
+  // §3.4 weather engine input refresh (recompute cadence per feed change)
+  useEffect(() => {
+    weatherInputRef.current = forestWeatherInput(rows, !daylight, Date.now());
+  }, [rows, daylight]);
+
+  // §3.11 capture health rows into the snapshot store whenever they refresh
+  useEffect(() => {
+    if (!historyRecorderRef.current) {
+      historyRecorderRef.current = createHistoryRecorder({ store: createSnapshotStore() });
+    }
+    void historyRecorderRef.current.onDataUpdate(forestHealthRows(rows)).then((snap) => {
+      if (snap) setSnapshots((prev) => [...prev, snap]);
+    });
+  }, [rows]);
+
+  // §3.11 periodic 15-minute branch tick (timer fires the quiet-feed capture)
+  useEffect(() => {
+    const id = window.setInterval(() => void historyRecorderRef.current?.tick(), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // §3.11 refresh restore: merge persisted snapshots into the timeline
+  useEffect(() => {
+    void createSnapshotStore()
+      .loadAll()
+      .then((snaps) => {
+        if (snaps.length === 0) return;
+        setSnapshots((prev) => {
+          const seen = new Set(prev.map((s) => s.t));
+          return [...prev, ...snaps.filter((s) => !seen.has(s.t))].sort((a, b) => a.t - b.t);
+        });
+      })
+      .catch(() => {
+        /* IndexedDB unavailable — memory store fallback keeps replay inert */
+      });
+  }, []);
+
+  // §3.9 rescue observation: mark endangered trees + one-shot recovery FX
+  useEffect(() => {
+    const fx = rescueFxRef.current;
+    if (!fx) return;
+    for (const r of rows) {
+      const hash = r.m.infoHashHex.toLowerCase();
+      const seeders = r.health.seeders;
+      if (isEndangered(seeders)) fx.markEndangered(hash);
+      const celebration = questHud.observeHealth(hash, seeders);
+      if (celebration) fx.markRecovered(hash, celebration.at);
+    }
+  }, [rows, questHud, forestFxBuild]);
+
+ // §3.3 验收 3 — push checked zap badges into the scene FX (orbiting gold
+ // coins over zapped trees); re-applied after every FX rebuild.
+  useEffect(() => {
+    identityFxRef.current?.setZapCoins(zapBadges);
+  }, [zapBadges, forestFxBuild]);
+
+ // §3.2 hybrid board follows the rendered model set
+  useEffect(() => {
+    hybridBoardRef.current = createHybridBoard({ models: forestModels });
+  }, [forestModels]);
+
+ // §3.3/§3.10 identity FX follows the viewer + contribution index
+  useEffect(() => {
+    identityFxRef.current?.setViewer(viewerPubkeyRef.current);
+    identityFxRef.current?.setMine(mineRef.current);
+  }, [viewerPubkeyRef.current, mineRef.current]);
+
+ // Autopilot Cinematic Tour across top ancient trees
   useEffect(() => {
     if (!tourActive || data.trees.length === 0) return;
     const pool = data.trees.slice(0, Math.min(20, data.trees.length));
@@ -935,6 +1657,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       } else if (e.key === "Escape") {
         setTourActive(false);
         setSelectedHash(null);
+        sceneAudioRef.current?.playInteraction("dismiss");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -945,6 +1668,12 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
   useEffect(() => {
     if (!webglOk || !containerRef.current || data.trees.length === 0) return;
     const container = containerRef.current;
+    // §3.7 scene audio: distance × health-driven drone/ambience (silent by
+    // default; all calls are engine no-ops until the user opts in via the
+    // HUD toggle). The engine is a singleton, so remounts never stack voices.
+    const sceneAudio = attachSceneAudio();
+    sceneAudioRef.current = sceneAudio;
+    const forestTotalSeeders = data.trees.reduce((acc, t) => acc + t.totalSeeders, 0);
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 320);
     const disposables: { dispose: () => void }[] = [];
@@ -955,7 +1684,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       daylight ? 0.0042 : 0.0068,
     );
 
-    // Sky dome gradient (Sunlit clear sky vs deep Pandora indigo night)
+       // Sky dome gradient (Sunlit clear sky vs deep Pandora indigo night)
     const skyGeo = new THREE.SphereGeometry(520, 32, 16);
     const skyMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -1006,14 +1735,14 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Selective UnrealBloomPass ONLY in Pandora Night Mode so glowing nodes & woodsprites radiate
+       // Selective UnrealBloomPass ONLY in Pandora Night Mode so glowing nodes & woodsprites radiate
     let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
     if (!daylight) {
       composer = new EffectComposer(renderer);
       composer.addPass(new RenderPass(scene, camera));
-      composer.addPass(
-        new UnrealBloomPass(new THREE.Vector2(width, height), 0.72, 0.65, 0.56),
-      );
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.72, 0.65, 0.56);
+      composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
     }
 
@@ -1038,7 +1767,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     };
     controls.addEventListener("start", onControlStart);
 
-    // Lighting — Sunlit golden daylight OR cool moonlit twilight
+       // Lighting — Sunlit golden daylight OR cool moonlit twilight
     const sunDir = new THREE.Vector3(0.5, 1.0, 0.3).normalize();
     scene.add(new THREE.AmbientLight(daylight ? 0xffffff : 0x528090, daylight ? 0.85 : 0.7));
     scene.add(
@@ -1067,7 +1796,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     sun.shadow.normalBias = 0.025;
     scene.add(sun);
 
-    // Meadow ground
+       // Meadow ground
     const groundRadius = Math.max(240, data.maxRadius * 1.9);
     const groundGeo = new THREE.CircleGeometry(groundRadius, 72);
     const groundMat = new THREE.MeshStandardMaterial({
@@ -1128,7 +1857,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           float rootHeight = mix(0.32, 0.68, treeRand2);
           float rootBumps = floor(mix(2.0, 6.0, treeRand3));
 
-          // Organic flaring surface roots where trunk meets meadow
+                   // Organic flaring surface roots where trunk meets meadow
           if (worldPos.y < rootHeight) {
             float rootFactor = clamp(1.0 - (worldPos.y / rootHeight), 0.0, 1.0);
             rootFactor = rootFactor * rootFactor;
@@ -1204,7 +1933,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     scene.add(barkMesh);
     disposables.push(barkGeo, barkMat);
 
-    // 2. BOTANICAL LEAVES INSTANCED MESH (GPU wind sway + subsurface scattering + LOD culling)
+       // 2. BOTANICAL LEAVES INSTANCED MESH (GPU wind sway + subsurface scattering + LOD culling)
     const leafGeo = new THREE.PlaneGeometry(1, 1);
     leafGeo.setAttribute(
       "instanceColorAttr",
@@ -1226,6 +1955,23 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       "instanceSwayPhase",
       new THREE.InstancedBufferAttribute(new Float32Array(data.leafSwayPhase), 1),
     );
+       // §3.1 vitality attributes (parallel arrays, zero extra draw calls)
+    leafGeo.setAttribute(
+      "aBloom",
+      new THREE.InstancedBufferAttribute(new Float32Array(data.leafBloom), 1),
+    );
+    leafGeo.setAttribute(
+      "aAutumn",
+      new THREE.InstancedBufferAttribute(new Float32Array(data.leafAutumn), 1),
+    );
+    leafGeo.setAttribute(
+      "aScrapedAt",
+      new THREE.InstancedBufferAttribute(new Float32Array(data.leafScrapedAt), 1),
+    );
+    leafGeo.setAttribute(
+      "aHasSeeders",
+      new THREE.InstancedBufferAttribute(new Float32Array(data.leafHasSeeders), 1),
+    );
 
     const leafMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -1243,6 +1989,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         fogDensity: { value: daylight ? 0.0042 : 0.0068 },
         nightGlow: { value: daylight ? 0.0 : 1.0 },
         time: { value: 0.0 },
+               /** wall-clock unix seconds — drives live wither aging (§3.1) */
+        uNow: { value: Date.now() / 1000 },
+        witherSpan: { value: WITHER_AGING_SECONDS },
         maxLeafDistance: { value: LOD_MAX_DISTANCE },
         leafFadeStart: { value: LOD_FADE_START },
       },
@@ -1252,7 +2001,13 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         attribute float instanceWobbleX;
         attribute float instanceWobbleY;
         attribute float instanceSwayPhase;
+        attribute float aBloom;
+        attribute float aAutumn;
+        attribute float aScrapedAt;
+        attribute float aHasSeeders;
         uniform float time;
+        uniform float uNow;
+        uniform float witherSpan;
         uniform float maxLeafDistance;
         uniform float leafFadeStart;
 
@@ -1262,13 +2017,17 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         varying vec3 vNormal;
         varying float vRandom;
         varying float vFogDepth;
+        varying float vBloom;
+        varying float vAutumn;
+        varying float vWither;
+        varying float vFall;
 
         void main() {
           vec3 instancePos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
           float dist = length(cameraPosition - instancePos);
           vFogDepth = dist;
 
-          // Zero-cost GPU LOD culling beyond maxLeafDistance
+                   // Zero-cost GPU LOD culling beyond maxLeafDistance
           if (dist > maxLeafDistance) {
             gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
             return;
@@ -1280,6 +2039,22 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           vUv = uv;
           vColor = instanceColorAttr;
           vRandom = instanceRandom;
+          vBloom = aBloom;
+          vAutumn = aAutumn;
+
+          // §3.1 withering: zero-seeding trees age out over witherSpan seconds
+          float wither = 0.0;
+          if (aHasSeeders < 0.5 && aScrapedAt >= 0.0) {
+            wither = clamp((uNow - aScrapedAt) / witherSpan, 0.0, 1.0);
+          }
+          vWither = wither;
+
+          // Falling-leaf progress for withered canopies (per-leaf random gate)
+          float fall = 0.0;
+          if (wither > 0.0 && instanceRandom < wither) {
+            fall = fract(uNow * 0.22 + instanceRandom * 13.7);
+          }
+          vFall = fall;
 
           vec3 pos = position * lodScale;
           float edgeDist = max(abs(pos.x), abs(pos.y)) * 2.0;
@@ -1288,15 +2063,32 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           pos.x += pos.y * 0.08 * instanceWobbleX;
           pos *= 0.94 + instanceRandom * 0.12;
 
-          // GPU breeze sway for nearby canopies
+          // §3.1 breathing: canopy scale pulsation, amplitude & rate = f(health)
+          float breath = sin(time * (0.6 + aBloom * 1.2) + instanceSwayPhase * 0.5)
+                       * (0.012 + aBloom * 0.05);
+          pos *= 1.0 + breath;
+
+          // GPU breeze sway for nearby canopies (health-modulated)
           if (dist < ${LOD_SWAY_DISTANCE.toFixed(1)}) {
             float swayFactor = clamp(1.0 - (dist - ${LOD_SWAY_FADE_START.toFixed(1)}) / ${(LOD_SWAY_DISTANCE - LOD_SWAY_FADE_START).toFixed(1)}, 0.0, 1.0);
+            float swayAmp = 0.55 + aBloom * 0.7;
             float s = sin(time * 1.35 + instanceSwayPhase);
-            pos.x += s * 0.085 * swayFactor;
-            pos.z += s * 0.055 * swayFactor;
+            pos.x += s * 0.085 * swayFactor * swayAmp;
+            pos.z += s * 0.055 * swayFactor * swayAmp;
           }
 
+          // Withered leaves shrink as they drift down
+          pos *= 1.0 - fall * 0.45;
+
           vec4 worldPos = instanceMatrix * vec4(pos, 1.0);
+
+          // Leaf-fall drift in world space once detached
+          if (fall > 0.0) {
+            worldPos.y -= fall * fall * 9.0;
+            worldPos.x += sin(uNow * 1.7 + instanceRandom * 21.0) * fall * 1.2;
+            worldPos.z += cos(uNow * 1.3 + instanceRandom * 17.0) * fall * 0.9;
+          }
+
           vWorldPosition = worldPos.xyz;
           vNormal = normalize((instanceMatrix * vec4(normal, 0.0)).xyz);
           gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -1318,6 +2110,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         varying vec3 vNormal;
         varying float vRandom;
         varying float vFogDepth;
+        varying float vBloom;
+        varying float vAutumn;
+        varying float vWither;
 
         void main() {
           vec4 texColor = texture2D(leafTexture, vUv);
@@ -1338,7 +2133,18 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           float ao = exp(-vWorldPosition.y * 0.09);
           baseColor *= 0.84 + 0.16 * ao;
 
-          vec3 fresnelTint = mix(vec3(0.7, 0.85, 0.65), vec3(0.28, 0.92, 1.05) * 2.2, nightGlow);
+                   // §3.1 autumn (yellow → orange → brown) by leecher share + withering
+          vec3 autumnCol = mix(
+            vec3(0.83, 0.62, 0.16), // yellow
+            vec3(0.36, 0.22, 0.10), // dead brown
+            vWither
+          );
+          float autumnMix = clamp(vAutumn + vWither * 0.85, 0.0, 1.0);
+          baseColor = mix(baseColor, autumnCol * texColor.rgb * 2.6 * (0.9 + vRandom * 0.16), autumnMix);
+
+                   // §3.1 bioluminescence: night glow scales monotonically with health
+          float glowScale = 0.5 + vBloom * 1.6;
+          vec3 fresnelTint = mix(vec3(0.7, 0.85, 0.65), vec3(0.28, 0.92, 1.05) * 2.2 * glowScale, nightGlow);
           vec3 litColor = baseColor * (ambientLight + sunColor * (diffuse + sss)) + fresnel * fresnelTint;
           float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
           gl_FragColor = vec4(mix(litColor, fogColor, clamp(fogFactor, 0.0, 1.0)), 1.0);
@@ -1367,7 +2173,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     disposables.push(leafGeo, leafMat, leafDepthMat);
 
     // 3. INTERACTIVE LINEAGE BLOSSOMS (Daylight crystals -> Pandora glowing Avatar spirit lights at night!)
-    const activeRolePalette = daylight ? ROLE_COLOR : PANDORA_COLOR;
+    // §3.6/§3.12 role tint from the resolved forest skin palette
+    // (mutable: the §3.12 hot-swap applier reassigns it on skin change)
+    let activeRolePalette = forestSkin.rolePalette;
     const blossomGeo = new THREE.IcosahedronGeometry(1, 1);
     const blossomMat = daylight
       ? new THREE.MeshStandardMaterial({
@@ -1401,6 +2209,88 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
     scene.add(blossomMesh);
     disposables.push(blossomGeo, blossomMat);
+
+    // §3.6/§3.12 apply the resolved forest skin: sky gradient, exponential
+    // fog, ground tint and (dark) bloom parameters.
+    skyMat.uniforms.topColor.value.setHex(forestSkin.sky.top);
+    skyMat.uniforms.bottomColor.value.setHex(forestSkin.sky.bottom);
+    groundMat.color.setHex(forestSkin.ground);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(forestSkin.fog.color);
+      scene.fog.density = forestSkin.fog.density;
+    }
+    barkMat.uniforms.fogColor.value.setHex(forestSkin.fog.color);
+    barkMat.uniforms.fogDensity.value = forestSkin.fog.density;
+    leafMat.uniforms.fogColor.value.setHex(forestSkin.fog.color);
+    leafMat.uniforms.fogDensity.value = forestSkin.fog.density;
+    if (bloomPass) {
+      bloomPass.strength = forestSkin.bloom.strength;
+      bloomPass.radius = forestSkin.bloom.radius;
+      bloomPass.threshold = forestSkin.bloom.threshold;
+    }
+
+    // §3.10 fix + §3.12 fix shared node-color recomputation:
+    // used by the animate search-highlight pass, the mine-view toggle and
+    // the skin hot-swap applier so all three stay consistent.
+    const whiteTmp = new THREE.Color(0xffffff);
+    const isMineDimmed = (pn: PlacedNode): boolean => {
+      if (!mineViewRef.current) return false;
+      const hash = pn.id >= 0 ? forest.nodes[pn.id].m.infoHashHex.toLowerCase() : "";
+      return hash === "" || !mineRef.current.has(hash);
+    };
+    const refreshNodeColors = (matchSet: Set<number> | null, selT: number | null) => {
+      const haloColAttr = haloGeo?.getAttribute("aColor") as THREE.BufferAttribute | undefined;
+      data.nodes.forEach((pn, idx) => {
+        const isMatch = matchSet !== null && matchSet.has(pn.treeIdx);
+        const isSelected = selT !== null && selT === pn.treeIdx;
+               // §3.10 acceptance 3: non-contributed trees dim toward 0.15
+        const dim = isMineDimmed(pn) ? MINE_VIEW_DIM_FACTOR : 1;
+        colorTmp.setHex(activeRolePalette[pn.role]);
+        if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.18);
+        else if (isSelected || isMatch) colorTmp.lerp(whiteTmp, 0.25);
+        if (!daylight && (matchSet === null || isMatch)) colorTmp.multiplyScalar(1.45);
+        colorTmp.multiplyScalar(dim);
+        blossomMesh.setColorAt(idx, colorTmp);
+
+        if (haloColAttr) {
+          colorTmp.setHex(PANDORA_COLOR[pn.role]);
+          if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.12);
+          else if (isSelected || isMatch) colorTmp.lerp(whiteTmp, 0.3);
+          colorTmp.multiplyScalar(dim);
+          haloColAttr.setXYZ(idx, colorTmp.r, colorTmp.g, colorTmp.b);
+        }
+      });
+      if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
+      if (haloColAttr) haloColAttr.needsUpdate = true;
+    };
+
+    // §3.12 fix: skin hot-swap applier — recolor materials/uniforms
+    // and instance colors in place. NO scene teardown, no renderer.dispose /
+    // forceContextLoss, no WebGL effect rebuild on skin change.
+    const applyForestSkin = (skin: ForestSkinDef) => {
+      activeRolePalette = skin.rolePalette;
+      skyMat.uniforms.topColor.value.setHex(skin.sky.top);
+      skyMat.uniforms.bottomColor.value.setHex(skin.sky.bottom);
+      groundMat.color.setHex(skin.ground);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.setHex(skin.fog.color);
+        scene.fog.density = skin.fog.density;
+      }
+      barkMat.uniforms.fogColor.value.setHex(skin.fog.color);
+      barkMat.uniforms.fogDensity.value = skin.fog.density;
+      leafMat.uniforms.fogColor.value.setHex(skin.fog.color);
+      leafMat.uniforms.fogDensity.value = skin.fog.density;
+      if (bloomPass) {
+        bloomPass.strength = skin.bloom.strength;
+        bloomPass.radius = skin.bloom.radius;
+        bloomPass.threshold = skin.bloom.threshold;
+      }
+      refreshNodeColors(matchedTreeIdxSetRef.current, selectedTreeIdxRef.current);
+    };
+    forestSkinApplyRef.current = applyForestSkin;
+    // §3.10 fix: mine-view toggle recolors non-contributed trees
+    mineDimRef.current = () =>
+      refreshNodeColors(matchedTreeIdxSetRef.current, selectedTreeIdxRef.current);
 
     // 3b. PANDORA NIGHT BIOLUMINESCENCE (glowing node halos, hanging Tree-of-Souls tendrils,
     //     starry sky, glowing root mycelium puddles, and drifting Atokirina' woodsprites!)
@@ -1476,7 +2366,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       scene.add(new THREE.Points(haloGeo, haloMat));
       disposables.push(haloGeo, haloMat);
 
-      // Hanging glowing willow tendrils draping from multi-leaf Pandora trees
+           // Hanging glowing willow tendrils draping from multi-leaf Pandora trees
       const tendrilPositions: number[] = [];
       const tendrilColors: number[] = [];
       const tendrilAlphas: number[] = [];
@@ -1495,7 +2385,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
             const drop = Math.min(pn.pos.y - 0.35, 1.85 + tRand() * 2.1);
             if (drop < 0.45) continue;
             const ph = tRand() * Math.PI * 2;
-            // Top anchor (bright) -> Bottom tip (soft fade)
+                       // Top anchor (bright) -> Bottom tip (soft fade)
             tendrilPositions.push(pn.pos.x + ox, pn.pos.y, pn.pos.z + oz);
             tendrilPositions.push(pn.pos.x + ox * 1.4, pn.pos.y - drop, pn.pos.z + oz * 1.4);
             tendrilColors.push(colorTmp.r, colorTmp.g, colorTmp.b, colorTmp.r, colorTmp.g, colorTmp.b);
@@ -1545,7 +2435,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         disposables.push(tendrilGeo, tendrilMat);
       }
 
-      // Bioluminescent root mycelium puddles glowing under multi-leaf trees
+           // Bioluminescent root mycelium puddles glowing under multi-leaf trees
       const bigTrees = data.trees.filter((t) => t.leafCount >= 2);
       if (bigTrees.length > 0) {
         const puddleGeo = new THREE.CircleGeometry(1, 24);
@@ -1587,7 +2477,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         disposables.push(puddleGeo, puddleMat);
       }
 
-      // Starry Pandora sky dome
+           // Starry Pandora sky dome
       const starRand = mulberry32(314159);
       const starCount = 750;
       const starPos = new Float32Array(starCount * 3);
@@ -1611,7 +2501,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       scene.add(new THREE.Points(starGeo, starMat));
       disposables.push(starGeo, starMat);
 
-      // 360 Drifting Pandora Woodsprites (Atokirina' glowing spirit seeds)
+           // 360 Drifting Pandora Woodsprites (Atokirina' glowing spirit seeds)
       const wsRand = mulberry32(271828);
       const wsCount = 360;
       const wsPos = new Float32Array(wsCount * 3);
@@ -1684,7 +2574,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       disposables.push(wsGeo, spriteMat);
     }
 
-    // 4. Landmark 3D floating signposts above the biggest flagship trees
+       // 4. Landmark 3D floating signposts above the biggest flagship trees
     const signpostEntries: { sprite: THREE.Sprite; mat: THREE.SpriteMaterial; anchor: THREE.Vector3 }[] = [];
     const landmarkTrees = data.trees.filter((t) => t.leafCount >= 2).slice(0, TOP_SIGNPOST_TREES);
     for (const pt of landmarkTrees) {
@@ -1703,7 +2593,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       disposables.push(tex, mat);
     }
 
-    // 5. Selection ring around focused tree trunk + blossom reticle
+       // 5. Selection ring around focused tree trunk + blossom reticle
     const beaconGeo = new THREE.RingGeometry(0.92, 1.08, 48);
     beaconGeo.rotateX(-Math.PI / 2);
     const beaconMat = new THREE.MeshBasicMaterial({
@@ -1731,7 +2621,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     scene.add(reticle);
     disposables.push(reticleGeo, reticleMat);
 
-    // Focused tree's individual branch/blossom labels
+       // Focused tree's individual branch/blossom labels
     const focusedLabelsGroup = new THREE.Group();
     scene.add(focusedLabelsGroup);
     let focusedLabelTreeIdx: number | null = null;
@@ -1761,11 +2651,9 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       }
     };
 
-    // Raycasting: click blossom, bark trunk, OR leaves to swoop straight into any tree!
+       // Raycasting: click blossom, bark trunk, OR leaves to swoop straight into any tree!
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
-    let downX = 0;
-    let downY = 0;
     let lastHoverIdx = -1;
 
     const pickNode = (clientX: number, clientY: number): number => {
@@ -1791,44 +2679,273 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       return -1;
     };
 
-    const onPointerDown = (e: PointerEvent) => {
-      downX = e.clientX;
-      downY = e.clientY;
+    const forestTreeAt = (clientX: number, clientY: number): string | null => {
+      const idx = pickNode(clientX, clientY);
+      return idx >= 0 && data.nodes[idx].id >= 0
+        ? forest.nodes[data.nodes[idx].id].m.infoHashHex
+        : null;
     };
-    const onPointerMove = (e: PointerEvent) => {
-      const idx = pickNode(e.clientX, e.clientY);
-      renderer.domElement.style.cursor = idx >= 0 ? "pointer" : "grab";
-      if (idx >= 0) {
-        const pn = data.nodes[idx];
-        const pt = data.trees[pn.treeIdx];
-        lastHoverIdx = idx;
-        setHovered({ node: pn, tree: pt, x: e.clientX, y: e.clientY });
-      } else if (lastHoverIdx !== -1) {
-        lastHoverIdx = -1;
-        setHovered(null);
+    const forestHybridAt = (
+      clientX: number,
+      clientY: number,
+    ): HybridTreeSpec | null => {
+      const hits = raycaster.intersectObjects(hybridGroup.children, false);
+      if (hits.length === 0) return null;
+      const spec = hits[0].object.userData.hybridSpec as
+        | HybridTreeSpec
+        | undefined;
+      return spec ?? null;
+    };
+    const nodeIdxByHash = new Map<string, number>();
+    data.nodes.forEach((pn, i) => {
+      if (pn.id >= 0) {
+        nodeIdxByHash.set(forest.nodes[pn.id].m.infoHashHex.toLowerCase(), i);
       }
+    });
+
+    // §3.2 fix: the real pointerdown/pointermove/pointerup handlers
+    // are owned by the drag controller, so BOTH acceptance paths breed
+    // through HybridBoard.dragOver()/endDrop(): press-A → drag → release-on-B
+    // (the moved release resolves the drop instead of being skipped by the
+    // click-vs-drag early return) and tap-A → tap-B (a stationary tap on
+    // the drag source keeps the selection alive for the next tap).
+    // §3.2 fix: while a forest breeding drag is active, OrbitControls
+    // must not orbit the camera (it moves tree B away from the release
+    // point and cancels endDrop). The drag controller locks/unlocks per
+    // gesture; race mode keeps priority (controls stay disabled while the
+    // flight race is active, restored afterwards unless a drag is active).
+    let forestDragLocked = false;
+    const applyForestDragLock = (locked: boolean) => {
+      if (forestDragLocked === locked) return;
+      forestDragLocked = locked;
+      controls.enabled = raceRef.current?.active() ? false : !locked;
     };
-    const onPointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
-      const idx = pickNode(e.clientX, e.clientY);
-      if (idx >= 0) {
-        const pn = data.nodes[idx];
+
+    const pointerCtl = createForestPointerController({
+      board: () => hybridBoardRef.current!,
+      treeAt: forestTreeAt,
+      hybridAt: forestHybridAt,
+      flyToTree: (hash) => {
+        const i = nodeIdxByHash.get(hash.toLowerCase());
+        if (i === undefined) return;
+        const pn = data.nodes[i];
         const pt = data.trees[pn.treeIdx];
+        if (!pt) return;
         setTourActive(false);
+        // flyToTree() itself fires the §3.7 "confirm" interaction SFX
         flyToTree(pt, pn);
+      },
+      onHybrid: (spec) => {
+        spawnHybridBeacon(spec);
+        sceneAudioRef.current?.playInteraction("confirm");
+      },
+      onHybridClick: (spec) => {
+        setHybridPopup(spec);
+        sceneAudioRef.current?.playInteraction("confirm");
+      },
+      onDragLockChange: applyForestDragLock,
+      hoverAt: (clientX, clientY) => {
+        const idx = pickNode(clientX, clientY);
+        renderer.domElement.style.cursor = idx >= 0 ? "pointer" : "grab";
+        if (idx >= 0) {
+          const pn = data.nodes[idx];
+          const pt = data.trees[pn.treeIdx];
+          lastHoverIdx = idx;
+          setHovered({ node: pn, tree: pt, x: clientX, y: clientY });
+        } else if (lastHoverIdx !== -1) {
+          lastHoverIdx = -1;
+          setHovered(null);
+        }
+      },
+    });
+
+    renderer.domElement.addEventListener("pointerdown", pointerCtl.onPointerDown);
+    renderer.domElement.addEventListener("pointermove", pointerCtl.onPointerMove);
+    renderer.domElement.addEventListener("pointerup", pointerCtl.onPointerUp);
+    renderer.domElement.addEventListener("pointercancel", pointerCtl.onPointerCancel);
+
+    /* ---------------------------------------------------------------- */
+    /* §3.4/§3.9/§3.3 standalone module FX (weather, rescue, identity)  */
+    /* ---------------------------------------------------------------- */
+
+    // anchor resolver: hash -> placed node position (forest nodes carry the
+    // world-space pos; virtual nodes have none and resolve to null)
+    const nodePosByHash = new Map<string, THREE.Vector3>();
+    for (const pn of data.nodes) {
+      if (pn.id >= 0) {
+        const node = forest.nodes[pn.id];
+        if (node) nodePosByHash.set(node.m.infoHashHex.toLowerCase(), pn.pos.clone());
       }
+    }
+    const resolveAnchorPosition = (infoHashHex: string) =>
+      nodePosByHash.get(infoHashHex.toLowerCase()) ?? null;
+    // §3.10 fix: expose positions for the mine-view centroid fly-to
+    nodePosByHashRef.current = nodePosByHash;
+
+    // §3.4 weather FX renderer (sky/rain/aurora/petals/fireflies over the scene)
+    const weatherEngine = createWeatherEngine();
+    const weatherFx = createWeatherFx({
+      scene,
+      resolveAnchorPosition,
+      isNightMode: () => !daylight,
+    });
+
+ // §3.9 rescue FX: endanger markers over Endangered trees
+    const rescueFx = createRescueFx({ scene, resolveAnchorPosition });
+    rescueFxRef.current = rescueFx;
+    for (const [hash, seeders] of seederMap) {
+      if (isEndangered(seeders)) rescueFx.markEndangered(hash);
+    }
+ // FX handles are fresh — let observers (rescue observation, zap coins)
+ // re-attach to this build instead of the disposed previous instance.
+    setForestFxBuild((v) => v + 1);
+
+ // §3.3/§3.10 identity FX: firefly avatar + contribution highlights
+    const identityFx = createIdentityFx({ scene, resolveAnchorPosition });
+    identityFxRef.current = identityFx;
+    identityFx.setViewer(viewerPubkeyRef.current);
+    identityFx.setMine(mineRef.current);
+
+ // §3.2 hybrid beacon group (spawned when two trees are dragged together)
+    const hybridGroup = new THREE.Group();
+    hybridGroup.name = "hybrids";
+    scene.add(hybridGroup);
+
+ // §3.2 spawn a hybrid beacon between the two dragged trees
+    const spawnHybridBeacon = (spec: HybridTreeSpec) => {
+      const a = nodePosByHash.get(spec.parents[0].infoHashHex.toLowerCase());
+      const b = nodePosByHash.get(spec.parents[1].infoHashHex.toLowerCase());
+      if (!a || !b) return;
+      const mid = hybridBeaconPoint(a, b);
+      const geo = new THREE.IcosahedronGeometry(1.6, 2);
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x86efac,
+        emissive: 0x22c55e,
+        emissiveIntensity: 0.9,
+        roughness: 0.35,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(mid.x, mid.y, mid.z);
+      mesh.userData.hybridSpec = spec; // click target for the parent panel
+      hybridGroup.add(mesh);
+      disposables.push(geo, mat);
     };
 
-    renderer.domElement.addEventListener("pointerdown", onPointerDown);
-    renderer.domElement.addEventListener("pointermove", onPointerMove);
-    renderer.domElement.addEventListener("pointerup", onPointerUp);
+    /* ---------------------------------------------------------------- */
+    /* §3.2 fix: consume forestSocial.graph() — same-family root  */
+    /* bridges and cross-family pollen particle flows (acceptance 1-2)  */
+    /* ---------------------------------------------------------------- */
+    interface PollenParticle {
+      from: THREE.Vector3;
+      to: THREE.Vector3;
+      t: number;
+      index: number;
+      flowIdx: number;
+    }
+    const pollenParticles: PollenParticle[] = [];
+    let pollenGeo: THREE.BufferGeometry | null = null;
 
-    // WASD / Arrow smooth meadow sweeping
+    const socialGroup = new THREE.Group();
+    socialGroup.name = "social-graph";
+    scene.add(socialGroup);
+    {
+      const social = hybridBoardRef.current!.graph();
+           // 1) same-family root bridges: sagging Bezier tubes of root lines
+      const bridgeMat = new THREE.LineBasicMaterial({
+        color: 0x2dd4bf,
+        transparent: true,
+        opacity: 0.55,
+      });
+      disposables.push(bridgeMat);
+      for (const br of social.bridges) {
+        const pa = nodePosByHash.get(br.aInfoHashHex);
+        const pb = nodePosByHash.get(br.bInfoHashHex);
+        if (!pa || !pb) continue;
+        const pts = bridgeCurvePoints(
+          { x: pa.x, y: pa.y, z: pa.z },
+          { x: pb.x, y: pb.y, z: pb.z },
+        ).map((p) => new THREE.Vector3(p.x, p.y, p.z));
+        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+        socialGroup.add(new THREE.Line(geo, bridgeMat));
+        disposables.push(geo);
+      }
+           // 2) cross-family pollen flows: additive Points drifting along arcs
+      for (const slot of pollenParticleSlots(social)) {
+        const flow = social.pollen[slot.flowIdx];
+        const from = nodePosByHash.get(flow.fromInfoHashHex);
+        const to = nodePosByHash.get(flow.toInfoHashHex);
+        if (!from || !to) continue;
+        pollenParticles.push({ from, to, t: slot.t, index: slot.index, flowIdx: slot.flowIdx });
+      }
+      if (pollenParticles.length > 0) {
+        const positions = new Float32Array(pollenParticles.length * 3);
+        for (let i = 0; i < pollenParticles.length; i++) {
+          const meta = pollenParticles[i];
+          const p = pollenPoint(meta.from, meta.to, meta.t, meta.index, 0);
+          positions[i * 3] = p.x;
+          positions[i * 3 + 1] = p.y;
+          positions[i * 3 + 2] = p.z;
+        }
+        pollenGeo = new THREE.BufferGeometry();
+        pollenGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        const pollenMat = new THREE.PointsMaterial({
+          color: 0xfde68a,
+          size: 0.6,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const pollen = new THREE.Points(pollenGeo, pollenMat);
+        pollen.name = "pollen-flow";
+        socialGroup.add(pollen);
+        disposables.push(pollenGeo, pollenMat);
+      }
+    }
+
+    // §3.11 replay: apply historical snapshots to blossom instances without
+    // rebuilding the scene (adapter views translate setScalar/setHex back
+    // onto the instanced meshes).
+    const replayScales = new Float32Array(data.nodes.length).fill(1);
+    const replayColors: number[] = [];
+    replayApplyRef.current = (frame: HistorySnapshot) => {
+      const views: NodeVisualView[] = data.nodes.map((pn, idx) => ({
+        infoHash:
+          pn.id >= 0
+            ? forest.nodes[pn.id].m.infoHashHex.toLowerCase()
+            : `virtual:${pn.treeIdx}:${idx}`,
+        bucket: "vulnerable" as HistoryBucket,
+        radius: pn.radius,
+        mesh: {
+          scale: { setScalar: (s: number) => { replayScales[idx] = Math.max(0.05, s); } },
+        } as unknown as THREE.Mesh,
+        material: {
+          color: { setHex: (hex: number) => { replayColors[idx] = hex; } },
+        } as unknown as THREE.MeshStandardMaterial,
+      }));
+      applySnapshotToNodes(views, frame, REPLAY_BUCKET_HEX);
+      data.nodes.forEach((pn, idx) => {
+        dummy.position.copy(pn.pos);
+        dummy.scale.setScalar(replayScales[idx]);
+        dummy.updateMatrix();
+        blossomMesh.setMatrixAt(idx, dummy.matrix);
+        if (replayColors[idx] !== undefined) {
+          colorTmp.setHex(replayColors[idx]);
+          blossomMesh.setColorAt(idx, colorTmp);
+        }
+      });
+      blossomMesh.instanceMatrix.needsUpdate = true;
+      if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
+    };
+
+    /* ---------------------------------------------------------------- */
+    /* WASD / Arrow smooth meadow sweeping */
+    /* ---------------------------------------------------------------- */
     const keysDown = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (["w", "a", "s", "d", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+      if (["w", "a", "s", "d", " ", "Shift", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
         keysDown.add(e.key.toLowerCase());
       }
     };
@@ -1848,9 +2965,13 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
     });
     ro.observe(container);
 
-    // Render loop — GPU does all 35,000+ leaf sway calculations via a single float uniform!
+       // Render loop — GPU does all 35,000+ leaf sway calculations via a single float uniform!
     let rafId = 0;
     let windTime = 0;
+    let elapsedSec = 0;
+    let weatherClock = 0;
+    let lastWeatherSec = -999;
+    let weatherFrame: WeatherFrame | null = null;
     let lastTs = performance.now();
     const upVec = new THREE.Vector3(0, 1, 0);
     const forwardVec = new THREE.Vector3();
@@ -1862,15 +2983,41 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
+      elapsedSec += dt;
+
+      // §3.4 weather & seasons: advance the engine at ~1 Hz, render the FX
+      // every frame, and let weather fog density drive the scene fog + the
+      // bark/leaf shader fog (sky palette stays skin-driven).
+      if (weatherInputRef.current) {
+        weatherClock += dt;
+        if (weatherClock - lastWeatherSec >= 1) {
+          lastWeatherSec = weatherClock;
+          weatherFrame = weatherEngine.advance(Date.now() / 1000, weatherInputRef.current);
+        }
+        if (weatherFrame) {
+          if (scene.fog instanceof THREE.FogExp2) scene.fog.density = weatherFrame.fogDensity;
+          barkMat.uniforms.fogDensity.value = weatherFrame.fogDensity;
+          leafMat.uniforms.fogDensity.value = weatherFrame.fogDensity;
+          weatherFx.update(elapsedSec, weatherFrame);
+        }
+      }
+
       if (windOnRef.current) {
-        windTime += dt;
+        // §3.4 wind strength (WIND_BY_SKY) modulates the sway clock
+        windTime += dt * (weatherFrame ? 0.5 + weatherFrame.windStrength : 1);
         leafMat.uniforms.time.value = windTime;
         if (haloMat) haloMat.uniforms.time.value = windTime;
         if (tendrilMat) tendrilMat.uniforms.time.value = windTime;
         if (spriteMat) spriteMat.uniforms.time.value = windTime;
       }
+      // §3.1 wither aging runs on wall clock even while wind sway is paused
+      leafMat.uniforms.uNow.value = Date.now() / 1000;
 
-      if (keysDown.size > 0) {
+      // §3.5 flight race owns the camera while active — skip free-roam input
+      const race = raceRef.current;
+      const racing = race?.active() ?? false;
+
+      if (keysDown.size > 0 && !racing) {
         flyTargetRef.current = null;
         flyCamPosRef.current = null;
         setTourActive(false);
@@ -1897,23 +3044,11 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       const searchKey = matchSet ? `${matchSet.size}:${selT ?? -1}` : `all:${selT ?? -1}`;
       if (searchKey !== prevSearchKey) {
         prevSearchKey = searchKey;
-        const haloColAttr = haloGeo?.getAttribute("aColor") as THREE.BufferAttribute | undefined;
+        // §3.10/§3.12 shared recolor: skin palette + mine-view dim + highlight
+        refreshNodeColors(matchSet, selT);
         data.nodes.forEach((pn, idx) => {
           const isMatch = matchSet !== null && matchSet.has(pn.treeIdx);
           const isSelected = selT === pn.treeIdx;
-          colorTmp.setHex(activeRolePalette[pn.role]);
-          if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.18);
-          else if (isSelected || isMatch) colorTmp.lerp(new THREE.Color(0xffffff), 0.25);
-          if (!daylight && (matchSet === null || isMatch)) colorTmp.multiplyScalar(1.45);
-          blossomMesh.setColorAt(idx, colorTmp);
-
-          if (haloColAttr) {
-            colorTmp.setHex(PANDORA_COLOR[pn.role]);
-            if (matchSet !== null && !isMatch) colorTmp.multiplyScalar(0.12);
-            else if (isSelected || isMatch) colorTmp.lerp(new THREE.Color(0xffffff), 0.3);
-            haloColAttr.setXYZ(idx, colorTmp.r, colorTmp.g, colorTmp.b);
-          }
-
           const baseScale = daylight ? pn.radius : pn.radius * 1.12;
           dummy.position.copy(pn.pos);
           dummy.scale.setScalar(
@@ -1923,8 +3058,6 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           blossomMesh.setMatrixAt(idx, dummy.matrix);
         });
         blossomMesh.instanceMatrix.needsUpdate = true;
-        if (blossomMesh.instanceColor) blossomMesh.instanceColor.needsUpdate = true;
-        if (haloColAttr) haloColAttr.needsUpdate = true;
       }
 
       // Distance-fade landmark tree signposts
@@ -1957,7 +3090,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         reticle.visible = false;
       }
 
-      // Smooth cinematic fly-to camera lerp
+           // Smooth cinematic fly-to camera lerp
       if (flyTargetRef.current) {
         controls.target.lerp(flyTargetRef.current, 0.08);
         if (controls.target.distanceTo(flyTargetRef.current) < 0.06) {
@@ -1972,6 +3105,77 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       }
 
       controls.update();
+
+ // §3.5 flight race: inertial canopy flight (thrust/lift from WASD+Space/
+ // Shift, canopy collision drops the racer) while active; free-roam
+ // OrbitControls are suspended and restored on stop/recovery.
+      if (race) {
+        if (race.active()) {
+          camera.getWorldDirection(forwardVec);
+          forwardVec.y = 0;
+          if (forwardVec.lengthSq() > 0.0001) forwardVec.normalize();
+          rightVec.crossVectors(forwardVec, upVec).normalize();
+          raceInputRef.current = deriveRaceInput(keysDown, forwardVec, rightVec);
+          const snap = race.update(dt * 1000, camera.position, raceInputRef.current);
+          if (snap) controls.target.set(snap.position.x, snap.position.y, snap.position.z);
+        }
+ // Hand the camera back on the frame the race goes inactive — this
+ // covers both endings: landing inside update and an external
+ // controller.stop from the HUD 退出竞速 button, which previously
+ // left OrbitControls disabled forever.
+        const handoff = nextRaceControls(
+          raceHandoffRef.current,
+          race.active(),
+          forestDragLocked,
+        );
+        if (handoff !== null) controls.enabled = handoff;
+      }
+
+ // §3.9 rescue FX pulse (endanger markers + recovery celebration)
+      rescueFx.update(elapsedSec);
+
+ // §3.2 drift pollen particles along their flow arcs
+ // (single BufferAttribute update — no per-frame allocation)
+      if (pollenGeo && pollenParticles.length > 0) {
+        const attr = pollenGeo.getAttribute("position") as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        for (let i = 0; i < pollenParticles.length; i++) {
+          const meta = pollenParticles[i];
+          const speed = 0.1 + (meta.index % 7) * 0.018;
+          const t = (meta.t + elapsedSec * speed) % 1;
+          const p = pollenPoint(meta.from, meta.to, t, meta.index, elapsedSec);
+          arr[i * 3] = p.x;
+          arr[i * 3 + 1] = p.y;
+          arr[i * 3 + 2] = p.z;
+        }
+        attr.needsUpdate = true;
+      }
+
+      // §3.3/§3.10 identity FX: firefly avatar steering + contribution glows
+      identityFx.update(dt);
+
+      // §3.13 co-explore: broadcast our camera position while enabled
+      const coop = coopRef.current;
+      if (coop?.isEnabled()) {
+        coop.updatePosition(
+          [camera.position.x, camera.position.y, camera.position.z],
+          "forest",
+        );
+      }
+
+      // §3.7 scene audio: drive the drone from the focused tree (or the tree
+      // nearest the camera) and the ambience from the whole-forest seeder
+      // flow. No-op overhead while muted.
+      const audioSrc = computeForestAudioSource(camera.position, data.trees, selT);
+      if (audioSrc) {
+        sceneAudio.updateFrame({
+          sourcePosition: audioSrc.sourcePosition,
+          distance: audioSrc.distance,
+          seeders: audioSrc.seeders,
+          totalSeeders: forestTotalSeeders,
+        });
+      }
+
       if (composer) composer.render();
       else renderer.render(scene, camera);
     };
@@ -1981,19 +3185,50 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener("start", onControlStart);
-      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
-      renderer.domElement.removeEventListener("pointermove", onPointerMove);
-      renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointerdown", pointerCtl.onPointerDown);
+      renderer.domElement.removeEventListener("pointermove", pointerCtl.onPointerMove);
+      renderer.domElement.removeEventListener("pointerup", pointerCtl.onPointerUp);
+      renderer.domElement.removeEventListener("pointercancel", pointerCtl.onPointerCancel);
+      // unmount releases the drag lock; controls are disposed below
+      forestDragLocked = false;
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
       for (const d of focusedLabelDisposables) d.dispose();
+      sceneAudioRef.current = null;
+      sceneAudio.dispose();
+           // §3.4/§3.9/§3.3/§3.2 module FX release (no leaks on scene teardown)
+      rescueFxRef.current = null;
+      identityFxRef.current = null;
+      replayApplyRef.current = null;
+      forestSkinApplyRef.current = null; // §3.12 cleanup
+      mineDimRef.current = null; // §3.10 cleanup
+      nodePosByHashRef.current = new Map();
+      rescueFx.dispose();
+      identityFx.dispose();
+      weatherFx.dispose();
       controls.dispose();
+      // UnrealBloomPass owns its own render targets — EffectComposer.dispose()
+      // only frees the composer's two ping-pong targets (no GPU leak)
+      bloomPass?.dispose();
       composer?.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
+      // release the WebGL context reference so repeated enter/exit does not
+      // stack GPU contexts (browsers cap ~16 live WebGL contexts)
+      renderer.forceContextLoss();
     };
-  }, [webglOk, data, daylight, flyToTree]);
+    // §3.12 fix: forestSkin is intentionally NOT a dependency — skin
+    // changes are applied in place by forestSkinApplyRef (hot swap), the
+    // scene/WebGL context is never torn down and rebuilt for a skin change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [webglOk, data, daylight, seederMap, flyToTree]);
+
+  // §3.12 fix: skin hot-swap effect — recolor the live scene in place
+  // (materials/uniforms/instance colors) when the resolved skin changes.
+  useEffect(() => {
+    forestSkinApplyRef.current?.(forestSkin);
+  }, [forestSkin]);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -2001,7 +3236,7 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
       setCopied(key);
       setTimeout(() => setCopied((cur) => (cur === key ? null : cur)), 1500);
     } catch {
-      /* denied */
+           /* denied */
     }
   };
 
@@ -2202,7 +3437,139 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
             >
               <EyeOff className="w-3.5 h-3.5" />
             </button>
+
+            {/* i18n locale switcher (English default; Chinese optional; persists openweights:locale) */}
+            <LocaleToggle daylight={daylight} className="" />
+
+            {/* §3.7 sound opt-in toggle (user gesture; persists openweights:audio) */}
+            <SoundHudToggle daylight={daylight} className="" />
+
+            {/* §3.6/§3.12 forest skin picker (persists openweights:sceneSkin) */}
+            <SkinHudSelect scene="forest" daylight={daylight} className="" />
           </div>
+        </div>
+      )}
+
+      {/* §3.3–§3.13 module HUD stack (glassmorphic Tailwind overlays, hidden in zen mode) */}
+      {!zenMode && raceRef.current && (
+        <>
+          <IdentityHud
+            daylight={daylight}
+            totalModels={forest.nodes.length}
+            className="absolute left-3 top-20 z-20"
+            focusedHash={selectedHash}
+            isTerritory={(h) =>
+              identityFxRef.current?.territories().has(h.toLowerCase()) ?? false
+            }
+            onToggleTerritory={(h) => {
+ // §3.3 领地标记: persist the badge on the identity FX instance
+              const fx = identityFxRef.current;
+              if (!fx) return;
+              const key = h.toLowerCase();
+              if (fx.territories().has(key)) fx.unmarkTerritory(key);
+              else fx.markTerritory(key);
+            }}
+            onToggleMineView={(active) => {
+ // §3.10 dim non-contributed trees + fly to centroid
+              mineViewRef.current = active;
+              mineDimRef.current?.(active);
+              if (active) {
+                let cx = 0;
+                let cy = 0;
+                let cz = 0;
+                let n = 0;
+                for (const hash of mineRef.current) {
+                  const pos = nodePosByHashRef.current.get(hash);
+                  if (!pos) continue;
+                  cx += pos.x;
+                  cy += pos.y;
+                  cz += pos.z;
+                  n++;
+                }
+                if (n > 0) {
+                  flyTargetRef.current = new THREE.Vector3(cx / n, cy / n, cz / n);
+                  flyCamPosRef.current = null;
+                }
+              }
+            }}
+          />
+          <TreasureHud
+            controller={questHud}
+            daylight={daylight}
+            className="absolute left-3 top-56 z-20"
+          />
+          <RescueHud
+            controller={questHud}
+            endangered={endangeredModels}
+            daylight={daylight}
+            className="absolute left-3 top-72 z-20"
+          />
+          <GardenerHud
+            controller={questHud}
+            models={forestModels}
+            seedersOf={seedersOf}
+            daylight={daylight}
+            className="absolute left-3 bottom-16 z-20"
+          />
+          <RaceHud
+            controller={raceRef.current}
+            canopies={raceCanopies}
+            daylight={daylight}
+            className="absolute right-3 top-20 z-20"
+          />
+          <TimelineHud
+            snapshots={snapshots}
+            daylight={daylight}
+            onFrame={(frame) => replayApplyRef.current?.(frame.snapshot)}
+          />
+          {coop && (
+          <CoopHud
+            client={coop}
+            daylight={daylight}
+            focusedHash={selectedHash}
+            onRally={(c) => {
+              flyTargetRef.current = new THREE.Vector3(c[0], c[1], c[2]);
+              flyCamPosRef.current = null;
+            }}
+          />
+          )}
+        </>
+      )}
+
+      {/* §3.2: hybrid parent panel — clicking a hybrid beacon opens
+          links to both real model pages (§3.2 acceptance 3) */}
+      {hybridPopup && !zenMode && (
+        <div
+          className="absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded border border-emerald-400/60 bg-[#0a1b16]/94 px-4 py-3 shadow-2xl backdrop-blur-md font-mono text-xs text-slate-100"
+          role="dialog"
+          aria-label={t("catalog.hybridAria")}
+        >
+          <div className="mb-2 flex items-center justify-between gap-6">
+            <span className="text-emerald-300">
+              {t("catalog.hybridTitle", { id: hybridPopup.id.slice(0, 12) })}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHybridPopup(null)}
+              className="cursor-pointer text-slate-400 hover:text-emerald-300"
+              aria-label="Close hybrid panel"
+            >
+              ✕
+            </button>
+          </div>
+          <ul className="space-y-1">
+            {hybridPopup.parents.map((parent) => (
+              <li key={parent.infoHashHex}>
+                <Link
+                  to={parent.href}
+                  className="text-sky-300 underline decoration-sky-400/50 hover:text-sky-200"
+                  title={parent.title}
+                >
+                  {parent.title.slice(0, 64)}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -2369,25 +3736,36 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
           </button>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            {originPrefix ? (
-              <a
-                href={`${originPrefix}/model/${selectedForestNode.m.infoHashHex}${selectedForestNode.m.type === "dataset" ? "" : "#lineage"}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded bg-emerald-400 px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[#041319] hover:bg-emerald-300 transition-colors"
-              >
-                Open Model Page
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-              </a>
-            ) : (
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              {originPrefix ? (
+                <a
+                  href={`${originPrefix}/model/${selectedForestNode.m.infoHashHex}${selectedForestNode.m.type === "dataset" ? "" : "#lineage"}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded bg-emerald-400 px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[#041319] hover:bg-emerald-300 transition-colors"
+                >
+                  Open Model Page
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                </a>
+              ) : (
+                <Link
+                  to={`/model/${selectedForestNode.m.infoHashHex}${selectedForestNode.m.type === "dataset" ? "" : "#lineage"}`}
+                  className="inline-flex items-center gap-1.5 rounded bg-emerald-400 px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[#041319] hover:bg-emerald-300 transition-colors"
+                >
+                  Open Model Page
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                </Link>
+              )}
+              {/* §3.8 Forest → Galaxy deep link: shareable ?focus=<infohash> */}
               <Link
-                to={`/model/${selectedForestNode.m.infoHashHex}${selectedForestNode.m.type === "dataset" ? "" : "#lineage"}`}
-                className="inline-flex items-center gap-1.5 rounded bg-emerald-400 px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[#041319] hover:bg-emerald-300 transition-colors"
+                to={`/swarm/3d?focus=${selectedForestNode.m.infoHashHex}`}
+                className="inline-flex items-center gap-1.5 rounded border border-emerald-400/60 bg-emerald-500/15 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-emerald-200 hover:border-emerald-300 hover:text-white transition-colors"
+                title="Fly to this model in the Galaxy swarm view (/swarm/3d?focus=…)"
               >
-                Open Model Page
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                Galaxy
               </Link>
-            )}
+            </div>
             <span className="font-mono text-[10px] text-slate-300">
               btih:{selectedForestNode.m.infoHashHex.slice(0, 10)}…
             </span>
@@ -2395,68 +3773,22 @@ export default function CatalogTree({ rows }: { rows: Row[] }) {
         </aside>
       )}
 
-      {/* Collapsible Largest Trees Directory (Bottom Right) */}
+      {/* Model Directory (Bottom Right) — viewport-bounded virtualized list
+          with fuzzy search, family grouping and top-N paging. Clicking a row
+          keeps the original fly-to-into-canopy behaviour. */}
       {grovesOpen && !zenMode && (
-        <aside className="absolute right-3 bottom-3 z-20 flex w-[min(calc(100%-1.5rem),20rem)] max-h-[52dvh] flex-col overflow-hidden rounded border border-white/20 bg-[#0a1b16]/88 shadow-2xl backdrop-blur-md">
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
-            <div>
-              <div className="font-mono text-xs font-bold text-white">
-                {term ? `Matches (${matchedTrees.length})` : "Largest Trees"}
-              </div>
-              <div className="font-mono text-[10px] text-slate-300">
-                Click any tree to swoop into its canopy
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setGrovesOpen(false)}
-              className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:text-white cursor-pointer"
-              aria-label="Hide groves list"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="overflow-y-auto divide-y divide-white/10">
-            {matchedTrees.slice(0, 60).map((pt) => {
-              const active = selectedTree?.treeIdx === pt.treeIdx;
-              const barPct = Math.min(
-                100,
-                Math.round((pt.leafCount / Math.max(1, data.trees[0]?.leafCount || 1)) * 100),
-              );
-              return (
-                <button
-                  key={pt.treeIdx}
-                  type="button"
-                  onClick={() => {
-                    setTourActive(false);
-                    flyToTree(pt);
-                  }}
-                  className={`w-full px-3.5 py-2 text-left transition-colors cursor-pointer ${
-                    active ? "bg-emerald-500/20 text-white" : "hover:bg-white/5 text-slate-200"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                    <span className="truncate font-semibold">{shortModelName(pt.rootLabel, 24)}</span>
-                    <span className="shrink-0 text-emerald-300 tabular-nums">
-                      {pt.leafCount} {pt.leafCount === 1 ? "node" : "nodes"}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1 w-full rounded-full bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-lime-300"
-                      style={{ width: `${Math.max(8, barPct)}%` }}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-            {matchedTrees.length === 0 && (
-              <div className="px-3.5 py-6 text-center font-mono text-xs text-slate-300">
-                No matching trees in forest.
-              </div>
-            )}
-          </div>
-        </aside>
+        <div className="absolute right-3 bottom-3 z-20">
+          <CatalogDirectory
+            entries={directoryEntries}
+            onSelect={(entry) => {
+              const pt = data.trees.find((t) => String(t.treeIdx) === entry.key);
+              if (!pt) return;
+              setTourActive(false);
+              flyToTree(pt);
+            }}
+            onClose={() => setGrovesOpen(false)}
+          />
+        </div>
       )}
     </section>
   );
