@@ -4,7 +4,7 @@
  * CLI download/seed + MAGNET/SEED/ZAP action bar, 2-col Swarm Health & Hybrid Torrent cards,
  * accessible tabs (Files | Comments | Seeding | Reports & Event), plus README + comments.
  */
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { nip19 } from "nostr-tools";
 import {
@@ -30,6 +30,7 @@ import {
   UserCheck,
   UserPlus,
   VolumeX,
+  X,
 } from "lucide-react";
 import {
   classifyTrust,
@@ -158,6 +159,8 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
   const [shareOpen, setShareOpen] = useState(false);
   const [badgeOpen, setBadgeOpen] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
+  const claimDialogRef = useRef<HTMLDialogElement | null>(null);
+  const claimTitleId = useId();
   const [selectedPublisherKey, setSelectedPublisherKey] = useState<string | null>(null);
   const [labClaim, setLabClaim] = useState<UpstreamLabClaimResult | null>(null);
   const [hfCheck, setHfCheck] = useState<
@@ -169,6 +172,41 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
     | { status: "error"; message: string }
   >({ status: "idle" });
   const previewAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const dialog = claimDialogRef.current;
+    if (!dialog) return;
+    if (claimOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [claimOpen]);
+
+  useEffect(() => {
+    const dialog = claimDialogRef.current;
+    if (!dialog || typeof HTMLDialogElement === "undefined" || "closedBy" in HTMLDialogElement.prototype) {
+      return;
+    }
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e) && dialog.open) dialog.close();
+      pressedOutside = false;
+    };
+    dialog.addEventListener("pointerdown", onDown);
+    dialog.addEventListener("pointerup", onUp);
+    return () => {
+      dialog.removeEventListener("pointerdown", onDown);
+      dialog.removeEventListener("pointerup", onUp);
+    };
+  }, [claimOpen]);
 
   useEffect(() => {
     setHfCheck({ status: "idle" });
@@ -874,76 +912,6 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                   </button>
                 );
               })}
-            </div>
-          )}
-
-          {/* Zero-Gatekeeper Official Lab Claim Drawer */}
-          {claimOpen && upstreamClaimRepo && (
-            <div className="rounded border border-primary/40 bg-panel-subtle p-3.5 space-y-2.5 font-mono text-xs mt-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-primary">
-                  Claim &amp; Self-Publish as Official Lab ({orgPart || upstreamClaimRepo})
-                </span>
-                <Link
-                  to="/guides/lab-self-publishing"
-                  className="text-[10px] text-primary hover:underline"
-                >
-                  Full Lab Guide →
-                </Link>
-              </div>
-              <p className="text-[11px] text-ink-dim leading-relaxed">
-                Zero KYC, zero manual approval. Prove ownership cryptographically in 2 steps — your key automatically takes{" "}
-                <strong className="text-ink">#1 Official Lab precedence</strong>, Publisher Zaps route 100% straight to your Lightning address, and NostrFace Indexer becomes a verified co-signer:
-              </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
-                    <span>1. Embed badge with ?npub= in HF README.md</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copy(
-                          "claim-badge",
-                          `[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`,
-                        )
-                      }
-                      className="text-primary hover:underline cursor-pointer"
-                    >
-                      {copied === "claim-badge" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                  <pre className="text-[11px] text-ink overflow-x-auto whitespace-pre-wrap break-all">{`[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`}</pre>
-                  <div className="text-[10px] text-ink-faint">
-                    Also works via YAML frontmatter (<code className="text-ink-dim">nostr: npub1…</code>) or{" "}
-                    <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>.
-                  </div>
-                </div>
-                <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
-                    <span>2. Sign &amp; publish kind:2003</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copy(
-                          "claim-cli",
-                          `nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`,
-                        )
-                      }
-                      className="text-primary hover:underline cursor-pointer"
-                    >
-                      {copied === "claim-cli" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                  <pre className="text-[11px] text-primary overflow-x-auto whitespace-pre-wrap break-all">{`nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`}</pre>
-                  <div className="text-[10px] text-ink-faint">
-                    Or sign in browser via{" "}
-                    <Link to="/publish" className="text-primary hover:underline">
-                      /publish
-                    </Link>{" "}
-                    (NIP-07).
-                  </div>
-                </div>
-              </div>
             </div>
           )}
         </div>
@@ -2210,10 +2178,7 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 Official lab? Append <code className="text-ink-dim">?npub=npub1…</code> to the badge URL to claim{" "}
                 <button
                   type="button"
-                  onClick={() => {
-                    setClaimOpen(true);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  }}
+                  onClick={() => setClaimOpen(true)}
                   className="text-primary hover:underline cursor-pointer"
                 >
                   Official Lab status →
@@ -2263,6 +2228,142 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
           </Panel>
         </aside>
       </div>
+
+      {/* Zero-Gatekeeper Official Lab Claim Modal (native <dialog>) */}
+      {upstreamClaimRepo && (
+        <dialog
+          ref={claimDialogRef}
+          aria-labelledby={claimTitleId}
+          {...({ closedby: "any" } as Record<string, string>)}
+          onClose={(e) => {
+            e.currentTarget.returnValue = "";
+            setClaimOpen(false);
+          }}
+          className="ow-modal w-[calc(100vw-2rem)] max-w-xl rounded-lg border border-primary/40 bg-panel p-0 text-ink shadow-2xl overflow-y-auto"
+        >
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-edge pb-3.5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Zero-Gatekeeper Lab Verification</span>
+                </div>
+                <h1 id={claimTitleId} className="text-base sm:text-lg font-semibold text-ink leading-snug">
+                  Claim as {orgPart || upstreamClaimRepo}
+                </h1>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => claimDialogRef.current?.close()}
+                aria-label="Close claim dialog"
+                className="inline-flex items-center justify-center rounded border border-edge bg-panel-subtle p-1.5 text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-[13px] text-ink-dim leading-relaxed">
+              Zero KYC, zero manual approval. Prove ownership cryptographically in 2 steps — your key automatically takes{" "}
+              <strong className="text-ink">#1 Official Lab precedence</strong>, Publisher Zaps route 100% straight to your
+              Lightning address, and NostrFace Indexer becomes a verified co-signer.
+            </p>
+
+            <div className="space-y-3 font-mono">
+              <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
+                  <span className="font-semibold text-ink-dim">1. Embed badge with ?npub= in HF README.md</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copy(
+                        "claim-badge",
+                        `[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-edge bg-panel px-2 py-0.5 text-[10px] text-primary hover:border-primary transition-colors cursor-pointer shrink-0"
+                  >
+                    {copied === "claim-badge" ? (
+                      <>
+                        <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="rounded border border-edge/80 bg-panel p-2.5 text-[11px] text-ink overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">{`[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`}</pre>
+                <p className="text-[11px] text-ink-faint leading-relaxed">
+                  Also works via YAML frontmatter (<code className="text-ink-dim">nostr: npub1…</code>) or{" "}
+                  <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>.
+                </p>
+              </div>
+
+              <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
+                  <span className="font-semibold text-ink-dim">2. Sign &amp; publish kind:2003</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copy(
+                        "claim-cli",
+                        `nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded border border-edge bg-panel px-2 py-0.5 text-[10px] text-primary hover:border-primary transition-colors cursor-pointer shrink-0"
+                  >
+                    {copied === "claim-cli" ? (
+                      <>
+                        <Check className="w-3 h-3 text-ok" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="rounded border border-edge/80 bg-panel p-2.5 text-[11px] text-primary overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">{`nf publish ./weights --model-id ${upstreamClaimRepo} --nsec $LAB_NSEC`}</pre>
+                <p className="text-[11px] text-ink-faint leading-relaxed">
+                  Or sign directly in your browser via{" "}
+                  <Link
+                    to="/publish"
+                    onClick={() => claimDialogRef.current?.close()}
+                    className="text-primary hover:underline"
+                  >
+                    /publish
+                  </Link>{" "}
+                  (NIP-07 extension or NIP-46 bunker).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-edge pt-3.5 font-mono text-xs">
+              <Link
+                to="/guides/lab-self-publishing"
+                onClick={() => claimDialogRef.current?.close()}
+                className="text-primary hover:underline"
+              >
+                Full Lab Self-Publishing Guide →
+              </Link>
+              <form method="dialog">
+                <button
+                  type="submit"
+                  className="rounded border border-edge-strong bg-panel-subtle px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
+                >
+                  Close
+                </button>
+              </form>
+            </div>
+          </div>
+        </dialog>
+      )}
     </main>
   );
 }

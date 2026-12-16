@@ -467,3 +467,16 @@ tr:hover .ow-bar-block {
 @keyframes lineage-glow {
   50% { r: 29px; opacity: .23; }
 }
+
+dialog.ow-modal:modal {
+  margin: auto;
+  overscroll-behavior: contain;
+  max-height: min(88dvh, 44rem);
+}
+
+dialog.ow-modal::backdrop {
+  background: rgba(5, 8, 10, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
