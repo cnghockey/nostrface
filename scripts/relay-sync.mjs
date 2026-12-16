@@ -15,6 +15,8 @@
  *   streaming 16 MB over WebSocket frames.
  * - On subsequent runs, syncs only the rolling `since` delta (lastSync - 600s) in BOTH
  *   directions (remote -> local AND local -> remote) for kinds 0, 5, 1984, 2003, 2004, 2005.
+ * - Reads the window page by page, and moves lastSync only when every page was read and every
+ *   publish was answered, so a bulk import larger than one page is never skipped.
  * - Idempotent & trustless: every event is already cryptographically signed and verified by
  *   the receiving relay.
  */
@@ -40,6 +42,9 @@ const BOOTSTRAP_HTTP = argValue(
 );
 const FULL = process.argv.includes("--full");
 const LOOKBACK_SEC = 600;
+// Small pages: the relay drops frames once a socket has more than 4 MiB waiting.
+const PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 5000;
 
 function readState() {
   if (!existsSync(STATE_PATH)) return { lastSync: 0, bootstrapped: false };
@@ -87,7 +92,7 @@ function queryRelay(ws, filter, timeoutMs = 20000) {
     const events = [];
     let settled = false;
 
-    const finish = () => {
+    const finish = (eose) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -99,7 +104,7 @@ function queryRelay(ws, filter, timeoutMs = 20000) {
       } catch {
         /* ignore */
       }
-      resolve(events);
+      resolve({ events, eose });
     };
 
     const onMsg = (raw) => {
@@ -113,19 +118,41 @@ function queryRelay(ws, filter, timeoutMs = 20000) {
       if (msg[0] === "EVENT" && msg[1] === subId && msg[2] && typeof msg[2] === "object") {
         events.push(msg[2]);
       } else if (msg[0] === "EOSE" && msg[1] === subId) {
-        finish();
+        finish(true);
       }
     };
 
-    const timer = setTimeout(finish, timeoutMs);
+    const timer = setTimeout(() => finish(false), timeoutMs);
     ws.on("message", onMsg);
     ws.send(JSON.stringify(["REQ", subId, filter]));
   });
 }
 
+/** Read every event that matches `filter`, newest first, by moving `until` back one page at a time. */
+async function queryAll(ws, filter, timeoutMs) {
+  const byId = new Map();
+  let limit = PAGE_SIZE;
+  let until;
+  for (;;) {
+    const pageFilter = { ...filter, limit, ...(until === undefined ? {} : { until }) };
+    const { events, eose } = await queryRelay(ws, pageFilter, timeoutMs);
+    const before = byId.size;
+    for (const ev of events) byId.set(ev.id, ev);
+    if (eose && events.length < limit) return { events: [...byId.values()], complete: true };
+    if (byId.size > before) {
+      until = Math.min(...events.map((ev) => ev.created_at));
+    } else if (eose && limit < MAX_PAGE_SIZE) {
+      limit *= 2; // more than `limit` events share one second
+    } else {
+      return { events: [...byId.values()], complete: false };
+    }
+  }
+}
+
 async function publishEvents(ws, events) {
   let accepted = 0;
   let rejected = 0;
+  let unanswered = 0;
   const BATCH = 25;
   const pending = new Map();
 
@@ -158,6 +185,7 @@ async function publishEvents(ws, events) {
               if (!ev || typeof ev.id !== "string") return resolve();
               const timer = setTimeout(() => {
                 pending.delete(ev.id);
+                unanswered++;
                 resolve();
               }, 8000);
               pending.set(ev.id, () => {
@@ -179,7 +207,7 @@ async function publishEvents(ws, events) {
   } finally {
     ws.off("message", onMsg);
   }
-  return { accepted, rejected };
+  return { accepted, rejected, unanswered };
 }
 
 async function main() {
@@ -188,21 +216,22 @@ async function main() {
   const localWs = await connectWs(LOCAL_URL);
 
   let bootstrappedNow = false;
+  let snapshotEvents = [];
   try {
     // Check if local relay is empty or --full requested
     const localProbe = await queryRelay(localWs, { kinds: [2003], limit: 1 }, 8000);
-    if (FULL || !state.bootstrapped || localProbe.length === 0) {
+    if (FULL || !state.bootstrapped || localProbe.events.length === 0) {
       console.log(`[relay-sync] bootstrapping from ${BOOTSTRAP_HTTP}...`);
       const res = await fetch(BOOTSTRAP_HTTP, { headers: { Accept: "application/json" } });
       if (!res.ok) throw new Error(`bootstrap HTTP ${res.status}`);
       const snap = await res.json();
-      const all = [
+      snapshotEvents = [
         ...(Array.isArray(snap.models) ? snap.models : []),
         ...(Array.isArray(snap.health) ? snap.health : []),
       ];
-      const r = await publishEvents(localWs, all);
+      const r = await publishEvents(localWs, snapshotEvents);
       console.log(
-        `[relay-sync] bootstrap pushed ${all.length} events (accepted=${r.accepted}, rejected=${r.rejected})`,
+        `[relay-sync] bootstrap pushed ${snapshotEvents.length} events (accepted=${r.accepted}, rejected=${r.rejected})`,
       );
       bootstrappedNow = true;
     }
@@ -217,24 +246,26 @@ async function main() {
       // 1. Pull non-2003/2005 social events (full on bootstrap) + delta for all kinds from remote
       const pullFilter =
         bootstrappedNow || FULL
-          ? { kinds: [0, 5, 1984, 2004], limit: 1000 }
-          : { kinds: SYNC_KINDS, since, limit: 1000 };
+          ? { kinds: [0, 5, 1984, 2004] }
+          : { kinds: SYNC_KINDS, since };
 
-      const [remoteEvents, localEvents] = await Promise.all([
-        queryRelay(remoteWs, pullFilter, 25000),
-        queryRelay(localWs, { kinds: SYNC_KINDS, since, limit: 1000 }, 25000),
+      const [remote, local] = await Promise.all([
+        queryAll(remoteWs, pullFilter, 25000),
+        queryAll(localWs, { kinds: SYNC_KINDS, since }, 25000),
       ]);
 
-      const localIds = new Set(localEvents.map((e) => e.id));
-      const remoteIds = new Set(remoteEvents.map((e) => e.id));
+      const localIds = new Set(local.events.map((e) => e.id));
+      const remoteIds = new Set([...snapshotEvents, ...remote.events].map((e) => e.id));
 
-      const toLocal = remoteEvents.filter((e) => !localIds.has(e.id));
-      const toRemote = localEvents.filter((e) => !remoteIds.has(e.id));
+      const toLocal = remote.events.filter((e) => !localIds.has(e.id));
+      const toRemote = local.events.filter((e) => !remoteIds.has(e.id));
 
-      const rIn = toLocal.length > 0 ? await publishEvents(localWs, toLocal) : { accepted: 0, rejected: 0 };
-      const rOut = toRemote.length > 0 ? await publishEvents(remoteWs, toRemote) : { accepted: 0, rejected: 0 };
+      const rIn = await publishEvents(localWs, toLocal);
+      const rOut = await publishEvents(remoteWs, toRemote);
 
-      writeState({ lastSync: now, bootstrapped: true });
+      const complete = remote.complete && local.complete && rIn.unanswered === 0 && rOut.unanswered === 0;
+      writeState({ lastSync: complete ? now : state.lastSync, bootstrapped: true });
+      if (!complete) console.warn("[relay-sync] incomplete: lastSync not moved, the next run retries this window");
       console.log(
         `[relay-sync] done (since=${since}): remote->local +${rIn.accepted}/${toLocal.length}, local->remote +${rOut.accepted}/${toRemote.length}`,
       );
