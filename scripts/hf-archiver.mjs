@@ -94,7 +94,7 @@ const MAX_USER_REPO_BYTES = Number(process.env.ARCHIVER_MAX_BYTES || String(1024
 const MAX_TRENDING_REPO_BYTES = Number(
   process.env.ARCHIVER_TRENDING_MAX_BYTES || String(200 * 1024 ** 3),
 ); // 200 GiB
-const MAX_FILES_PER_REPO = Number(process.env.ARCHIVER_MAX_FILES || "5000");
+const MAX_FILES_PER_REPO = Number(process.env.ARCHIVER_MAX_FILES || "30000");
 const MAX_QUEUED_JOBS = Number(process.env.ARCHIVER_MAX_QUEUE || "60");
 const MAX_HISTORY_JOBS = 100;
 
