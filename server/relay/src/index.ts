@@ -31,7 +31,8 @@ import http from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { getPublicKey, nip19, verifyEvent, type Event } from "nostr-tools";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, existsSync } from "node:fs";
+import { createWriteStream, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, existsSync } from "node:fs";
+import { rename as renameAsync } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -452,7 +453,8 @@ export async function startRelay(
 
   let persistTimer: NodeJS.Timeout | null = null;
   let persistDirty = false;
-  const persistNow = (): void => {
+  let persistInFlight = false;
+  const persistNowSync = (): void => {
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
@@ -468,18 +470,69 @@ export async function startRelay(
       // persistence is best-effort; never kill the relay on IO errors
     }
   };
+  /** Stream-serialize stored events in 64-event chunks with setImmediate yields so
+   * low-RAM / 1-vCPU relays never allocate a monolithic JSON string or stall WS/HTTP. */
+  const persistAsync = async (): Promise<void> => {
+    if (!options.dataPath || persistInFlight) return;
+    persistInFlight = true;
+    try {
+      while (persistDirty) {
+        persistDirty = false;
+        const snapshot = stored.slice();
+        const dataPath = options.dataPath;
+        mkdirSync(path.dirname(dataPath), { recursive: true });
+        const tmp = dataPath + ".tmp";
+        await new Promise<void>((resolve, reject) => {
+          const ws = createWriteStream(tmp, { encoding: "utf8" });
+          ws.on("error", reject);
+          ws.on("finish", () => resolve());
+          let i = 0;
+          const CHUNK = 64;
+          const writeNext = () => {
+            if (i === 0) ws.write("[");
+            while (i < snapshot.length) {
+              const end = Math.min(i + CHUNK, snapshot.length);
+              let part = "";
+              for (let j = i; j < end; j++) {
+                part += (j === 0 ? "" : ",") + JSON.stringify(snapshot[j]);
+              }
+              i = end;
+              const ok = ws.write(part);
+              if (i < snapshot.length) {
+                if (!ok) {
+                  ws.once("drain", writeNext);
+                  return;
+                }
+                setImmediate(writeNext);
+                return;
+              }
+            }
+            ws.end("]");
+          };
+          writeNext();
+        });
+        await renameAsync(tmp, dataPath);
+      }
+    } catch {
+      // persistence is best-effort; never kill the relay on IO errors
+    } finally {
+      persistInFlight = false;
+      if (persistDirty) schedulePersist();
+    }
+  };
   const schedulePersist = (): void => {
     if (!options.dataPath) return;
     persistDirty = true;
-    if (persistTimer) return;
+    if (persistTimer || persistInFlight) return;
+    const delayMs = stored.length > 500 ? 10_000 : 500;
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      if (persistDirty) persistNow();
-    }, 500);
+      if (persistDirty) void persistAsync();
+    }, delayMs);
     persistTimer.unref();
   };
   if (loadedCompacted || (options.dataPath && !existsSync(options.dataPath))) {
-    persistNow(); // compact persisted file on startup only when changed
+    persistNowSync(); // compact persisted file on startup only when changed
   }
 
   const trustedHealthPubkeys = new Set<string>();
@@ -492,6 +545,20 @@ export async function startRelay(
   }
 
   let cachedViews: ReturnType<typeof buildHttpViews> | null = null;
+  let cachedOrdered: Event[] | null = null;
+  const getOrdered = (): Event[] => {
+    if (!cachedOrdered) {
+      cachedOrdered = [...stored].sort((a, b) => {
+        if (trustedHealthPubkeys.size > 0) {
+          const aTrusted = trustedHealthPubkeys.has(a.pubkey) ? 1 : 0;
+          const bTrusted = trustedHealthPubkeys.has(b.pubkey) ? 1 : 0;
+          if (aTrusted !== bTrusted) return bTrusted - aTrusted;
+        }
+        return b.created_at - a.created_at;
+      });
+    }
+    return cachedOrdered;
+  };
   const getViews = () => {
     if (!cachedViews) {
       cachedViews = buildHttpViews(
@@ -653,6 +720,7 @@ export async function startRelay(
     stored.push(event);
     if (stored.length > MAX_STORED) stored.splice(0, stored.length - MAX_STORED);
     cachedViews = null;
+    cachedOrdered = null;
     schedulePersist();
     sendToSubscribers(event);
     return { ok: true, reason: "" };
@@ -754,14 +822,7 @@ export async function startRelay(
             }
             connSubs.set(subId, validFilters);
           }
-          const ordered = [...stored].sort((a, b) => {
-    if (trustedHealthPubkeys && trustedHealthPubkeys.size > 0) {
-      const aTrusted = trustedHealthPubkeys.has(a.pubkey) ? 1 : 0;
-      const bTrusted = trustedHealthPubkeys.has(b.pubkey) ? 1 : 0;
-      if (aTrusted !== bTrusted) return bTrusted - aTrusted;
-    }
-    return b.created_at - a.created_at;
-  });
+          const ordered = getOrdered();
           const sentIds = new Set<string>();
           for (const filter of validFilters) {
             const rawLimit = typeof filter.limit === "number" && filter.limit > 0 ? Math.floor(filter.limit) : MAX_REQ_LIMIT;
@@ -803,7 +864,7 @@ export async function startRelay(
     close: () =>
       new Promise<void>((resolve) => {
         for (const t of scrapeTimers) clearTimeout(t);
-        if (persistDirty) persistNow();
+        if (persistDirty) persistNowSync();
         else if (persistTimer) {
           clearTimeout(persistTimer);
           persistTimer = null;
