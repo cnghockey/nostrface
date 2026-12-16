@@ -15,7 +15,7 @@ interface AssetsBinding {
 }
 
 import { Resvg } from "@cf-wasm/resvg";
-import { buildModelOgSvg, buildProfileOgSvg } from "./og-svg.mjs";
+import { buildModelOgSvg, buildPageOgSvg, buildProfileOgSvg } from "./og-svg.mjs";
 import {
   renderCliSsr,
   renderDiscoverSsr,
@@ -761,6 +761,401 @@ const GUIDE_SSR_META: Record<string, { title: string; description: string }> = {
   },
 };
 
+interface PageOgCard {
+  label: string;
+  value: string;
+  sub: string;
+  accent?: string;
+}
+
+interface PageOgSpec {
+  kicker: string;
+  accent?: string;
+  title: string;
+  subtitle: string;
+  cards?: PageOgCard[];
+  command?: string;
+  pills?: string[];
+  routePath: string;
+}
+
+const GUIDE_OG_DETAILS: Record<
+  string,
+  {
+    accent?: string;
+    cards: PageOgCard[];
+    command?: string;
+    pills?: string[];
+  }
+> = {
+  beginners: {
+    accent: "#39FF88",
+    cards: [
+      { label: "TERMINAL NEEDED", value: "ZERO CLI", sub: "Double-click desktop apps" },
+      { label: "STARTER PACK", value: "6 GGUF MODELS", sub: "Matched for 8–32 GB laptops" },
+      { label: "OFFLINE CLIENTS", value: "100% FOSS", sub: "KoboldCpp · Jan · GPT4All · Ollama" },
+    ],
+    pills: ["BEGINNER FRIENDLY", "WINDOWS · MACOS · LINUX", "100% PRIVATE OFFLINE", "NO ACCOUNT NEEDED"],
+  },
+  "lab-self-publishing": {
+    accent: "#39FF88",
+    cards: [
+      { label: "TRUST MODEL", value: "ZERO KYC", sub: "No approval gate or waitlist" },
+      { label: "CLAIM PROOF", value: "1-LINE BADGE", sub: "Declare ?npub= in HF README.md" },
+      { label: "INDEXER ROLE", value: "CO-SIGNER", sub: "Reproducible builds + NIP-57 Zaps" },
+    ],
+    pills: ["OFFICIAL LAB TIER", "PACKING v1.1", "SCHNORR SIGNED", "DIRECT ZAPS"],
+  },
+  "what-are-open-weights": {
+    accent: "#39FF88",
+    cards: [
+      { label: "WEIGHT FORMATS", value: "GGUF · MLX", sub: "Plus Safetensors & Parquet" },
+      { label: "OWNERSHIP", value: "LOCAL FIRST", sub: "Zero rate limits or prompt logs" },
+      { label: "INTEGRITY", value: "SHA-256", sub: "Every shard hash-verified" },
+    ],
+    pills: ["DOC-01 · FUNDAMENTALS", "OPEN WEIGHTS", "LOCAL AI", "ZERO TELEMETRY"],
+  },
+  "why-decentralization": {
+    accent: "#FFB000",
+    cards: [
+      { label: "DISCOVERY", value: "NOSTR RELAYS", sub: "Signed kind:2003 manifests" },
+      { label: "TRANSPORT", value: "P2P + WEBSEED", sub: "BitTorrent v1+v2 + HTTP mirrors" },
+      { label: "RESILIENCE", value: "NO KILLSWITCH", sub: "Tor .onion + Nsite + local clones" },
+    ],
+    pills: ["DOC-02 · ARCHITECTURE", "ANTI-TAKEDOWN", "UNBUNDLED STACK", "OPEN COMMONS"],
+  },
+  "what-is-nostr": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "IDENTITY", value: "NPUB / NSEC", sub: "Ed25519 / Schnorr keypairs" },
+      { label: "CATALOG SPEC", value: "KIND:2003", sub: "NIP-35 torrent manifests" },
+      { label: "TRUST & TIPS", value: "WOT + ZAPS", sub: "NIP-05 handles & NIP-57 Lightning" },
+    ],
+    pills: ["DOC-03 · NOSTR PRIMER", "ZERO ACCOUNTS", "DUMB RELAYS", "WEB OF TRUST"],
+  },
+  "what-is-nsite": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "SITE MANIFEST", value: "KIND:34128", sub: "Signed path → SHA-256 maps" },
+      { label: "BLOB STORAGE", value: "3× BLOSSOM", sub: "Content-addressed static assets" },
+      { label: "DNS REQUIRED", value: "ZERO DNS", sub: "Alongside Tor v3 .onion mirrors" },
+    ],
+    pills: ["DOC-04 · NSITE & BLOSSOM", "ZERO-DNS WEB", "SHA-256 VERIFIED", "CENSORSHIP RESISTANT"],
+  },
+  quickstart: {
+    accent: "#39FF88",
+    cards: [
+      { label: "CLI BINARIES", value: "RUST & GO", sub: "Single static nf / nf-go binary" },
+      { label: "HYBRID PULL", value: "8× WEBSEEDS", sub: "BitTorrent v1+v2 + HTTP fallback" },
+      { label: "VERIFICATION", value: "AUTO SHA-256", sub: "Piece & file Merkle validation" },
+    ],
+    command: "curl -fsSL https://nostrface.co/install.sh | sh && nf pull <org/model> --seed",
+  },
+  "bep52-webseed": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "TORRENT SPEC", value: "BEP-52 HYBRID", sub: "Dual v1 SHA-1 + v2 SHA-256" },
+      { label: "HTTP BRIDGE", value: "BEP-19 EDGE", sub: "Stateless parallel WebSeed pulls" },
+      { label: "SWARM MERGE", value: "PACKING v1.1", sub: "Shared infohashes across networks" },
+    ],
+    pills: ["DOC-06 · PROTOCOL", "BEP-52", "BEP-19 WEBSEED", "MERKLE VERIFIED"],
+  },
+  "python-hf": {
+    accent: "#39FF88",
+    cards: [
+      { label: "INTEGRATION", value: "1 ENV VAR", sub: "Zero Python code changes" },
+      { label: "LOCAL PROXY", value: "NF SERVE", sub: "Serves Hugging Face Hub API" },
+      { label: "COMPATIBLE", value: "VLLM · TORCH", sub: "Transformers, Diffusers, Accelerate" },
+    ],
+    command: "HF_ENDPOINT=http://127.0.0.1:8787 python train.py",
+  },
+  "ollama-llamacpp": {
+    accent: "#39FF88",
+    cards: [
+      { label: "SELECTIVE PULL", value: "--INCLUDE", sub: "Fetch only your Q4_K_M GGUF" },
+      { label: "RUNTIMES", value: "LLAMA.CPP", sub: "Ollama, LM Studio, Apple MLX" },
+      { label: "INSTANT CHAT", value: "NF RUN", sub: "Local OpenAI API + browser UI" },
+    ],
+    command: "nf pull bartowski/Qwen3-8B-GGUF --include '*Q4_K_M*' && nf run",
+  },
+  "airgapped-cluster": {
+    accent: "#FFB000",
+    cards: [
+      { label: "TRANSFER", value: "JSON + WEIGHTS", sub: "Stage signed kind:2003 bundle" },
+      { label: "CRYPTO CHECK", value: "100% OFFLINE", sub: "Schnorr sig + SHA-256 Merkle" },
+      { label: "TARGET", value: "GPU CLUSTERS", sub: "Zero outbound internet needed" },
+    ],
+    command: "nf verify ./model-dir --manifest ./event.json --author npub1...",
+  },
+  "cross-seed": {
+    accent: "#39FF88",
+    cards: [
+      { label: "EXTRA DISK", value: "0 GB COPY", sub: "Hardlinks & in-place verification" },
+      { label: "SOURCES", value: "HF · OLLAMA", sub: "Reuse existing local weight caches" },
+      { label: "STANDARD", value: "PACKING v1.1", sub: "Instant match to active swarms" },
+    ],
+    command: "nf cross-seed --dir ~/.cache/huggingface/hub",
+  },
+  "seedbox-nas": {
+    accent: "#FFB000",
+    cards: [
+      { label: "AUTO-RESCUE", value: "NF PLEDGE", sub: "Prioritizes <3 seeder archives" },
+      { label: "AUTOMATION", value: "RSS + TORZNAB", sub: "Native qBittorrent & Prowlarr feeds" },
+      { label: "DEPLOY", value: "DOCKER / SYS", sub: "Unattended 24/7 systemd service" },
+    ],
+    command: "nf pledge --endangered --max-disk 2TB",
+  },
+  "publish-archive": {
+    accent: "#39FF88",
+    cards: [
+      { label: "WEB ARCHIVER", value: "ZERO DISK", sub: "RAM stream-hashing from HF" },
+      { label: "LOCAL SIGN", value: "NF PUBLISH", sub: "Packs BEP-52 + signs kind:2003" },
+      { label: "FANOUT", value: "MULTI-RELAY", sub: "Broadcasts across public Nostr" },
+    ],
+    command: "nf publish ./my-model --license apache-2.0 --relay wss://relay.nostrface.co",
+  },
+  "verify-trust": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "LAYER 1", value: "SCHNORR SIG", sub: "Cryptographic event authorship" },
+      { label: "LAYER 2", value: "NIP-05 + WOT", sub: "Author pinning & social trust" },
+      { label: "LAYER 3", value: "SHA-256 TREE", sub: "BEP-52 per-block Merkle roots" },
+    ],
+    pills: ["DOC-13 · SECURITY", "3-LAYER VERIFICATION", "AUTHOR PINNING", "ZERO BLIND TRUST"],
+  },
+  "zaps-bounties": {
+    accent: "#FFB000",
+    cards: [
+      { label: "PROTOCOL", value: "NIP-57 ZAPS", sub: "Non-custodial Lightning tips" },
+      { label: "SETUP", value: "LUD16 PROFILE", sub: "Add LN address to Nostr kind:0" },
+      { label: "PROOF", value: "KIND:9735", sub: "Verified zap receipts per model" },
+    ],
+    pills: ["DOC-14 · INCENTIVES", "LIGHTNING NETWORK", "WEBLN + QR", "PER-SEEDER ZAPS"],
+  },
+  "lineage-3d-api": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "3D VIEWS", value: "FOREST · GALAXY", sub: "60fps WebGL lineage & swarms" },
+      { label: "OPEN APIS", value: "ZERO AUTH", sub: "JSON, RSS, Torznab, llms.txt" },
+      { label: "AI AGENTS", value: "/LLMS.TXT", sub: "Machine-readable live catalog" },
+    ],
+    pills: ["DOC-15 · 3D & APIS", "/DISCOVER/3D", "/SWARM/3D", "PUBLIC JSON API"],
+  },
+  "relay-mirror": {
+    accent: "#4DD8FF",
+    cards: [
+      { label: "FOOTPRINT", value: "~60 MB RAM", sub: "Metadata only — zero weight files" },
+      { label: "COST", value: "$4/MO VPS", sub: "Full catalog mirror in minutes" },
+      { label: "ACCESS", value: "TOR + NSITE", sub: "Onion v3 & zero-DNS gateways" },
+    ],
+    command: "docker run -p 7777:7777 ghcr.io/nostrface/relay",
+  },
+};
+
+function buildGuideOgSpec(slug: string): PageOgSpec | null {
+  const meta = GUIDE_SSR_META[slug];
+  if (!meta) return null;
+  const details = GUIDE_OG_DETAILS[slug];
+  const docMatch = meta.title.match(/^(DOC-\d+):\s*(.+?)\s*(?:—.*)?$/);
+  const kicker = docMatch ? `${docMatch[1]} · FIELD MANUAL` : "OPERATOR FIELD MANUAL";
+  const cleanTitle = docMatch ? docMatch[2] : meta.title.replace(/\s*—.*$/, "");
+  return {
+    kicker,
+    accent: details?.accent ?? "#39FF88",
+    title: cleanTitle,
+    subtitle: meta.description,
+    cards: details?.cards,
+    command: details?.command,
+    pills: details?.pills,
+    routePath: `/guides/${slug}`,
+  };
+}
+
+function buildPageOgSpec(slug: string, stats: RelayStats | null): PageOgSpec | null {
+  const archivesVal = stats ? stats.totalArchives.toLocaleString("en-US") : "2,100+";
+  const bytesVal = stats ? humanSize(stats.totalBytes) : "170+ TB";
+  const seedersVal = stats ? stats.seeders.toLocaleString("en-US") : "1,400+";
+  const leechersVal = stats ? stats.leechers.toLocaleString("en-US") : "Live";
+  const modelsVal = stats ? stats.models.toLocaleString("en-US") : "1,900+";
+  const datasetsVal = stats ? stats.datasets.toLocaleString("en-US") : "200+";
+  const endangeredVal = stats ? stats.endangered.toLocaleString("en-US") : "Tracked";
+
+  switch (slug) {
+    case "discover":
+      return {
+        kicker: "CATALOG · DISCOVER",
+        accent: "#39FF88",
+        title: "Discover Uncensorable Open-Weight AI Archives",
+        subtitle:
+          "Browse SHA-256 verified models and datasets indexed across public Nostr relays — pull via BitTorrent v1+v2 or 8× HTTP WebSeeds.",
+        cards: [
+          { label: "INDEXED ARCHIVES", value: archivesVal, sub: `${modelsVal} models · ${datasetsVal} datasets` },
+          { label: "PRESERVED WEIGHTS", value: bytesVal, sub: "BEP-52 Merkle + SHA-256" },
+          { label: "LIVE SEEDERS", value: seedersVal, sub: "P2P swarm + WebSeed mirrors" },
+        ],
+        command: "nf search qwen --verified",
+        routePath: "/discover",
+      };
+    case "discover-3d":
+      return {
+        kicker: "WEBGL · 3D MODEL FOREST",
+        accent: "#4DD8FF",
+        title: "3D Model Lineage Forest",
+        subtitle:
+          "Explore open-weight AI family trees as a living 3D botanical forest — sunlit meadow by day, bioluminescent Pandora glow by night.",
+        cards: [
+          { label: "LIVING ARCHIVES", value: archivesVal, sub: "Grouped by base-model lineage" },
+          { label: "PRESERVED VOLUME", value: bytesVal, sub: `${modelsVal} models · ${datasetsVal} datasets` },
+          { label: "VISUAL MODE", value: "DAY / PANDORA", sub: "60fps Three.js canopy & roots", accent: "#4DD8FF" },
+        ],
+        pills: ["3D LINEAGE TREES", "PANDORA NIGHT GLOW", "INTERACTIVE ORBIT", "LIVE NOSTR CATALOG"],
+        routePath: "/discover/3d",
+      };
+    case "search":
+      return {
+        kicker: "CATALOG · SEARCH",
+        accent: "#39FF88",
+        title: "Search Verified Models & Datasets",
+        subtitle:
+          "Filter by quantization, architecture, format (GGUF, Safetensors, MLX), license, and Web of Trust publisher across Nostr relays.",
+        cards: [
+          { label: "SEARCHABLE INDEX", value: archivesVal, sub: `${bytesVal} preserved open weights` },
+          { label: "FORMATS", value: "GGUF · MLX", sub: "Safetensors, Parquet & PyTorch" },
+          { label: "VERIFICATION", value: "3-LAYER", sub: "Schnorr + NIP-05 + SHA-256" },
+        ],
+        command: "nf search deepseek --format gguf",
+        routePath: "/search",
+      };
+    case "swarm":
+      return {
+        kicker: "NETWORK · SWARM HEALTH",
+        accent: "#39FF88",
+        title: "Live BitTorrent Swarm Health & Seeding",
+        subtitle:
+          "Real-time tracker & DHT seeder telemetry signed as Nostr events. Rescue endangered (<3 seeder) open-weight models before they vanish.",
+        cards: [
+          { label: "ACTIVE SEEDERS", value: seedersVal, sub: `Across ${archivesVal} archives` },
+          { label: "ACTIVE LEECHERS", value: leechersVal, sub: "Live BitTorrent + WebSeed peers" },
+          {
+            label: "ENDANGERED (<3)",
+            value: endangeredVal,
+            sub: "Priority rescue targets",
+            accent: "#FFB000",
+          },
+        ],
+        command: "nf pledge --endangered",
+        routePath: "/swarm",
+      };
+    case "swarm-3d":
+      return {
+        kicker: "WEBGL · 3D SWARM GALAXY",
+        accent: "#4DD8FF",
+        title: "3D Swarm Galaxy",
+        subtitle:
+          "Interactive 3D orbital topology of live open-weight AI BitTorrent swarms — inspect immortal clusters, endangered nodes, and real-time peers.",
+        cards: [
+          { label: "ORBITAL ARCHIVES", value: archivesVal, sub: `${bytesVal} total swarm mass` },
+          { label: "LIVE SEEDERS", value: seedersVal, sub: `${leechersVal} active leechers` },
+          { label: "ENDANGERED NODES", value: endangeredVal, sub: "Highlighted for auto-rescue", accent: "#FFB000" },
+        ],
+        pills: ["3D ORBITAL TOPOLOGY", "REAL-TIME TELEMETRY", "BITTORRENT V1+V2", "WEBGL 60FPS"],
+        routePath: "/swarm/3d",
+      };
+    case "archive":
+      return {
+        kicker: "STREAM-HASHER · ARCHIVE",
+        accent: "#39FF88",
+        title: "Archive Any Hugging Face Repo",
+        subtitle:
+          "Paste any public Hugging Face model or dataset URL. Workers stream-hash every file in RAM with zero disk and publish a signed kind:2003 event.",
+        cards: [
+          { label: "WORKER DISK", value: "ZERO DISK", sub: "Pure RAM streaming SHA-256" },
+          { label: "TORRENT FORMAT", value: "BEP-52 V1+V2", sub: "Packing Standard v1.1 hybrid" },
+          { label: "WEBSEED BRIDGE", value: "8× PARALLEL", sub: "Instant downloads from day 0" },
+        ],
+        pills: ["ZERO-DISK ARCHIVER", "SHA-256 VERIFIED", "PACKING v1.1", "SIGNED KIND:2003"],
+        routePath: "/archive",
+      };
+    case "publish":
+      return {
+        kicker: "NOSTR · PUBLISH & CLAIM",
+        accent: "#39FF88",
+        title: "Publish & Claim Open Weights on Nostr",
+        subtitle:
+          "Sign NIP-35 kind:2003 manifests with your own keypair, claim official AI lab repos via a 1-line README badge, and receive direct Lightning Zaps.",
+        cards: [
+          { label: "GATEKEEPERS", value: "ZERO KYC", sub: "Permissionless Schnorr publishing" },
+          { label: "LAB CLAIMS", value: "README ?NPUB=", sub: "Cryptographic official badge" },
+          { label: "INCENTIVES", value: "NIP-57 ZAPS", sub: "Direct Lightning tips per model" },
+        ],
+        pills: ["KIND:2003 MANIFEST", "OFFICIAL LAB CLAIMS", "CO-SIGNED RELEASES", "NIP-07 / NIP-46"],
+        routePath: "/publish",
+      };
+    case "cli":
+      return {
+        kicker: "TOOLS · NATIVE CLI",
+        accent: "#39FF88",
+        title: "nf CLI & Self-Hosted Relay",
+        subtitle:
+          "Single static Rust (nf) and Go (nf-go) binaries for BitTorrent + 8× WebSeed pulls, drop-in Python HF_ENDPOINT, cross-seeding, and local chat.",
+        cards: [
+          { label: "NATIVE CLIENTS", value: "RUST & GO", sub: "macOS · Linux · Windows binaries" },
+          { label: "PYTHON DROP-IN", value: "HF_ENDPOINT", sub: "Transformers, vLLM & Diffusers" },
+          { label: "RELAY FOOTPRINT", value: "~60 MB RAM", sub: "Self-host full catalog mirror" },
+        ],
+        command: "curl -fsSL https://nostrface.co/install.sh | sh",
+        routePath: "/cli",
+      };
+    case "guides":
+      return {
+        kicker: "DOCUMENTATION · 18 DOSSIERS",
+        accent: "#39FF88",
+        title: "Operator Field Manual",
+        subtitle:
+          "From zero-terminal offline laptop AI Starter Packs to BEP-52 WebSeeds, Python HF_ENDPOINT, zero-copy cross-seeding, Nsite, and lab claims.",
+        cards: [
+          { label: "BEGINNERS", value: "ZERO CLI", sub: "Laptop Starter Pack & desktop apps" },
+          { label: "DEVELOPERS", value: "CLI & PYTHON", sub: "nf, nf-go, HF_ENDPOINT, Ollama" },
+          { label: "OPERATORS", value: "18 GUIDES", sub: "Seedboxes, Relays, Nsite & Claims" },
+        ],
+        pills: ["NO-TERMINAL START", "18 VISUAL DOSSIERS", "RUST & GO CLI", "NOSTR + BITTORRENT"],
+        routePath: "/guides",
+      };
+    case "donate":
+      return {
+        kicker: "COMMONS · SUPPORT",
+        accent: "#FFB000",
+        title: "Fund the Uncensorable AI Commons",
+        subtitle:
+          "100% open-source MIT, zero VC, zero ads, zero tracking. Support relays, stream-hasher workers, and 24/7 seeding of endangered open weights.",
+        cards: [
+          { label: "PRESERVED SO FAR", value: bytesVal, sub: `${archivesVal} verified archives` },
+          { label: "LICENSE", value: "100% MIT", sub: "Public code, relays & protocol" },
+          { label: "RAILS", value: "LN · BTC · XMR", sub: "Non-custodial & private support", accent: "#FFB000" },
+        ],
+        pills: ["LIGHTNING ZAPS", "MONERO (XMR)", "BITCOIN", "ZERO CENTRAL SERVER"],
+        routePath: "/donate",
+      };
+    case "settings":
+      return {
+        kicker: "SOVEREIGN · SETTINGS",
+        accent: "#4DD8FF",
+        title: "Relays, Signer & Web of Trust",
+        subtitle:
+          "Configure custom Nostr relays, connect your NIP-07 browser extension or NIP-46 remote bunker, and tune Web of Trust publisher filtering.",
+        cards: [
+          { label: "SIGNERS", value: "NIP-07 · 46", sub: "Extension, bunker or read-only" },
+          { label: "TRUST FILTER", value: "WEB OF TRUST", sub: "Follow graph & official labs" },
+          { label: "RELAYS", value: "BRING YOUR OWN", sub: "Add, remove & verify endpoints" },
+        ],
+        pills: ["CLIENT-SIDE KEYS", "ZERO ACCOUNTS", "CUSTOM RELAYS", "SOVEREIGN CONFIG"],
+        routePath: "/settings",
+      };
+    default:
+      return null;
+  }
+}
+
 function buildSitemapXml(stats: RelayStats | null): string {
   const staticPaths = [
     "/",
@@ -1378,6 +1773,64 @@ export default {
       }
     }
 
+    // Dynamic 1200x630 PNG OG image for menu/key pages (/og/page/:slug.png)
+    const ogPageMatch = pathname.match(/^\/og\/page\/([a-z0-9-]+)\.png$/i);
+    if (ogPageMatch) {
+      const slug = ogPageMatch[1].toLowerCase();
+      const cache = (caches as unknown as { default: Cache }).default;
+      const cacheKey = new Request(url.toString(), { method: "GET" });
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+
+      const needsStats = new Set(["discover", "discover-3d", "search", "swarm", "swarm-3d", "donate"]).has(slug);
+      const stats = needsStats ? await fetchRelayJson<RelayStats>("/stats.json", 120, ctx) : null;
+      const spec = buildPageOgSpec(slug, stats);
+      if (!spec) {
+        return new Response("Not Found", { status: 404 });
+      }
+      try {
+        const png = await renderSvgToPng(buildPageOgSvg(spec), env, url.origin);
+        const res = new Response(png as unknown as BodyInit, {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=900, stale-while-revalidate=3600",
+          },
+        });
+        await cache.put(cacheKey, res.clone());
+        return res;
+      } catch {
+        return env.ASSETS.fetch(new Request(`${url.origin}/og-image.png`));
+      }
+    }
+
+    // Dynamic 1200x630 PNG OG image for Field Manual guide dossiers (/og/guide/:slug.png)
+    const ogGuideMatch = pathname.match(/^\/og\/guide\/([a-z0-9-]+)\.png$/i);
+    if (ogGuideMatch) {
+      const slug = ogGuideMatch[1].toLowerCase();
+      const cache = (caches as unknown as { default: Cache }).default;
+      const cacheKey = new Request(url.toString(), { method: "GET" });
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+
+      const spec = buildGuideOgSpec(slug);
+      if (!spec) {
+        return new Response("Not Found", { status: 404 });
+      }
+      try {
+        const png = await renderSvgToPng(buildPageOgSvg(spec), env, url.origin);
+        const res = new Response(png as unknown as BodyInit, {
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "public, max-age=900, stale-while-revalidate=3600",
+          },
+        });
+        await cache.put(cacheKey, res.clone());
+        return res;
+      } catch {
+        return env.ASSETS.fetch(new Request(`${url.origin}/og-image.png`));
+      }
+    }
+
     if (pathname.startsWith("/api/") || pathname.startsWith("/og/")) {
       return new Response("Not Found", { status: 404 });
     }
@@ -1569,45 +2022,86 @@ export default {
       pageDesc = stats
         ? `Explore ${stats.totalArchives} open-weight AI archives (${humanSize(stats.totalBytes)}) as a living 3D botanical lineage forest — sunlit meadow by day, bioluminescent Pandora glow by night.`
         : "Interactive 3D botanical lineage forest of uncensorable open-weight AI models on NostrFace.";
+      pageOgImage = "https://nostrface.co/og/page/discover-3d.png";
+      pageOgAlt = "3D Model Lineage Forest on NostrFace — interactive WebGL botanical trees";
       fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
     } else if (cleanPath === "/discover" || cleanPath === "/search") {
+      const isSearch = cleanPath === "/search";
       if (stats) {
-        pageTitle = `Discover ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`;
+        pageTitle = isSearch
+          ? `Search ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`
+          : `Discover ${stats.totalArchives} Open-Weight AI Archives (${humanSize(stats.totalBytes)}) — NostrFace`;
       }
+      pageOgImage = isSearch
+        ? "https://nostrface.co/og/page/search.png"
+        : "https://nostrface.co/og/page/discover.png";
+      pageOgAlt = isSearch
+        ? "Search verified open-weight AI models & datasets on NostrFace"
+        : "Discover uncensorable open-weight AI models & datasets on NostrFace";
       fallbackHtml = renderDiscoverSsr(stats, ssrOpts, query);
     } else if (cleanPath === "/swarm/3d") {
       pageTitle = "3D Swarm Galaxy — NostrFace";
       pageDesc = stats
         ? `Interactive 3D WebGL orbital topology of ${stats.totalArchives} uncensorable AI archives (${humanSize(stats.totalBytes)}, ${stats.seeders} live seeders) on NostrFace.`
         : "Interactive 3D WebGL orbital topology of NostrFace open-weight AI BitTorrent swarms.";
+      pageOgImage = "https://nostrface.co/og/page/swarm-3d.png";
+      pageOgAlt = "3D Swarm Galaxy on NostrFace — live orbital BitTorrent topology";
       fallbackHtml = renderSwarmSsr(stats, ssrOpts);
     } else if (cleanPath === "/swarm") {
       pageTitle = "Swarm Health & Seeding — NostrFace";
+      pageOgImage = "https://nostrface.co/og/page/swarm.png";
+      pageOgAlt = "Live BitTorrent Swarm Health & Seeding on NostrFace";
       fallbackHtml = renderSwarmSsr(stats, ssrOpts);
     } else if (pendingRepo) {
       pageTitle = `${pendingRepo.repoId} — Archive on NostrFace`;
       pageDesc = `View live archival progress or archive ${pendingRepo.repoId} on NostrFace — zero-disk SHA-256 verification, BEP-52 hybrid torrent, signed Nostr kind:2003 event.`;
+      pageOgImage = "https://nostrface.co/og/page/archive.png";
+      pageOgAlt = `Archive ${pendingRepo.repoId} on NostrFace — zero-disk SHA-256 verification`;
       fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/archive") {
       pageTitle = "Archive a Hugging Face Repository — NostrFace";
       pageDesc =
         "Paste any public Hugging Face model or dataset URL. Workers stream-hash every file in RAM (zero disk), verify upstream SHA-256 digests, and publish signed BEP-52 kind:2003 Nostr events.";
+      pageOgImage = "https://nostrface.co/og/page/archive.png";
+      pageOgAlt = "Archive any Hugging Face model or dataset on NostrFace with zero local disk";
+      fallbackHtml = renderHomeSsr(stats, ssrOpts);
+    } else if (cleanPath === "/publish") {
+      pageTitle = "Publish & Claim Models on Nostr — NostrFace";
+      pageDesc =
+        "Sign NIP-35 kind:2003 model releases with your Nostr keypair, claim official AI lab repos via README badge, and receive direct NIP-57 Lightning Zaps.";
+      pageOgImage = "https://nostrface.co/og/page/publish.png";
+      pageOgAlt = "Publish & Claim Open-Weight AI Models on NostrFace";
       fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/cli") {
       pageTitle = "nf CLI & Self-Hosted Relay — NostrFace";
+      pageOgImage = "https://nostrface.co/og/page/cli.png";
+      pageOgAlt = "nf Rust & Go CLI and Self-Hosted NostrFace Relay";
       fallbackHtml = renderCliSsr(ssrOpts);
     } else if (cleanPath === "/guides") {
       pageTitle = "Visual How-To Guides — NostrFace";
       pageDesc =
-        "Step-by-step visual guides for pulling open-weight models with nf/nf-go, HF_ENDPOINT for Python & vLLM, Ollama/llama.cpp GGUFs, zero-copy cross-seeding, Nostr verification, and relays.";
+        "Step-by-step visual guides for zero-terminal offline laptop AI, nf/nf-go CLI, HF_ENDPOINT for Python & vLLM, Ollama/llama.cpp GGUFs, zero-copy cross-seeding, Nostr verification, and lab claims.";
+      pageOgImage = "https://nostrface.co/og/page/guides.png";
+      pageOgAlt = "NostrFace Operator Field Manual — 18 Visual Open-Weight AI Guides";
       fallbackHtml = renderCliSsr(ssrOpts);
-    } else if (matchedGuideMeta) {
+    } else if (matchedGuideMeta && matchedGuideSlug) {
       pageTitle = matchedGuideMeta.title;
       pageDesc = matchedGuideMeta.description;
+      pageOgImage = `https://nostrface.co/og/guide/${encodeURIComponent(matchedGuideSlug)}.png`;
+      pageOgAlt = matchedGuideMeta.title;
       fallbackHtml = renderCliSsr(ssrOpts);
     } else if (cleanPath === "/donate" || cleanPath === "/donation") {
       pageTitle = "Donate — NostrFace";
+      pageOgImage = "https://nostrface.co/og/page/donate.png";
+      pageOgAlt = "Donate to NostrFace — Fund the Uncensorable Open-Weight AI Commons";
       fallbackHtml = renderDonateSsr(ssrOpts);
+    } else if (cleanPath === "/settings") {
+      pageTitle = "Settings — Relays, Signer & Web of Trust — NostrFace";
+      pageDesc =
+        "Configure custom Nostr relays, NIP-07/NIP-46 signer, and Web of Trust publisher filtering on NostrFace.";
+      pageOgImage = "https://nostrface.co/og/page/settings.png";
+      pageOgAlt = "NostrFace Settings — Relays, Signer & Web of Trust";
+      fallbackHtml = renderHomeSsr(stats, ssrOpts);
     } else if (cleanPath === "/privacy") {
       pageTitle = "Privacy Policy — NostrFace";
       fallbackHtml = renderPrivacySsr(ssrOpts);

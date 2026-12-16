@@ -23,11 +23,34 @@ function humanSize(bytes) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let v = bytes;
   let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
+  while (v >= 1000 && u < units.length - 1) {
+    v /= 1000;
     u++;
   }
-  return `${v >= 100 || u === 0 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+  return `${u === 0 || (v >= 100 && u < 4) ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+}
+
+function wrapLines(text, maxChars, maxLines = 2) {
+  const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (next.length <= maxChars) {
+      cur = next;
+    } else {
+      if (cur) lines.push(cur);
+      if (lines.length >= maxLines) {
+        const last = lines[maxLines - 1];
+        lines[maxLines - 1] = last.length >= maxChars ? last.slice(0, maxChars - 1) + "\u2026" : last + "\u2026";
+        return lines;
+      }
+      cur = w.length > maxChars ? w.slice(0, maxChars - 1) + "\u2026" : w;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines;
 }
 
 function seederBlocks(seeders) {
@@ -281,5 +304,122 @@ export function buildProfileOgSvg(p) {
   <!-- Footer -->
   <text x="64" y="568" font-family="JetBrains Mono" font-weight="400" font-size="16" fill="#7D9487">nostrface.co/p/${esc(trunc(p.slug || p.shortNpub || "", 36))}</text>
   <text x="1136" y="568" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="16" fill="#39FF88">ED25519 SIGNED <tspan fill="#5E7368" font-weight="400">· KIND:2003 · MIT</tspan></text>
+</svg>`;
+}
+
+/**
+ * Build 1200x630 SVG for any NostrFace menu page (/og/page/:slug.png)
+ * or Field Manual guide (/og/guide/:slug.png).
+ */
+export function buildPageOgSvg(spec) {
+  const accent = spec.accent || "#39FF88";
+  const accentTint =
+    accent === "#4DD8FF"
+      ? "rgba(77,216,255,0.12)"
+      : accent === "#FFB000"
+        ? "rgba(255,176,0,0.12)"
+        : "rgba(57,255,136,0.12)";
+  const accentBorder =
+    accent === "#4DD8FF"
+      ? "rgba(77,216,255,0.42)"
+      : accent === "#FFB000"
+        ? "rgba(255,176,0,0.42)"
+        : "rgba(57,255,136,0.42)";
+
+  const topTag = spec.kicker || "NOSTRFACE";
+  const badge = renderPill(0, 0, topTag.toUpperCase(), {
+    color: accent,
+    bg: accentTint,
+    border: accentBorder,
+    fontSize: 13,
+  });
+  const xBadge = 1136 - badge.w;
+
+  const titleLines = wrapLines(spec.title || "NostrFace", 32, 2);
+  const titleSize = titleLines.length > 1 ? 46 : (titleLines[0]?.length ?? 0) > 26 ? 48 : 56;
+  const titleStartY = titleLines.length > 1 ? 186 : 204;
+  const titleSvg = titleLines
+    .map(
+      (line, idx) =>
+        `<text x="64" y="${titleStartY + idx * 56}" font-family="Space Grotesk" font-weight="700" font-size="${titleSize}" fill="#F4F9F6">${esc(line)}</text>`,
+    )
+    .join("");
+
+  const subStartY = titleLines.length > 1 ? 286 : 252;
+  const subLines = wrapLines(spec.subtitle || "", 76, 2);
+  const subSvg = subLines
+    .map(
+      (line, idx) =>
+        `<text x="64" y="${subStartY + idx * 28}" font-family="JetBrains Mono" font-weight="400" font-size="18" fill="#8DA898">${esc(line)}</text>`,
+    )
+    .join("");
+
+  // Optional 3-card metrics / highlights strip
+  const cards = (spec.cards || []).slice(0, 3);
+  const cardsY = 342;
+  const cardsSvg =
+    cards.length > 0
+      ? cards
+          .map((c, i) => {
+            const cardW = cards.length === 3 ? 344 : cards.length === 2 ? 524 : 1072;
+            const gap = 20;
+            const cx = 64 + i * (cardW + gap);
+            const valColor = c.accent || (i === 0 ? accent : "#F4F9F6");
+            const valSize = String(c.value || "").length > 18 ? 22 : String(c.value || "").length > 12 ? 28 : 36;
+            return `<g transform="translate(${cx}, ${cardsY})">
+              <rect x="0" y="0" width="${cardW}" height="128" rx="8" fill="#0B1014" stroke="#22362C" stroke-width="1.5"/>
+              <text x="22" y="34" font-family="JetBrains Mono" font-weight="700" font-size="12" fill="#7D9487">${esc(trunc(c.label || "", 28))}</text>
+              <text x="22" y="82" font-family="Space Grotesk" font-weight="700" font-size="${valSize}" fill="${valColor}">${esc(trunc(c.value || "", 26))}</text>
+              <text x="22" y="110" font-family="JetBrains Mono" font-weight="400" font-size="13" fill="#8DA898">${esc(trunc(c.sub || "", 34))}</text>
+            </g>`;
+          })
+          .join("")
+      : "";
+
+  // Bottom pills or command strip
+  let stripSvg = "";
+  if (spec.command) {
+    stripSvg = `<rect x="64" y="486" width="1072" height="44" rx="6" fill="#06090B" stroke="#1E3027" stroke-width="1"/>
+      <text x="84" y="514" font-family="JetBrains Mono" font-weight="700" font-size="16" fill="${accent}">$</text>
+      <text x="108" y="514" font-family="JetBrains Mono" font-weight="400" font-size="16" fill="#E6EDE8">${esc(trunc(spec.command, 78))}</text>`;
+  } else if (Array.isArray(spec.pills) && spec.pills.length > 0) {
+    let px = 64;
+    const parts = [];
+    for (let i = 0; i < spec.pills.length; i++) {
+      const p = renderPill(px, 492, String(spec.pills[i]).toUpperCase(), {
+        color: i === 0 ? accent : "#C4D6CB",
+        bg: i === 0 ? accentTint : "#0E1519",
+        border: i === 0 ? accentBorder : "#24372E",
+        fontSize: 13,
+      });
+      if (px + p.w > 1136) break;
+      parts.push(p.svg);
+      px += p.w + 10;
+    }
+    stripSvg = parts.join("");
+  }
+
+  const routeLabel = spec.routePath ? `nostrface.co${spec.routePath}` : "nostrface.co";
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  ${renderGridDefs()}
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#g)"/>
+  <rect width="1200" height="630" fill="url(#glow1)"/>
+  <rect width="1200" height="630" fill="url(#glow2)"/>
+  <rect x="24" y="24" width="1152" height="582" rx="10" fill="none" stroke="#1E3128" stroke-width="1.5"/>
+
+  ${renderBrandMark(64, 56)}
+  <g transform="translate(${xBadge}, 59)">${badge.svg}</g>
+  <line x1="64" y1="120" x2="1136" y2="120" stroke="#1A2A23" stroke-width="1"/>
+
+  ${titleSvg}
+  ${subSvg}
+  ${cardsSvg}
+  ${stripSvg}
+
+  <!-- Footer -->
+  <text x="64" y="574" font-family="JetBrains Mono" font-weight="400" font-size="16" fill="#7D9487">${esc(trunc(routeLabel, 48))}</text>
+  <text x="1136" y="574" text-anchor="end" font-family="JetBrains Mono" font-weight="700" font-size="16" fill="#39FF88">NOSTR · TOR .ONION · NSITE <tspan fill="#5E7368" font-weight="400">· MIT</tspan></text>
 </svg>`;
 }
