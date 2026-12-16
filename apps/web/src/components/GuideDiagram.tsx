@@ -603,5 +603,46 @@ function renderSvg(slug: string) {
           <text x="598" y="170" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="9.5">zero timestamp hijacking</text>
         </svg>
       );
+
+    case "beginners":
+      return (
+        <svg viewBox="0 0 820 206" className="w-full h-auto block" role="img" aria-label="Zero-terminal beginner workflow to run open-weight AI offline">
+          <rect x="1" y="1" width="818" height="204" rx="8" fill="var(--ow-bg)" stroke="var(--ow-edge)" />
+
+          <rect x="20" y="34" width="174" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="34" y="60" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">1. PICK A .GGUF</text>
+          <text x="34" y="84" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700">Starter Pack</text>
+          <text x="34" y="106" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">0.6 GB – 4.2 GB</text>
+          <text x="34" y="124" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Single file for</text>
+          <text x="34" y="140" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">normal laptops</text>
+
+          <path d="M194 103 L226 103" fill="none" stroke="var(--ow-primary)" strokeWidth="2" />
+
+          <rect x="228" y="34" width="174" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-info)" strokeWidth="1.6" />
+          <text x="242" y="60" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">2. DOWNLOAD</text>
+          <text x="242" y="84" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700">No Terminal</text>
+          <text x="242" y="106" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">Files tab in browser</text>
+          <text x="242" y="124" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">or qBittorrent</text>
+          <text x="242" y="140" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">(Win / Mac / Linux)</text>
+
+          <path d="M402 103 L434 103" fill="none" stroke="var(--ow-info)" strokeWidth="2" />
+
+          <rect x="436" y="34" width="174" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
+          <text x="450" y="60" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">3. OPEN IN APP</text>
+          <text x="450" y="84" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700">100% Open Source</text>
+          <text x="450" y="106" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">• KoboldCpp</text>
+          <text x="450" y="124" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">• Jan Desktop</text>
+          <text x="450" y="142" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">• GPT4All</text>
+
+          <path d="M610 103 L642 103" fill="none" stroke="var(--ow-primary)" strokeWidth="2" />
+
+          <rect x="644" y="34" width="156" height="138" rx="6" fill="var(--ow-panel)" stroke="var(--ow-warn)" strokeWidth="1.6" />
+          <text x="658" y="60" fill="var(--ow-warn)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">4. CHAT OFFLINE</text>
+          <text x="658" y="84" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="12" fontWeight="700">Zero Cloud</text>
+          <text x="658" y="106" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10">✓ Works with</text>
+          <text x="658" y="122" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10">  Wi-Fi turned off</text>
+          <text x="658" y="142" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">✓ Zero accounts</text>
+        </svg>
+      );
   }
 }

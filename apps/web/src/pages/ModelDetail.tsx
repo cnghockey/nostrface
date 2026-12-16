@@ -1201,6 +1201,13 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                     <Link to="/guides/quickstart" className="hover:text-primary hover:underline">
                       30s Quickstart
                     </Link>
+                    <span className="text-edge-strong">·</span>
+                    <Link
+                      to="/guides/beginners"
+                      className="text-info hover:text-primary hover:underline font-medium"
+                    >
+                      No-CLI Desktop Guide →
+                    </Link>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <Button variant="secondary" size="sm" onClick={seedThis}>

@@ -754,6 +754,11 @@ const GUIDE_SSR_META: Record<string, { title: string; description: string }> = {
     description:
       "Zero-KYC cryptographic model claiming for AI labs: declare your npub in README.md, sign canonical Packing v1.1 kind:2003 releases, receive direct NIP-57 Zaps, and turn indexers into co-signers.",
   },
+  beginners: {
+    title: "DOC-18: Run Private AI Offline on Your Laptop (Zero Terminal Guide) — NostrFace",
+    description:
+      "No-terminal beginner guide, curated laptop Starter Pack (.gguf), and 100% open-source offline desktop clients for Windows, macOS, and Linux (KoboldCpp, Jan, GPT4All, Ollama).",
+  },
 };
 
 function buildSitemapXml(stats: RelayStats | null): string {

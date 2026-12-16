@@ -36,6 +36,7 @@ import {
   type GuideTab,
 } from "../lib/guides";
 import GuideDiagram from "../components/GuideDiagram";
+import BeginnerToolkit from "../components/BeginnerToolkit";
 import { Button, Panel } from "../components/ui";
 
 /** Safely render inline `code` and **bold** spans without raw HTML injection. */
@@ -459,6 +460,9 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
             caption={guide.diagramCaption}
           />
 
+          {/* Interactive Starter Pack & Windows/Mac/Linux Offline Client Matrix for Beginners */}
+          {guide.slug === "beginners" && <BeginnerToolkit />}
+
           {/* Execution Steps */}
           <div className="space-y-5">
             {guide.steps.map((step, i) => (
@@ -648,6 +652,24 @@ function GuidesHubView() {
   return (
     <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
       {/* Top Split Mission Control Hero (Stitch Field Manual Hub) */}
+      <Panel className="p-4 sm:p-5 border-primary/45 bg-primary-tint/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
+            NEW TO LOCAL AI? // ZERO TERMINAL NEEDED
+          </div>
+          <p className="text-sm text-ink leading-snug">
+            Just want to download a small model and chat offline on Windows, Mac, or Linux? Start with our{" "}
+            <strong>Starter Pack &amp; Open-Source Desktop Apps Guide</strong> (KoboldCpp, Jan, GPT4All).
+          </p>
+        </div>
+        <Link
+          to="/guides/beginners"
+          className="inline-flex items-center gap-1.5 shrink-0 rounded border border-primary bg-primary px-3.5 py-2 font-mono text-xs font-semibold text-on-primary hover:opacity-90 transition-opacity"
+        >
+          Open Beginner Guide →
+        </Link>
+      </Panel>
+
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Left: Mission Title & Goal Selector */}
         <Panel className="lg:col-span-6 p-5 sm:p-6 flex flex-col justify-between gap-5">

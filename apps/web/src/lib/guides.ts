@@ -1,6 +1,6 @@
 /**
  * NostrFace Operator Field Manual (`/guides` & `/guides/:slug`).
- * 17 original technical dossiers (`DOC-01` .. `DOC-17`) across 6 mission tracks:
+ * 18 original technical dossiers (`DOC-01` .. `DOC-18`) across 6 mission tracks:
  * starts with Nostr-native fundamentals (open weights, why decentralization matters,
  * Nostr, Nsite/Blossom) followed by hands-on CLI, inference, seeding, trust, and OPSEC playbooks.
  */
@@ -93,6 +93,25 @@ export const GUIDE_CATEGORIES: { id: GuideCategory; code: string; label: string 
 ];
 
 export const HERO_MISSION_GOALS: HeroMissionGoal[] = [
+  {
+    id: "beginners",
+    label: "Beginners (No CLI)",
+    slug: "beginners",
+    docCode: "DOC-18",
+    command: "1. Pick a Starter .gguf  →  2. Download in Browser  →  3. Double-Click in KoboldCpp or Jan",
+    outputLines: [
+      { text: "[step 1] pick a small .gguf file (0.6 GB – 4.2 GB) that fits your laptop RAM", tone: "info" },
+      { text: "[step 2] download in Chrome/Firefox or qBittorrent — zero terminal needed", tone: "dim" },
+      { text: "[step 3] open in KoboldCpp, Jan, or GPT4All (100% open-source, Win/Mac/Linux)", tone: "ok" },
+      { text: "[offline] unplug Wi-Fi and chat privately with zero accounts or cloud", tone: "ok" },
+    ],
+    badges: [
+      { label: "ZERO TERMINAL", tone: "ok" },
+      { label: "STARTER PACK", tone: "info" },
+      { label: "100% OFFLINE", tone: "warn" },
+    ],
+    statusTag: "NO_CLI_NEEDED",
+  },
   {
     id: "pull",
     label: "Pull Weights",
@@ -1509,6 +1528,135 @@ sudo systemctl enable --now nostrface-seeder`,
       },
     ],
     cta: { label: "Open Browser Publisher", to: "/publish" },
+  },
+  {
+    docCode: "DOC-18",
+    slug: "beginners",
+    shortTitle: "Beginner Desktop Guide (No CLI)",
+    category: "fundamentals",
+    badge: "START HERE",
+    readTime: "4 min",
+    title: "Run Private AI Offline on Your Laptop — Zero Terminal Guide",
+    summary:
+      "Plain-English guide for normal people: pick a small Starter Pack .gguf file, download it right in your browser (or qBittorrent), and chat 100% offline with open-source desktop apps on Windows, macOS, or Linux — no terminal, no Nostr knowledge, and no accounts required.",
+    oneLiner: "Download one .gguf file → Open in KoboldCpp, Jan, or GPT4All → Chat 100% offline",
+    schematicTitle: "Zero-Terminal Offline AI Flow (Windows · macOS · Linux)",
+    schematicFigure: "FIG 18.1 // ZERO_TERMINAL_OFFLINE_CHAT",
+    schematicTransport: "Browser or qBittorrent → Single .gguf → KoboldCpp / Jan / GPT4All",
+    diagramCaption:
+      "You don't need a terminal, curl, or Nostr account to run open-weight AI. Download one small .gguf file and open it in any open-source offline desktop app.",
+    highlights: [
+      "Zero terminal, zero curl, zero Nostr jargon required",
+      "6 real Starter Pack .gguf models matched to 4 GB / 8 GB / 16 GB laptops",
+      "100% open-source, offline apps for Windows, macOS, and Linux (KoboldCpp, Jan, GPT4All)",
+      "Plain-English guide to opening Terminal if you ever want the optional 1-line browser chat",
+    ],
+    featured: true,
+    steps: [
+      {
+        shortLabel: "01 Pick Format",
+        title: "Rule #1: Always look for a single .gguf file (not .safetensors)",
+        body: "Most beginners get stuck because they download a raw developer folder (`.safetensors` — dozens of giant files meant for data-center servers). For a normal Windows, Mac, or Linux laptop, **only look for `.gguf` files**. A `.gguf` file packs an entire AI brain into **one single file** you can open in a desktop app. Simple memory rule of thumb: **pick a file whose size in GB is smaller than half your computer's RAM** (e.g., a `2–4 GB` file runs smoothly on an `8 GB` laptop; `4–8 GB` on a `16 GB` laptop). If a page lists multiple `.gguf` sizes, grab **just one** ending in `Q4_K_M.gguf` or `Q4_K_XL.gguf`.",
+        callout: {
+          tone: "ok",
+          title: "Not sure what to pick? Start with Qwen3 1.7B (1.8 GB) or Gemma 4 E4B (4.2 GB)",
+          body: "Both are listed in the Starter Pack cards above. Clicking 'Open Files & Download' takes you straight to the exact file list so you don't have to guess.",
+        },
+      },
+      {
+        shortLabel: "02 Download File",
+        title: "Download that ONE .gguf file (no terminal needed)",
+        body: "You have two easy point-and-click ways to download your model file from any NostrFace model page:",
+        tabs: [
+          {
+            id: "browser",
+            label: "Option A: Direct in Your Web Browser (Easiest)",
+            description:
+              "Works in Chrome, Firefox, Edge, Brave, or Safari with zero extra software — best for 0.6 GB to 5 GB starter models:",
+            commands: [
+              {
+                label: "3 CLICKS IN YOUR BROWSER",
+                cmd: "1. Click any Starter Pack card above → opens the model's Files tab\n2. Find the single .gguf file (e.g. Qwen3-1.7B-Q8_0.gguf)\n3. Click the Download button on the right side of that row",
+              },
+            ],
+          },
+          {
+            id: "torrent",
+            label: "Option B: qBittorrent / Transmission (Resumable P2P)",
+            description:
+              "Best for larger files or slow internet — if your Wi-Fi drops, it resumes cleanly right where it left off:",
+            commands: [
+              {
+                label: "ZERO-TERMINAL BIT-TORRENT",
+                cmd: "1. Install qBittorrent (free, open-source, Win/Mac/Linux)\n2. On the NostrFace model page, click BitTorrent → Magnet Link\n3. When qBittorrent pops up, UNCHECK everything except the ONE .gguf file you want, then click OK",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        shortLabel: "03 Open & Chat",
+        title: "Open your .gguf file and chat 100% offline",
+        body: "Once your `.gguf` file finishes downloading into your `Downloads` folder, you can literally unplug your internet cable or turn off Wi-Fi. Open it in any of our open-source desktop apps:",
+        tabs: [
+          {
+            id: "koboldcpp",
+            label: "KoboldCpp (Fastest — Zero Install)",
+            description: "Works identically on Windows, macOS, and Linux from a single downloaded file:",
+            commands: [
+              {
+                label: "3-CLICK OFFLINE CHAT",
+                cmd: "1. Download koboldcpp (Windows .exe, macOS, or Linux) from GitHub Releases\n2. Double-click it → click 'Browse' next to Model → select your .gguf file\n3. Click 'Launch' → your browser automatically opens a private offline chat!",
+              },
+            ],
+          },
+          {
+            id: "jan",
+            label: "Jan (ChatGPT-Style Desktop App)",
+            description: "Full offline desktop app with saved chat history, threads, and zero accounts:",
+            commands: [
+              {
+                label: "IMPORT INTO JAN",
+                cmd: "1. Install Jan (jan.ai) for Windows, macOS, or Linux\n2. Open Jan → go to Settings → Local Models (or Llama.cpp Engine) → Import Model\n3. Select your downloaded .gguf file → click New Chat and start talking offline",
+              },
+            ],
+          },
+          {
+            id: "gpt4all",
+            label: "GPT4All (Chat + Your Own PDFs)",
+            description: "Beginner-friendly open-source desktop GUI with offline document search:",
+            commands: [
+              {
+                label: "LOAD IN GPT4ALL",
+                cmd: "1. Install GPT4All for Windows, macOS, or Linux\n2. Copy your .gguf file into GPT4All's Models folder (shown in Settings → Application)\n3. Restart GPT4All, pick your model from the top dropdown, and chat offline",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        shortLabel: "04 Optional 1-Line",
+        title: "Optional: Our 1-Line Browser Chat Shortcut (plus how to open Terminal)",
+        body: "Prefer an all-in-one shortcut that downloads, checks file integrity automatically, and opens a clean browser chat at **`http://localhost:8080`**? You can run our open-source `nf` tool in a terminal window. **Never opened a terminal before? Here is how:**\n- **Windows:** Press the `Win` key, type `PowerShell`, and click **Windows PowerShell** (or download `nf.exe` directly from our GitHub Releases — no `curl` required).\n- **macOS:** Press `Cmd + Space`, type `Terminal`, and press `Enter`.\n- **Linux:** Press `Ctrl + Alt + T`.",
+        commands: [
+          {
+            label: "STEP 1 — INSTALL NF (MACOS / LINUX; WINDOWS USERS CAN GRAB NF.EXE FROM /CLI)",
+            cmd: "curl -fsSL https://nostrface.co/install.sh | sh",
+          },
+          {
+            label: "STEP 2 — DOWNLOAD, VERIFY & START LOCAL CHAT SERVER",
+            cmd: "nf run Qwen/Qwen3-1.7B-GGUF --port 8080",
+            note: "When it says listening on 127.0.0.1:8080, open http://localhost:8080 in Chrome, Firefox, or Safari and start chatting offline!",
+          },
+        ],
+        callout: {
+          tone: "info",
+          title: "What does http://localhost:8080 mean?",
+          body: "'localhost' is your own computer — nothing leaves your laptop. Opening http://localhost:8080 in your normal web browser gives you a private ChatGPT-style window powered 100% by the model on your hard drive.",
+        },
+      },
+    ],
+    cta: { label: "Browse All Starter .gguf Models", to: "/discover?format=gguf" },
   },
 ];
 
