@@ -71,7 +71,8 @@ const HASH_CACHE_DIR = argVal(
 const SNAPSHOT_URL =
   process.env.ARCHIVER_SNAPSHOT_URL || "http://127.0.0.1:7777/snapshot.json";
 const PUBLISH_RELAYS = (
-  process.env.ARCHIVER_RELAYS || "ws://127.0.0.1:7777,wss://relay2.nostrface.co"
+  process.env.ARCHIVER_RELAYS ||
+    "ws://127.0.0.1:7777,wss://relay2.nostrface.co,wss://relay3.nostrface.co"
 )
   .split(",")
   .map((s) => s.trim())

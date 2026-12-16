@@ -27,7 +27,11 @@ export const DEFAULT_RELAYS: string[] = isOnionOrigin()
   ? [`ws://${window.location.host}/relay`, ONION_RELAY2_URL]
   : import.meta.env.DEV
     ? ["ws://127.0.0.1:7777"]
-    : ["wss://relay.nostrface.co", "wss://relay2.nostrface.co"];
+    : [
+        "wss://relay.nostrface.co",
+        "wss://relay2.nostrface.co",
+        "wss://relay3.nostrface.co",
+      ];
 
 /** Default Web-of-Trust follow list: NostrFace's primary swarm scraper/importer
  *  pubkey so fresh visitors see Trusted swarm health on first load (users can

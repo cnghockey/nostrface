@@ -110,6 +110,7 @@ interface ResolvedProfile {
 
 const RELAY_ORIGINS = [
   { id: "eu", url: "https://relay.nostrface.co" },
+  { id: "de", url: "https://relay3.nostrface.co" },
   { id: "us", url: "https://relay2.nostrface.co" },
 ] as const;
 const ONION_HOST = "nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion";
@@ -462,7 +463,7 @@ function buildLlmsTxt(stats: RelayStats | null): string {
     "> Uncensorable open-weight AI model & dataset archive indexed via cryptographically signed Nostr kind:2003 events and distributed peer-to-peer over BEP-52 hybrid BitTorrent v1+v2 swarms and HTTP WebSeeds.",
     "",
     "- Canonical Web: https://nostrface.co",
-    "- Default Nostr Relays (WebSocket): wss://relay.nostrface.co (EU), wss://relay2.nostrface.co (US)",
+    "- Default Nostr Relays (WebSocket): wss://relay.nostrface.co (UK), wss://relay3.nostrface.co (DE), wss://relay2.nostrface.co (US)",
     `- Tor v3 .onion Mirror: ${ONION_URL}`,
     `- Tor v3 .onion Relay: ${ONION_RELAY}`,
     "- Source Code (MIT): https://github.com/nostrface/nostrface",
@@ -491,7 +492,8 @@ function buildLlmsTxt(stats: RelayStats | null): string {
     "- GET https://nostrface.co/api/stats.json — Live catalog counts and parsed archive summaries",
     "- GET https://nostrface.co/api/catalog.json — Raw cryptographically signed Nostr kind:2003 & kind:2005 events",
     "- GET https://nostrface.co/sitemap.xml — Full index of model & dataset pages",
-    "- WSS wss://relay.nostrface.co — Primary Nostr NIP-01 / NIP-35 WebSocket relay (EU)",
+    "- WSS wss://relay.nostrface.co — Primary Nostr NIP-01 / NIP-35 WebSocket relay (UK)",
+    "- WSS wss://relay3.nostrface.co — Secondary Nostr NIP-01 / NIP-35 WebSocket mirror (DE)",
     "- WSS wss://relay2.nostrface.co — Secondary Nostr NIP-01 / NIP-35 WebSocket mirror (US)",
     "- Tor .onion Relays: ws://nostrfacer765mwwdv5rktad4zxdbs33x3d2bbnxpkd4juk4f6v5ityd.onion/relay (EU), ws://nfrelayts5ygocgfl3ndw7xehmh2mvpnqab7v4pfvtkssn7dyr4ptcqd.onion (US)",
     "",

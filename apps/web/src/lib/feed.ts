@@ -84,7 +84,11 @@ interface HttpSingleModel {
 const STATS_CACHE_KEY = "stats:v1";
 
 function isNostrFaceRelay(url: string): boolean {
-  return url.includes("relay.nostrface.co") || url.includes("relay2.nostrface.co");
+  return (
+    url.includes("relay.nostrface.co") ||
+    url.includes("relay2.nostrface.co") ||
+    url.includes("relay3.nostrface.co")
+  );
 }
 
 function canUseEdgeApi(relays: string[]): boolean {

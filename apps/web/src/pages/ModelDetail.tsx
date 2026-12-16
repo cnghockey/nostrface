@@ -370,7 +370,11 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
       return nip19.neventEncode({
         id: activeModel.event.id,
         author: activeModel.event.pubkey,
-        relays: ["wss://relay.nostrface.co", "wss://relay2.nostrface.co"],
+        relays: [
+          "wss://relay.nostrface.co",
+          "wss://relay2.nostrface.co",
+          "wss://relay3.nostrface.co",
+        ],
       });
     } catch {
       return activeModel.event.id;

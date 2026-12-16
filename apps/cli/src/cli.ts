@@ -215,6 +215,7 @@ function engineOptions(args: ParsedArgs): EngineOptions {
 export const DEFAULT_CLI_RELAYS = [
   "wss://relay.nostrface.co",
   "wss://relay2.nostrface.co",
+  "wss://relay3.nostrface.co",
 ];
 
 function envRelays(): string[] {
