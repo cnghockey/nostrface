@@ -1790,13 +1790,18 @@ export default {
       }
       try {
         const png = await renderSvgToPng(buildPageOgSvg(spec), env, url.origin);
+        const hasLiveStats = !needsStats || stats !== null;
         const res = new Response(png as unknown as BodyInit, {
           headers: {
             "Content-Type": "image/png",
-            "Cache-Control": "public, max-age=900, stale-while-revalidate=3600",
+            "Cache-Control": hasLiveStats
+              ? "public, max-age=900, stale-while-revalidate=3600"
+              : "public, max-age=30",
           },
         });
-        await cache.put(cacheKey, res.clone());
+        if (hasLiveStats) {
+          await cache.put(cacheKey, res.clone());
+        }
         return res;
       } catch {
         return env.ASSETS.fetch(new Request(`${url.origin}/og-image.png`));

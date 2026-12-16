@@ -346,7 +346,7 @@ export function buildPageOgSvg(spec) {
     .join("");
 
   const subStartY = titleLines.length > 1 ? 286 : 252;
-  const subLines = wrapLines(spec.subtitle || "", 76, 2);
+  const subLines = wrapLines(spec.subtitle || "", 90, 2);
   const subSvg = subLines
     .map(
       (line, idx) =>
