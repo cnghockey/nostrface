@@ -162,6 +162,30 @@ export interface RelayHandle {
   close(): Promise<void>;
 }
 
+/** Event kinds persisted by this NostrFace relay. Ephemeral (20000-29999) are
+ * fanned out without storage per NIP-01; unrelated firehose kinds are rejected. */
+const ALLOWED_STORED_KINDS = new Set<number>([
+  0, // NIP-01 profile metadata (replaceable)
+  1, // NIP-01 notes / release posts
+  3, // NIP-02 follow list / Web of Trust (replaceable)
+  5, // NIP-09 deletion
+  1984, // NIP-56 reports
+  2003, // NIP-35 open-weight model/dataset manifest
+  2004, // model comments
+  2005, // seeding status & swarm health
+  9734, // NIP-57 zap request
+  9735, // NIP-57 zap receipt
+  10002, // NIP-65 relay list (replaceable)
+  10063, // BUD-03 Blossom server list (replaceable)
+  15128, // Nsite root site manifest (replaceable)
+  34128, // Nsite legacy per-path manifest (parameterized replaceable)
+  35128, // Nsite named site manifest (parameterized replaceable)
+]);
+
+function isEphemeralKind(kind: number): boolean {
+  return kind >= 20_000 && kind < 30_000;
+}
+
 /** Extract the `(pubkey, infohash)` key if `event` is a kind-2005 tracker-scrape report. */
 function trackerScrapeKey(event: Event): string | null {
   if (event.kind !== SWARM_HEALTH_KIND) return null;
@@ -173,22 +197,50 @@ function trackerScrapeKey(event: Event): string | null {
   return x ? `${event.pubkey}:${x}` : null;
 }
 
-/** Deduplicate tracker-scrape kind-2005 events keeping only the newest per (pubkey, infohash). */
-function compactTrackerScrapes(events: Event[]): Event[] {
-  const newestScrape = new Map<string, Event>();
+/** Deduplication key for replaceable/singleton-per-key events:
+ * - kind:2003 -> keep newest per (pubkey, infohash) (preserves revisions & multi-publisher co-signers)
+ * - kind:2005 tracker-scrape -> keep newest per (pubkey, infohash)
+ * - NIP-01 replaceable (0, 3, 10000..19999) -> keep newest per (kind, pubkey)
+ * - NIP-01 addressable (30000..39999) -> keep newest per (kind, pubkey, d-tag)
+ */
+function replacementKey(event: Event): string | null {
+  if (event.kind === 2003) {
+    const x = event.tags.find((t) => t[0] === "x")?.[1]?.toLowerCase();
+    return x ? `2003:${event.pubkey}:${x}` : null;
+  }
+  const scrape = trackerScrapeKey(event);
+  if (scrape) return `scrape:${scrape}`;
+  if (
+    event.kind === 0 ||
+    event.kind === 3 ||
+    (event.kind >= 10_000 && event.kind < 20_000)
+  ) {
+    return `rep:${event.kind}:${event.pubkey}`;
+  }
+  if (event.kind >= 30_000 && event.kind < 40_000) {
+    const d = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+    return `addr:${event.kind}:${event.pubkey}:${d}`;
+  }
+  return null;
+}
+
+/** Filter to allowed kinds and keep only the newest event per replacementKey. */
+function compactStoredEvents(events: Event[]): Event[] {
+  const newestByKey = new Map<string, Event>();
   const others: Event[] = [];
   for (const ev of events) {
-    const key = trackerScrapeKey(ev);
+    if (!ALLOWED_STORED_KINDS.has(ev.kind)) continue;
+    const key = replacementKey(ev);
     if (!key) {
       others.push(ev);
       continue;
     }
-    const prev = newestScrape.get(key);
+    const prev = newestByKey.get(key);
     if (!prev || ev.created_at > prev.created_at) {
-      newestScrape.set(key, ev);
+      newestByKey.set(key, ev);
     }
   }
-  return [...others, ...newestScrape.values()].sort(
+  return [...others, ...newestByKey.values()].sort(
     (a, b) => a.created_at - b.created_at,
   );
 }
@@ -375,6 +427,7 @@ export async function startRelay(
             continue;
           }
           if (seenIds.has(e.id)) continue;
+          if (!ALLOWED_STORED_KINDS.has(e.kind)) continue;
           if (!Number.isFinite(e.created_at) || e.created_at > nowSec + MAX_FUTURE_SKEW_SEC) {
             continue;
           }
@@ -388,7 +441,7 @@ export async function startRelay(
           seenIds.add(e.id);
           cleaned.push(e);
         }
-        stored = compactTrackerScrapes(cleaned);
+        stored = compactStoredEvents(cleaned);
         if (stored.length < raw.length) loadedCompacted = true;
       }
     } catch {
@@ -566,6 +619,14 @@ export async function startRelay(
     if (!verifyEvent(event)) {
       return { ok: false, reason: "invalid: bad signature" };
     }
+    // NIP-01 ephemeral events (20000-29999): fan out to live subscribers, never persist.
+    if (isEphemeralKind(event.kind)) {
+      sendToSubscribers(event);
+      return { ok: true, reason: "" };
+    }
+    if (!ALLOWED_STORED_KINDS.has(event.kind)) {
+      return { ok: false, reason: "restricted: kind not accepted by this relay" };
+    }
     // Reject malformed kind-2003 model events (e.g. non-hex infohash traversal) at ingest.
     if (event.kind === 2003 && !parseModelEvent(event)) {
       return { ok: false, reason: "invalid: malformed kind-2003 model event" };
@@ -577,10 +638,11 @@ export async function startRelay(
     if (event.kind === DELETION_KIND) {
       stored = applyDeletion(stored, event);
     }
-    // Replace older tracker-scrape kind-2005 from the same (pubkey, infohash)
-    const scrapeKey = trackerScrapeKey(event);
-    if (scrapeKey) {
-      const idx = stored.findIndex((e) => trackerScrapeKey(e) === scrapeKey);
+    // Replace older event sharing the same replacementKey (kind:2003 per pubkey+x,
+    // tracker-scrape kind:2005 per pubkey+x, NIP-01 replaceable & addressable kinds).
+    const repKey = replacementKey(event);
+    if (repKey) {
+      const idx = stored.findIndex((e) => replacementKey(e) === repKey);
       if (idx !== -1) {
         if (stored[idx].created_at > event.created_at) return { ok: true, reason: "" };
         stored.splice(idx, 1);
