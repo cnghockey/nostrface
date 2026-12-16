@@ -572,8 +572,8 @@ function renderSvg(slug: string) {
 
           <rect x="20" y="22" width="224" height="70" rx="6" fill="var(--ow-panel)" stroke="var(--ow-primary)" strokeWidth="1.6" />
           <text x="34" y="45" fill="var(--ow-primary)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">1. UPSTREAM REPO PROOF</text>
-          <text x="34" y="64" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="11.5" fontWeight="700">HF README.md</text>
-          <text x="34" y="81" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">nostr: npub1lab…</text>
+          <text x="34" y="64" fill="var(--ow-ink)" fontFamily="var(--font-mono)" fontSize="11.5" fontWeight="700">HF README Badge</text>
+          <text x="34" y="81" fill="var(--ow-ink-dim)" fontFamily="var(--font-mono)" fontSize="10">…badge.svg?npub=npub1…</text>
 
           <rect x="20" y="114" width="224" height="70" rx="6" fill="var(--ow-panel)" stroke="var(--ow-info)" strokeWidth="1.6" />
           <text x="34" y="137" fill="var(--ow-info)" fontFamily="var(--font-mono)" fontSize="10.5" fontWeight="700">2. LAB SIGNED RELEASE</text>

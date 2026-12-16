@@ -898,18 +898,24 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-[10px] text-ink-faint uppercase tracking-wider">
-                    <span>1. Declare your npub in HF README.md</span>
+                    <span>1. Embed badge with ?npub= in HF README.md</span>
                     <button
                       type="button"
-                      onClick={() => copy("claim-fm", "nostr: npub1<your_lab_npub>")}
+                      onClick={() =>
+                        copy(
+                          "claim-badge",
+                          `[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`,
+                        )
+                      }
                       className="text-primary hover:underline cursor-pointer"
                     >
-                      {copied === "claim-fm" ? "Copied" : "Copy"}
+                      {copied === "claim-badge" ? "Copied" : "Copy"}
                     </button>
                   </div>
-                  <pre className="text-[11px] text-ink overflow-x-auto">{`---\nnostr: npub1<your_lab_npub>\n---`}</pre>
+                  <pre className="text-[11px] text-ink overflow-x-auto whitespace-pre-wrap break-all">{`[![Archived on NostrFace](${badgeFullUrl}?npub=npub1<your_lab_npub>)](${canonicalUrl})`}</pre>
                   <div className="text-[10px] text-ink-faint">
-                    Or invisible comment: <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>
+                    Also works via YAML frontmatter (<code className="text-ink-dim">nostr: npub1…</code>) or{" "}
+                    <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>.
                   </div>
                 </div>
                 <div className="rounded border border-edge bg-panel p-2.5 space-y-1.5">
@@ -2192,6 +2198,21 @@ export default function ModelDetail({ routeType }: { routeType?: "model" | "data
                 </button>
               </div>
             </div>
+            {!activePublisherEntry?.labVerified && upstreamClaimRepo && (
+              <p className="font-mono text-[10px] text-ink-faint leading-relaxed">
+                Official lab? Append <code className="text-ink-dim">?npub=npub1…</code> to the badge URL to claim{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClaimOpen(true);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className="text-primary hover:underline cursor-pointer"
+                >
+                  Official Lab status →
+                </button>
+              </p>
+            )}
           </Panel>
 
           {/* Compact Comments preview */}

@@ -85,6 +85,18 @@ describe("extractDeclaredLabPubkeys", () => {
     expect(extractDeclaredLabPubkeys(readme)).toEqual([labPk, indexerPk]);
   });
 
+  it("parses NostrFace README badge URLs with ?npub= in Markdown and HTML", () => {
+    const readme = [
+      "# Qwen4-35B-A3B",
+      `[![Archived on NostrFace](https://nostrface.co/badge/models/Qwen/Qwen4-35B-A3B.svg?npub=${labNpub})](https://nostrface.co/Qwen/Qwen4-35B-A3B)`,
+      `<img src="https://nostrface.co/badge/models/Qwen/Qwen4-35B-A3B.svg?style=flat&amp;pubkey=${indexerPk}" />`,
+      // Non-NostrFace host must be ignored
+      `![fake](https://evil.example/badge.svg?npub=${strangerNpub})`,
+    ].join("\n");
+
+    expect(extractDeclaredLabPubkeys(readme)).toEqual([labPk, indexerPk]);
+  });
+
   it("ignores random npubs in prose and malformed tokens", () => {
     const readme = [
       "---",

@@ -4,8 +4,9 @@
  *
  * Precedence (highest wins by default, never silently overridden by recency):
  *   1. official_lab — publisher's pubkey is declared in the upstream Hugging Face
- *                     repo's README.md (`nostr:` / `nostr_npub:` YAML frontmatter,
- *                     `<!-- nostr: npub1... -->`, or `nostr-pubkey:` line).
+ *                     repo's README.md via our README badge URL (`?npub=npub1...`),
+ *                     YAML frontmatter (`nostr:` / `nostr_npub:`), invisible
+ *                     `<!-- nostr: npub1... -->` comment, or `nostr-pubkey:` line.
  *   2. trusted      — publisher is trusted by the viewer's Web of Trust
  *                     (`isTrustedAuthority`: self, local follow, or kind:3 follow).
  *   3. unverified   — any other valid Schnorr-signed kind:2003 publisher (still
@@ -71,16 +72,37 @@ function addTokensFromValue(value: string, out: Set<string>): void {
  * Extract cryptographically valid Nostr pubkeys explicitly declared by an upstream
  * repo in its README.md. Intentionally ignores random `npub1...` mentions in prose
  * to prevent false claims — only accepts:
- *   1. YAML frontmatter keys: `nostr`, `nostr_npub`, `nostr_npubs`, `nostr_pubkey`, `nostr_pubkeys`
- *   2. Explicit HTML comments: `<!-- nostr: npub1... -->` or `<!-- nostrface: npub1... -->`
- *   3. Standalone declaration lines: `nostr-pubkey: npub1...` / `nostr_npub: npub1...`
+ *   1. NostrFace README badge / archive URLs with `?npub=npub1...` (or `?pubkey=<hex>`)
+ *   2. YAML frontmatter keys: `nostr`, `nostr_npub`, `nostr_npubs`, `nostr_pubkey`, `nostr_pubkeys`
+ *   3. Explicit HTML comments: `<!-- nostr: npub1... -->` or `<!-- nostrface: npub1... -->`
+ *   4. Standalone declaration lines: `nostr-pubkey: npub1...` / `nostr_npub: npub1...`
  */
 export function extractDeclaredLabPubkeys(readmeText: string): string[] {
   if (!readmeText) return [];
   const found = new Set<string>();
   const text = readmeText.replace(/\r\n/g, "\n");
 
-  // 1. YAML frontmatter (must begin on line 1 with `---`)
+  // 1. NostrFace README badge or archive URL carrying `?npub=npub1...` / `?pubkey=...`
+  const badgeUrlRe = /https?:\/\/(?:www\.)?nostrface\.co\/[^\s"'<>)\]]+/gi;
+  let um: RegExpExecArray | null;
+  while ((um = badgeUrlRe.exec(text)) !== null) {
+    try {
+      const normalized = um[0].replace(/&amp;/gi, "&");
+      const u = new URL(normalized);
+      const host = u.hostname.toLowerCase();
+      if (host !== "nostrface.co" && host !== "www.nostrface.co") continue;
+      for (const param of ["npub", "pubkey", "nostr"]) {
+        for (const val of u.searchParams.getAll(param)) {
+          const pk = decodePubkeyToken(val);
+          if (pk) found.add(pk);
+        }
+      }
+    } catch {
+      /* ignore malformed URL */
+    }
+  }
+
+  // 2. YAML frontmatter (must begin on line 1 with `---`)
   const fmMatch = text.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
   if (fmMatch) {
     const fmLines = fmMatch[1].split("\n");

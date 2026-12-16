@@ -1426,21 +1426,33 @@ sudo systemctl enable --now nostrface-seeder`,
     diagramCaption:
       "Declaring your lab npub in upstream README.md promotes your signed kind:2003 event to #1 Official Lab precedence, routes Publisher Zaps directly to your Lightning address, and turns NostrFace Indexer into a verified co-signer.",
     highlights: [
-      "Zero KYC, zero API approval — prove repo ownership with 1 line in README.md",
+      "Zero KYC, zero API approval — append ?npub=npub1… to your NostrFace README badge",
       "Strict 3-tier precedence: Official Lab > Viewer WoT > Community (never hijacked by timestamps)",
       "Direct peer-to-peer NIP-57 Publisher Zaps + live seeder-count README SVG badge",
       "Shared Packing Standard v1.1 infohashes become multi-party reproducible-build co-signatures",
     ],
     steps: [
       {
-        shortLabel: "01 Declare Key",
-        title: "Add your lab npub to your upstream Hugging Face README.md",
-        body: "Generate a dedicated Nostr release-signing keypair for your lab (or use an existing NIP-07 hardware/extension key). Declare your public `npub1…` in your model or dataset `README.md` YAML frontmatter — or as an invisible HTML comment anywhere in the file. Because only maintainers with write access to the upstream repo can commit this line, every NostrFace client verifies it independently with zero central approval:",
+        shortLabel: "01 Embed Badge",
+        title: "Embed your NostrFace README badge with ?npub= (or frontmatter)",
+        body: "Generate a dedicated Nostr release-signing keypair for your lab (or use an existing NIP-07 key). The cleanest way to claim your repo is to embed our live seeder-count badge in your Hugging Face `README.md` with `?npub=npub1…` attached — one line gives your users a live P2P mirror badge AND cryptographically proves repo ownership with zero central approval:",
         tabs: [
           {
+            id: "badge",
+            label: "README Badge + Claim (Recommended)",
+            description: "One line adds the live seeder badge AND declares your lab's signing npub:",
+            commands: [
+              {
+                label: "README.md BADGE WITH ?npub=",
+                cmd: "[![Archived on NostrFace](https://nostrface.co/badge/models/your-org/Your-Model.svg?npub=npub1<your_lab_npub>)](https://nostrface.co/your-org/Your-Model)",
+                note: "Works in Markdown or HTML <img>. Also supports datasets via /badge/datasets/...",
+              },
+            ],
+          },
+          {
             id: "frontmatter",
-            label: "YAML Frontmatter (Recommended)",
-            description: "Add one line inside your Hugging Face README.md frontmatter block:",
+            label: "YAML Frontmatter",
+            description: "Prefer metadata-only? Add one line inside your README.md frontmatter block:",
             commands: [
               {
                 label: "README.md YAML FRONTMATTER",

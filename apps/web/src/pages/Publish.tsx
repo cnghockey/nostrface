@@ -805,16 +805,16 @@ export default function Publish() {
           <Panel className="p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
               <span className="text-primary font-semibold">Official Lab Verification</span>
-              <span className="text-ink-faint">Zero KYC</span>
+              <span className="text-ink-faint">1-Line Badge Claim</span>
             </div>
             <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-              Publishing for an AI lab? Add your <code className="text-ink">npub</code> to your upstream Hugging Face{" "}
-              <code className="text-ink">README.md</code> YAML frontmatter to automatically claim{" "}
-              <strong className="text-ink">Official Lab</strong> #1 precedence over indexers and route Publisher Zaps directly to your Lightning address:
+              Publishing for an AI lab? Just append <code className="text-ink">?npub=npub1…</code> to your NostrFace README badge URL — zero KYC, automatic{" "}
+              <strong className="text-ink">Official Lab</strong> #1 precedence over indexers, and direct Publisher Zaps:
             </p>
-            <pre className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink overflow-x-auto">{`---\nnostr: npub1<your_lab_npub>\n---`}</pre>
+            <pre className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink overflow-x-auto whitespace-pre-wrap break-all">{`[![Archived on NostrFace](https://nostrface.co/badge/${itemType === "dataset" ? "datasets" : "models"}/${idValid ? modelId.trim() : "your-org/Your-Model"}.svg?npub=npub1<your_lab_npub>)](https://nostrface.co/${itemType === "dataset" ? "datasets/" : ""}${idValid ? modelId.trim() : "your-org/Your-Model"})`}</pre>
             <p className="font-mono text-[10px] text-ink-faint">
-              Or embed <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code> anywhere in your README.{" "}
+              Also accepts YAML frontmatter (<code className="text-ink-dim">nostr: npub1…</code>) or{" "}
+              <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>.{" "}
               <a href="/guides/lab-self-publishing" className="text-primary hover:underline">
                 Read DOC-17 Lab Guide →
               </a>
