@@ -24,6 +24,7 @@ import {
   applyFacets,
   baseRows,
   facetCounts,
+  ipfsCount,
   paginate,
   readFacetState,
   textScore,
@@ -105,6 +106,7 @@ export default function Search() {
   }, [rows, s.q]);
 
   const wotFacetCounts = useMemo(() => wotCounts(rows, s), [rows, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ipfsMirrorCount = useMemo(() => ipfsCount(rows, s), [rows, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const results = useMemo(() => applyFacets(rows, s), [rows, params]); // eslint-disable-line react-hooks/exhaustive-deps
   const { slice, pages, page } = paginate(results, s.per, s.page);
@@ -139,14 +141,19 @@ export default function Search() {
     ...s.quant.map((v) => ({ key: "quant" as const, value: v, label: v })),
   ];
 
-  const hasActiveFilters = activeChips.length > 0 || s.type !== "all" || s.wot !== "all";
+  const hasActiveFilters =
+    activeChips.length > 0 || s.type !== "all" || s.wot !== "all" || s.ipfs;
   const activeFilterCount =
-    activeChips.length + (s.type !== "all" ? 1 : 0) + (s.wot !== "all" ? 1 : 0);
+    activeChips.length +
+    (s.type !== "all" ? 1 : 0) +
+    (s.wot !== "all" ? 1 : 0) +
+    (s.ipfs ? 1 : 0);
 
   const clearAll = () =>
     update({
       type: "all",
       wot: "all",
+      ipfs: false,
       format: [],
       size: [],
       license: [],
@@ -260,6 +267,36 @@ export default function Search() {
                   </label>
                 );
               })}
+            </fieldset>
+
+            {/* Mirrors (IPFS fallback) */}
+            <fieldset className="space-y-1.5 border-b border-edge pb-4">
+              <legend
+                className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint mb-2"
+                title="Filter archives with verified IPFS directory CID mirrors"
+              >
+                Mirrors
+              </legend>
+              <label className="flex items-center justify-between gap-2 py-1 px-1.5 rounded hover:bg-panel-elevated/70 cursor-pointer font-mono text-xs">
+                <span className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={s.ipfs}
+                    onChange={() => update({ ipfs: !s.ipfs })}
+                    className="rounded accent-primary shrink-0"
+                  />
+                  <span
+                    className={`truncate ${ipfsMirrorCount === 0 && !s.ipfs ? "opacity-50" : ""} ${
+                      s.ipfs ? "text-info font-semibold" : "text-ink-dim"
+                    }`}
+                  >
+                    IPFS mirror
+                  </span>
+                </span>
+                <span className="text-[11px] text-ink-faint tabular-nums shrink-0">
+                  {ipfsMirrorCount}
+                </span>
+              </label>
             </fieldset>
 
             {/* Social Graph (Web-of-Trust follow distance) */}
@@ -406,6 +443,23 @@ export default function Search() {
                   { value: "dataset", label: `Datasets (${typeCounts.dataset})` },
                 ]}
               />
+              {(ipfsMirrorCount > 0 || s.ipfs) && (
+                <button
+                  type="button"
+                  onClick={() => update({ ipfs: !s.ipfs })}
+                  aria-pressed={s.ipfs}
+                  className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                    s.ipfs
+                      ? "border-info bg-info-tint text-info"
+                      : "border-edge-strong bg-panel text-ink-dim hover:border-info/60 hover:text-info"
+                  }`}
+                  title={s.ipfs ? "Clear IPFS mirror filter" : "Show only archives with verified IPFS CIDs"}
+                >
+                  <span>IPFS</span>
+                  <span className="tabular-nums opacity-80">({ipfsMirrorCount})</span>
+                  {s.ipfs && <X className="w-3 h-3" aria-hidden="true" />}
+                </button>
+              )}
               {s.wot !== "all" && (
                 <button
                   type="button"

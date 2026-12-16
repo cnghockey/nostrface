@@ -193,6 +193,7 @@ export default function Discover({
       q: "",
       type,
       wot: "all",
+      ipfs: false,
       format: [],
       size: [],
       license: [],

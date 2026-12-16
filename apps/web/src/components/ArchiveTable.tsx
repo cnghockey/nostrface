@@ -76,7 +76,17 @@ export default function ArchiveTable({
                   </div>
                 </th>
                 <td className="py-2.5 px-1.5 whitespace-nowrap">
-                  <TypeBadge type={m.type} />
+                  <div className="inline-flex items-center gap-1">
+                    <TypeBadge type={m.type} />
+                    {m.ipfsCids.length > 0 && (
+                      <span
+                        className="inline-flex items-center rounded border border-info/40 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info"
+                        title={`${m.ipfsCids.length} verified IPFS CID mirror${m.ipfsCids.length > 1 ? "s" : ""}`}
+                      >
+                        IPFS
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="py-2.5 px-1.5 font-mono text-[11px] text-ink-dim whitespace-nowrap">
                   {fmtLabel || "—"}

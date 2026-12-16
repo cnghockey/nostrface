@@ -73,6 +73,7 @@ export interface FacetState {
   q: string;
   type: FacetType;
   wot: WotFacet;
+  ipfs: boolean;
   format: string[];
   size: string[];
   license: string[];
@@ -96,6 +97,7 @@ function list(params: URLSearchParams, key: string): string[] {
 export function readFacetState(params: URLSearchParams): FacetState {
   const typeRaw = params.get("type");
   const wotRaw = params.get("wot") as WotFacet | null;
+  const ipfsRaw = params.get("ipfs");
   const sortRaw = params.get("sort") as SortKey | null;
   const perRaw = Number(params.get("per"));
   const pageRaw = Number(params.get("page"));
@@ -103,6 +105,7 @@ export function readFacetState(params: URLSearchParams): FacetState {
     q: params.get("q") ?? "",
     type: typeRaw === "model" || typeRaw === "dataset" ? typeRaw : "all",
     wot: wotRaw && WOT_FACETS.some((w) => w.value === wotRaw) ? wotRaw : "all",
+    ipfs: ipfsRaw === "1" || ipfsRaw === "true",
     format: list(params, "format"),
     size: list(params, "size"),
     license: list(params, "license"),
@@ -121,6 +124,7 @@ export function writeFacetState(s: FacetState): URLSearchParams {
   if (s.q.trim()) p.set("q", s.q);
   if (s.type !== "all") p.set("type", s.type);
   if (s.wot !== "all") p.set("wot", s.wot);
+  if (s.ipfs) p.set("ipfs", "1");
   for (const k of LIST_KEYS) if (s[k].length > 0) p.set(k, s[k].join(","));
   if (s.sort !== "relevance") p.set("sort", s.sort);
   if (s.per !== 25) p.set("per", String(s.per));
@@ -205,12 +209,13 @@ function matchesFacets(r: Row, s: FacetState, skip?: ListFacetKey): boolean {
   return true;
 }
 
-/** Rows of the selected type + WoT scope that match the text query (pre-facet). */
-export function baseRows(rows: Row[], s: FacetState): Row[] {
+/** Rows of the selected type + WoT + IPFS mirror scope that match the text query (pre-facet). */
+export function baseRows(rows: Row[], s: FacetState, skipIpfs = false): Row[] {
   return rows.filter(
     (r) =>
       (s.type === "all" || r.m.type === s.type) &&
       matchesWot(r, s.wot) &&
+      (skipIpfs || !s.ipfs || r.m.ipfsCids.length > 0) &&
       textScore(r.m, s.q) > 0,
   );
 }
@@ -287,11 +292,12 @@ export function facetCounts(
   return counts;
 }
 
-/** Counts per WoT scope holding type + text query + list facets constant. */
+/** Counts per WoT scope holding type + text query + IPFS + list facets constant. */
 export function wotCounts(rows: Row[], s: FacetState): Record<WotFacet, number> {
   const counts: Record<WotFacet, number> = { all: 0, follows: 0, network: 0, extended: 0 };
   for (const r of rows) {
     if (s.type !== "all" && r.m.type !== s.type) continue;
+    if (s.ipfs && r.m.ipfsCids.length === 0) continue;
     if (textScore(r.m, s.q) <= 0) continue;
     if (!matchesFacets(r, s)) continue;
     counts.all += 1;
@@ -300,6 +306,16 @@ export function wotCounts(rows: Row[], s: FacetState): Record<WotFacet, number> 
     if (matchesWot(r, "extended")) counts.extended += 1;
   }
   return counts;
+}
+
+/** Count of rows carrying at least one verified IPFS CID under all other active facets. */
+export function ipfsCount(rows: Row[], s: FacetState): number {
+  let n = 0;
+  for (const r of baseRows(rows, s, true)) {
+    if (!matchesFacets(r, s)) continue;
+    if (r.m.ipfsCids.length > 0) n += 1;
+  }
+  return n;
 }
 
 export function paginate<T>(items: T[], per: number, page: number): { slice: T[]; pages: number; page: number } {
