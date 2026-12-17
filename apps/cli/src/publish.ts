@@ -229,7 +229,7 @@ export async function runPublish(
     trackers,
     urlList: input.webSeeds,
     comment: "NostrFace publish " + input.modelId,
-    createdBy: "nf-cli/0.2.0",
+    createdBy: "nf-cli/0.3.0",
     padStyle: "indexed",
     forceMultiFile: true,
     padLastFile: entries.length > 1,

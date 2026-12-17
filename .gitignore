@@ -7,3 +7,4 @@ cmd-output/
 apps/web/preview.log
 apps/web/.wrangler/
 *.local.md
+*.local.sh

@@ -4,46 +4,44 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
-## Unreleased
+## v0.3.0 (2026-12-17) — Four-Language UI, Pandora V2, IPFS Mirrors, Official Lab Claims & Relay 3
 
-Working tree after `679cc1c`. Not in the commits below.
+### 1. Four-language UI & homepage galaxy/forest doors (`3d0d09d`)
+- **Web i18n (`en`, `fr`, `de`, `zh`):** Site chrome, pages, privacy, terms, and the 18-dossier Operator Field Manual follow the browser language automatically until a locale is pinned in Settings.
+- **Header & 3D chrome:** Cleaner desktop identity chip, unified single-bar Pandora Forest HUD, and galaxy skin selector in the scene toolbar.
+- **Homepage:** Catalog telemetry leads directly into two equal portal cards — the **Swarm Galaxy** (`/swarm/3d`) and **Pandora Model Forest** (`/discover/3d`).
 
-- **Web i18n (`en`, `fr`, `de`, `zh`):** Site chrome, pages, privacy, terms, and the field manual follow the browser language until a language is pinned in Settings.
-- **Header and 3D chrome:** The desktop identity chip drops the truncated name. The forest HUD is one bar. The galaxy skin menu sits in the scene toolbar.
-- **Homepage:** Catalog numbers lead to two equal cards, galaxy (`/swarm/3d`) and forest (`/discover/3d`).
-
-## v0.3.0 — changes since `v0.2.0` (`19350dc..679cc1c`)
-
-### 1. Official Lab claims (`70547a0`, `826bde7`, `28052c6`)
+### 2. Official Lab claims (`70547a0`, `826bde7`, `28052c6`)
 - Zero-gatekeeper lab claims, strict 3-tier publisher precedence, co-signers, and **DOC-17**.
 - README SVG badges verify a claim directly with `?npub=`.
-- The claim panel is a centered dialog.
+- The claim panel is a centered native `<dialog>` modal.
 
-### 2. Seeder zaps and partial relays (`fa31995`, `0190642`, `8e2c176`, `b1ef4e6`, `820919e`)
-- **PR #12:** NIP-57 zaps to the seeders of a model.
-- Cold model URLs hydrate lineage and variants. `useCatalogIndex` stays reactive.
-- **PR #14:** Seeders and comments still show when one relay is down.
+### 3. Seeder zaps & partial-relay resilience (`fa31995`, `0190642`, `8e2c176`, `b1ef4e6`, `820919e`)
+- **PR #12:** NIP-57 Lightning zaps directly to the seeders of a model.
+- Cold model URLs hydrate lineage and variants reactively via `useCatalogIndex`.
+- **PR #14:** Seeders and comments still load when one relay is down.
 
-### 3. Catalog navigation (`b31a673`, `ead4028`)
-- **Models** and **Datasets** are top-level routes (`/models`, `/datasets`) with their own OG cards. Settings moves to the gear icon. Search has type tabs.
-- Sizes use SI decimal KB/MB/GB/TB.
+### 4. Catalog navigation & SI decimal units (`b31a673`, `ead4028`)
+- **Models** and **Datasets** promoted to top-level routes (`/models`, `/datasets`) with dedicated OG cards; Settings moved to the header gear icon; prominent `All | Models | Datasets` tabs on `/search`.
+- Sizes standardized to SI decimal (base-1000) KB/MB/GB/TB.
 
-### 4. Guides and social cards (`80c8f17`, `2348dd7`, `d8a7714`)
-- **DOC-18:** zero-terminal beginner guide, a `.gguf` starter pack, and Win/Mac/Linux FOSS clients.
-- Dynamic edge OG cards for the menu pages and the 18 guides. Subtitle wrap is 90ch, and fallback stats are not cached.
+### 5. Guides & dynamic edge OG cards (`80c8f17`, `2348dd7`, `d8a7714`)
+- **DOC-18:** Zero-terminal Beginner Guide, `.gguf` Starter Pack, and Win/Mac/Linux FOSS desktop clients (Jan, KoboldCpp, Ollama/Open WebUI, GPT4All).
+- Dynamic Cloudflare Edge OG cards for all menu pages and all 18 guides (90ch subtitle wrap, no fallback-stat caching).
 
-### 5. IPFS (`efd03bd`, `9a362e4`, `b5fc867`, `679cc1c`)
-- Relay `/stats.json` exposes `ipfsCids`. Model cards show an IPFS chip. Publish accepts a CID. The 6529 matcher only treats weight files as the Hugging Face repo.
-- Download & Use has an IPFS tab beside WebSeeds. Search and the archive table filter with `?ipfs=1`.
+### 6. Verified IPFS mirrors (`efd03bd`, `9a362e4`, `b5fc867`, `679cc1c`)
+- Relay `/stats.json` exposes `ipfsCids` (59 verified archives enriched from `6529-Collections/6529-ai`); strict weights-only matcher prevents borrowed-tokenizer cross-tagging.
+- Dedicated **`IPFS`** tab beside **`WebSeeds`** in Download & Use (`ipfs get <cid>` + public gateways), `IPFS` chips on Cards & Table rows, optional `IPFS CIDs` field on `/publish`, and one-click `IPFS` filter (`?ipfs=1`) on `/search`.
 
-### 6. Pandora V2 scenes (`bfb5022`)
-- Forest and galaxy scenes take the Pandora V2 integration, including the local demo.
+### 7. Pandora V2 scenes (`bfb5022`)
+- Forest and galaxy scenes upgraded to Pandora V2 (interactive quests, co-explore HUD, audio, skins, and flight/forest racing).
 
-### 7. Relay 3 and the archiver (`cff36f7`, `50bf1cb`, `78ab5bd`, `ded61c0`, `4109a03`)
-- Relays enforce the NostrFace kind allowlist, NIP-01 ephemeral and replaceable rules, and `(pubkey, infohash)` compaction for `kind:2003`.
-- Persistence is async and chunked. REQ sort order is cached so low-RAM relays do not stall the event loop.
-- `relay3.nostrface.co` (DE) is wired through the web, worker failover, NIP-05, CLI, and archiver.
-- Archiver file cap rises from 5,000 to 30,000. Trending models and datasets are interleaved so datasets are not starved.
+### 8. Relay 3, relay performance & bulk-sync pagination (`cff36f7`, `50bf1cb`, `78ab5bd`, `ded61c0`, `4109a03`, `4e76df5`)
+- Relays enforce the NostrFace kind allowlist, NIP-01 ephemeral/replaceable rules, and `(pubkey, infohash)` compaction for `kind:2003`, with async chunked persistence and cached `REQ` sort order.
+- Added **`relay3.nostrface.co` (DE)** across web, worker failover, NIP-05, CLI, and archiver.
+- **PR #16:** Paginated `scripts/relay-sync.mjs` (`limit: 100` with `until` cursor and strict completion gating) so bulk imports larger than 1,000 events never drop older listings on mirror relays.
+- Archiver file cap raised from 5,000 to 30,000; trending models and datasets interleaved so datasets are never starved.
+- Companion **`nf-rs v0.1.5`**: constant-RAM 1 MiB streaming hybrid hasher fixing multi-GB OOMs on low-RAM VPS cross-seeders.
 
 ---
 
