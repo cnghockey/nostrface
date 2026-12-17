@@ -12,7 +12,8 @@ import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import { loadRelays } from "../lib/store";
 import { getSocialRelation, shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
-import { downloadCommandFor, humanSize, truncHex } from "../lib/format";
+import { downloadCommandFor, humanSize, relativeTime, truncHex } from "../lib/format";
+import { tCount, usePageTitle, useT } from "../lib/i18n";
 import {
   AsciiHealthBar,
   Badge,
@@ -25,6 +26,7 @@ import {
 import HeroSwarmBackdrop from "../components/HeroSwarmBackdrop";
 import CatalogStatsStrip, { computeCatalogKpi } from "../components/CatalogStatsStrip";
 import PublisherBadge from "../components/PublisherBadge";
+import ForestPreviewCard from "../components/ForestPreviewCard";
 import Swarm3DPreviewCard from "../components/Swarm3DPreviewCard";
 import pkg from "../../package.json";
 
@@ -50,43 +52,36 @@ function archivePath(m: ParsedModelEvent): string {
   return `/model/${m.infoHashHex}`;
 }
 
-function relativeAge(createdSec: number): string {
-  const delta = Math.max(0, Math.floor(Date.now() / 1000) - createdSec);
-  if (delta < 60) return "just now";
-  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
-  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
-  const days = Math.floor(delta / 86400);
-  return days < 30 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`;
-}
-
 const COMPARISON_ROWS = [
   {
-    feature: "Index owner",
-    hub: "Company",
-    mirror: "Single server",
-    nostrface: "Nostr relays",
+    feature: "home.diff.indexOwner",
+    hub: "home.diff.company",
+    mirror: "home.diff.singleServer",
+    nostrface: "home.diff.nostrRelays",
   },
   {
-    feature: "Takedown proof",
-    hub: "No",
-    mirror: "Partial",
-    nostrface: "Yes",
+    feature: "home.diff.takedown",
+    hub: "home.diff.no",
+    mirror: "home.diff.partial",
+    nostrface: "home.diff.yes",
   },
   {
-    feature: "Verification",
-    hub: "Trust host",
-    mirror: "Manifest",
-    nostrface: "Schnorr + SHA-256",
+    feature: "home.diff.verification",
+    hub: "home.diff.trustHost",
+    mirror: "home.diff.manifest",
+    nostrface: "home.diff.schnorr",
   },
   {
-    feature: "Accounts",
-    hub: "Required",
-    mirror: "Optional",
-    nostrface: "None",
+    feature: "home.diff.accounts",
+    hub: "home.diff.required",
+    mirror: "home.diff.optional",
+    nostrface: "home.diff.none",
   },
 ];
 
 export default function Home() {
+  const t = useT();
+  usePageTitle(t("home.metaTitle"));
   const { models, status, error } = useModelFeed();
   const { index } = useSwarmHealth();
   const navigate = useNavigate();
@@ -218,8 +213,8 @@ export default function Home() {
     const unique = [...new Set(names)].slice(0, 6);
     return unique.length > 0
       ? unique.join("\n")
-      : "deepseek-ai/DeepSeek-V4.1-Flash-1214\nRadixArk/Qwen4-35B-A3B-NVFP4\nsearch models, datasets, infohashes...";
-  }, [flagshipModel, featuredModels, latestModels]);
+      : `deepseek-ai/DeepSeek-V4.1-Flash-1214\nRadixArk/Qwen4-35B-A3B-NVFP4\n${t("home.hero.searchPlaceholder")}`;
+  }, [flagshipModel, featuredModels, latestModels, t]);
 
   useEffect(() => {
     if (heroTab !== "search" || queryText.length > 0 || searchFocused) return;
@@ -305,7 +300,7 @@ export default function Home() {
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-full border border-edge-strong bg-panel-subtle/90 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-dim hover:border-primary hover:text-primary transition-colors"
-              title={`Read NostrFace v${pkg.version} release notes`}
+              title={t("home.hero.releaseTitle", { version: pkg.version })}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
               <span className="text-primary">NostrFace v{pkg.version}</span>
@@ -313,18 +308,18 @@ export default function Home() {
               <span>Nostr · Tor .onion · Nsite</span>
             </a>
             <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-ink leading-[1.08]">
-              Uncensorable AI weights,{" "}
-              <span className="text-primary">verified by math.</span>
+              {t("home.hero.title")}
+              <span className="text-primary">{t("home.hero.titleAccent")}</span>
             </h1>
             <p className="text-sm sm:text-base text-ink-dim leading-relaxed max-w-xl mx-auto">
-              An open-weight model and dataset archive indexed on decentralized Nostr relays and distributed over BitTorrent v1+v2.
+              {t("home.hero.subtitle")}
             </p>
           </div>
 
           {/* Single centered terminal widget: Search Catalog | Install nf CLI */}
           <Panel className="max-w-[660px] mx-auto text-left overflow-hidden shadow-sm">
             <div className="flex items-center justify-between gap-2 px-4 border-b border-edge bg-panel-subtle/60">
-              <div role="tablist" aria-label="Quickstart mode" className="flex items-center gap-4">
+              <div role="tablist" aria-label={t("home.hero.tablist")} className="flex items-center gap-4">
                 <button
                   type="button"
                   role="tab"
@@ -334,7 +329,7 @@ export default function Home() {
                     heroTab === "search" ? "text-primary" : "text-ink-dim hover:text-ink"
                   }`}
                 >
-                  Search Catalog
+                  {t("home.hero.tab.search")}
                 </button>
                 <button
                   type="button"
@@ -345,7 +340,7 @@ export default function Home() {
                     heroTab === "seed" ? "text-primary" : "text-ink-dim hover:text-ink"
                   }`}
                 >
-                  Auto-Seed
+                  {t("home.hero.tab.seed")}
                 </button>
                 <button
                   type="button"
@@ -356,7 +351,7 @@ export default function Home() {
                     heroTab === "install" ? "text-primary" : "text-ink-dim hover:text-ink"
                   }`}
                 >
-                  Install nf CLI
+                  {t("home.hero.tab.install")}
                 </button>
               </div>
               <span className="font-mono text-[11px] text-ink-faint">kind:2003</span>
@@ -376,10 +371,10 @@ export default function Home() {
                         onBlur={() => setSearchFocused(false)}
                         placeholder={
                           searchFocused || !typedPlaceholder
-                            ? "search models, datasets, infohashes..."
+                            ? t("home.hero.searchPlaceholder")
                             : ""
                         }
-                        aria-label="Search open-weight models and datasets"
+                        aria-label={t("home.hero.searchAria")}
                         className="w-full min-w-0 bg-transparent py-2.5 font-mono text-xs sm:text-sm text-ink placeholder:text-ink-faint focus:outline-none"
                       />
                       {!queryText && !searchFocused && typedPlaceholder && (
@@ -398,7 +393,7 @@ export default function Home() {
                   </div>
                   <Button type="submit" variant="primary" className="px-4">
                     <SearchIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                    Search
+                    {t("home.hero.search")}
                   </Button>
                 </form>
               ) : heroTab === "seed" ? (
@@ -416,18 +411,18 @@ export default function Home() {
                       variant="secondary"
                       size="sm"
                       onClick={() => copyText("cross-seed", AUTO_SEED_CMD)}
-                      aria-label="Copy autopilot seed command"
+                      aria-label={t("home.hero.copySeedAria")}
                     >
                       {copiedId === "cross-seed" ? (
                         <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      {copiedId === "cross-seed" ? "Copied" : "Copy"}
+                      {copiedId === "cross-seed" ? t("home.copied") : t("home.copy")}
                     </Button>
                   </div>
                   <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-faint">
-                    <span>Guided setup · Disk &amp; speed caps · Auto-rescues endangered models</span>
+                    <span>{t("home.hero.seedHint")}</span>
                     <div className="inline-flex items-center gap-3">
                       <button
                         type="button"
@@ -435,10 +430,10 @@ export default function Home() {
                         className="text-info hover:underline cursor-pointer"
                         title={DOCKER_PLEDGE_CMD}
                       >
-                        {copiedId === "docker-seed" ? "Copied Docker cmd" : "Copy Docker 1-liner"}
+                        {copiedId === "docker-seed" ? t("home.hero.copiedDocker") : t("home.hero.copyDocker")}
                       </button>
                       <Link to="/cli" className="text-primary hover:underline">
-                        Docker &amp; CLI Docs →
+                        {t("home.hero.dockerDocs")}
                       </Link>
                     </div>
                   </div>
@@ -458,20 +453,20 @@ export default function Home() {
                       variant="secondary"
                       size="sm"
                       onClick={() => copyText("install", INSTALL_CMD)}
-                      aria-label="Copy install command"
+                      aria-label={t("home.hero.copyInstallAria")}
                     >
                       {copiedId === "install" ? (
                         <Check className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      {copiedId === "install" ? "Copied" : "Copy"}
+                      {copiedId === "install" ? t("home.copied") : t("home.copy")}
                     </Button>
                   </div>
                   <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ink-faint">
-                    <span>macOS &amp; Linux · Node.js 22+ · Zero accounts</span>
+                    <span>{t("home.hero.installHint")}</span>
                     <Link to="/cli" className="text-primary hover:underline">
-                      CLI &amp; Relay Docs →
+                      {t("home.hero.cliDocs")}
                     </Link>
                   </div>
                 </div>
@@ -482,8 +477,11 @@ export default function Home() {
               <span className="inline-flex items-center gap-2">
                 <StatusDot state={dot} />
                 <span>
-                  {kpi.total.toLocaleString()} archives · {humanSize(kpi.bytes)} ·{" "}
-                  {kpi.seeders.toLocaleString()} seeders
+                  {tCount("home.hero.archives", kpi.total, { n: kpi.total.toLocaleString() })}
+                  {" · "}
+                  {humanSize(kpi.bytes)}
+                  {" · "}
+                  {tCount("home.hero.seeders", kpi.seeders, { n: kpi.seeders.toLocaleString() })}
                 </span>
               </span>
               <span className="truncate">{primaryRelay}</span>
@@ -498,34 +496,37 @@ export default function Home() {
 
       <div className="mx-auto max-w-[1200px] px-4 sm:px-6 pt-10 sm:pt-12 space-y-14 sm:space-y-16">
 
-      {/* Section 1.5 — Live 6-Card Catalog KPI Strip + Animated 3D Swarm Galaxy Card */}
+      {/* Catalog numbers, then the two 3D doors: galaxy and forest */}
       <div className="space-y-5">
         <CatalogStatsStrip kpi={kpi} />
-        <Swarm3DPreviewCard
-          total={kpi.total}
-          bytes={kpi.bytes}
-          seeders={kpi.seeders}
-          leechers={kpi.leechers}
-          p2pLive={kpi.p2pLive}
-        />
+        <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+          <Swarm3DPreviewCard
+            total={kpi.total}
+            bytes={kpi.bytes}
+            seeders={kpi.seeders}
+            leechers={kpi.leechers}
+            p2pLive={kpi.p2pLive}
+          />
+          <ForestPreviewCard planted={kpi.total} />
+        </div>
       </div>
 
       {/* Section 2 — Flagship Drop + Featured Models */}
-      <section aria-label="Featured models" className="space-y-6">
+      <section aria-label={t("home.featured.aria")} className="space-y-6">
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div className="space-y-1">
             <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
-              Featured Models
+              {t("home.featured.title")}
             </h2>
             <p className="text-sm text-ink-dim">
-              Flagship open weights actively swarming across BitTorrent v1+v2 peers and HTTP WebSeeds.
+              {t("home.featured.subtitle")}
             </p>
           </div>
           <Link
             to="/discover"
             className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-primary hover:underline"
           >
-            Explore all {kpi.total} archives
+            {tCount("home.featured.explore", kpi.total)}
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -542,12 +543,12 @@ export default function Home() {
                   <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] uppercase tracking-widest">
                     <Badge tone="verified">
                       <Flame className="w-3 h-3" aria-hidden="true" />
-                      Flagship Drop
+                      {t("home.flagship.badge")}
                     </Badge>
                     <Chip>{m.params ?? "763B"}</Chip>
                     <Chip>{humanSize(m.totalSize)}</Chip>
                     <Chip>{m.license ?? "MIT"}</Chip>
-                    <span className="text-ink-faint">BEP-47/52 Slice-Ready</span>
+                    <span className="text-ink-faint">{t("home.flagship.sliceReady")}</span>
                   </div>
                   <Link
                     to={path}
@@ -556,7 +557,7 @@ export default function Home() {
                     {m.modelId}
                   </Link>
                   <p className="font-mono text-xs text-ink-dim max-w-2xl">
-                    Full {m.files.length}-file SHA-256 verified archive pinned on Nostr relays. Pull the entire model or seed a single ~7 GB piece-aligned slice.
+                    {tCount("home.flagship.summary", m.files.length)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -564,21 +565,21 @@ export default function Home() {
                     variant="primary"
                     size="sm"
                     onClick={() => copyPull(m)}
-                    title={`Copy: ${downloadCommandFor(m, true)}`}
+                    title={t("home.copyCommand", { command: downloadCommandFor(m, true) })}
                   >
                     {isCopied ? (
                       <Check className="w-3.5 h-3.5" aria-hidden="true" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    {isCopied ? "Copied" : "Copy nf pull"}
+                    {isCopied ? t("home.copied") : t("home.copyPull")}
                   </Button>
                   <Link
                     to={`${path}#slices`}
                     className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary transition-colors"
                   >
                     <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                    Seed a 7 GB Slice
+                    {t("home.flagship.seedSlice")}
                   </Link>
                 </div>
               </div>
@@ -590,9 +591,9 @@ export default function Home() {
                   mode="seeders"
                 />
                 <div className="flex items-center gap-4 font-mono text-[11px] text-ink-faint">
-                  <span>{m.files.length} files · SHA-256 verified</span>
+                  <span>{tCount("home.flagship.files", m.files.length)}</span>
                   <Link to={path} className="text-primary font-semibold hover:underline">
-                    Open archive →
+                    {t("home.flagship.open")}
                   </Link>
                 </div>
               </div>
@@ -602,16 +603,16 @@ export default function Home() {
 
         {status === "connecting" && featuredModels.length === 0 ? (
           <Panel className="p-6">
-            <LoadingLine text="querying configured Nostr relays…" />
+            <LoadingLine text={t("home.featured.loading")} />
           </Panel>
         ) : featuredModels.length === 0 ? (
           <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
-            No models indexed yet — configure relays in Settings or publish a kind-2003 event.
+            {t("home.featured.empty")}
           </Panel>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {featuredModels.map(({ m, health }) => {
-              const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? "dataset" : "weights");
+              const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? t("home.format.dataset") : t("home.format.weights"));
               const isCopied = copiedId === m.infoHashHex;
               const path = archivePath(m);
               return (
@@ -655,14 +656,14 @@ export default function Home() {
                         variant="secondary"
                         size="sm"
                         onClick={() => copyPull(m)}
-                        title={`Copy: ${downloadCommandFor(m, true)}`}
+                        title={t("home.copyCommand", { command: downloadCommandFor(m, true) })}
                       >
                         {isCopied ? (
                           <Check className="w-3 h-3 text-ok" aria-hidden="true" />
                         ) : (
                           <Copy className="w-3 h-3" aria-hidden="true" />
                         )}
-                        {isCopied ? "Copied" : "Copy nf pull"}
+                        {isCopied ? t("home.copied") : t("home.copyPull")}
                       </Button>
                     </div>
                   </div>
@@ -675,14 +676,14 @@ export default function Home() {
 
       {/* Section 2.5 — Latest Archived (live newest kind:2003 drops from archiver & community) */}
       {latestModels.length > 0 && (
-        <section aria-label="Latest archived models" className="space-y-6">
+        <section aria-label={t("home.latest.aria")} className="space-y-6">
           <div className="flex items-end justify-between gap-4 flex-wrap">
             <div className="space-y-1">
               <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
-                Latest Archived
+                {t("home.latest.title")}
               </h2>
               <p className="text-sm text-ink-dim">
-                Freshly indexed models and datasets from our zero-disk archiver and community publishers.
+                {t("home.latest.subtitle")}
               </p>
             </div>
             <div className="flex items-center gap-4 font-mono text-xs">
@@ -690,21 +691,21 @@ export default function Home() {
                 to="/archive"
                 className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
               >
-                Archive a HF repo
+                {t("home.latest.archiveHf")}
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Link>
               <Link
                 to="/discover"
                 className="text-ink-dim hover:text-primary transition-colors"
               >
-                All newest →
+                {t("home.latest.allNewest")}
               </Link>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {latestModels.map(({ m, health }) => {
-              const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? "dataset" : "weights");
+              const primaryFmt = m.formats[0] ?? (m.type === "dataset" ? t("home.format.dataset") : t("home.format.weights"));
               const isCopied = copiedId === m.infoHashHex;
               const path = archivePath(m);
               return (
@@ -715,12 +716,12 @@ export default function Home() {
                   <div className="space-y-2 min-w-0">
                     <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
                       <div className="flex items-center gap-1.5">
-                        <Chip>{m.type === "dataset" ? "dataset" : primaryFmt}</Chip>
+                        <Chip>{m.type === "dataset" ? t("home.format.dataset") : primaryFmt}</Chip>
                         {m.quantization && <Chip>{m.quantization}</Chip>}
                       </div>
                       <span className="inline-flex items-center gap-1 text-ink-faint tabular-nums shrink-0">
                         <Clock className="w-2.5 h-2.5" aria-hidden="true" />
-                        {relativeAge(m.event.created_at)}
+                        {relativeTime(m.event.created_at)}
                       </span>
                     </div>
                     <div className="min-w-0">
@@ -746,14 +747,14 @@ export default function Home() {
                       variant="secondary"
                       size="sm"
                       onClick={() => copyPull(m)}
-                      title={`Copy: ${downloadCommandFor(m, true)}`}
+                      title={t("home.copyCommand", { command: downloadCommandFor(m, true) })}
                     >
                       {isCopied ? (
                         <Check className="w-3 h-3 text-ok" aria-hidden="true" />
                       ) : (
                         <Copy className="w-3 h-3" aria-hidden="true" />
                       )}
-                      {isCopied ? "Copied" : "Copy pull"}
+                      {isCopied ? t("home.copied") : t("home.copyPullShort")}
                     </Button>
                   </div>
                 </Panel>
@@ -766,14 +767,14 @@ export default function Home() {
       <hr className="border-edge" />
 
       {/* Section 3 — The Key Difference + Live Signed kind:2003 Event */}
-      <section aria-label="The key difference" className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
+      <section aria-label={t("home.diff.aria")} className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
         <div className="space-y-6">
           <div className="space-y-2">
             <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
-              The Key Difference
+              {t("home.diff.title")}
             </h2>
             <p className="text-sm text-ink-dim leading-relaxed max-w-md">
-              No single point of takedown. Every model and dataset release is cryptographically signed by its publisher and mirrored across open Nostr relays.
+              {t("home.diff.subtitle")}
             </p>
           </div>
 
@@ -783,13 +784,13 @@ export default function Home() {
                 <tr className="border-b border-edge text-[11px] text-ink-faint">
                   <th scope="col" className="py-2.5 pr-3 font-normal" />
                   <th scope="col" className="py-2.5 px-3 font-medium">
-                    Centralized Hub
+                    {t("home.diff.col.hub")}
                   </th>
                   <th scope="col" className="py-2.5 px-3 font-medium">
-                    Single Mirror
+                    {t("home.diff.col.mirror")}
                   </th>
                   <th scope="col" className="py-2.5 pl-3 font-semibold text-primary">
-                    NostrFace
+                    {t("home.diff.col.nostrface")}
                   </th>
                 </tr>
               </thead>
@@ -797,11 +798,11 @@ export default function Home() {
                 {COMPARISON_ROWS.map((row) => (
                   <tr key={row.feature}>
                     <th scope="row" className="py-3.5 pr-3 font-normal text-ink-dim">
-                      {row.feature}
+                      {t(row.feature)}
                     </th>
-                    <td className="py-3.5 px-3 text-ink-faint">{row.hub}</td>
-                    <td className="py-3.5 px-3 text-ink-faint">{row.mirror}</td>
-                    <td className="py-3.5 pl-3 font-semibold text-primary">{row.nostrface}</td>
+                    <td className="py-3.5 px-3 text-ink-faint">{t(row.hub)}</td>
+                    <td className="py-3.5 px-3 text-ink-faint">{t(row.mirror)}</td>
+                    <td className="py-3.5 pl-3 font-semibold text-primary">{t(row.nostrface)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -812,10 +813,10 @@ export default function Home() {
         {/* Live Signed kind:2003 Event anatomy card */}
         <Panel className="p-6 space-y-5">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-edge">
-            <span className="font-mono text-xs text-ink-faint">Signed kind:2003 Event</span>
+            <span className="font-mono text-xs text-ink-faint">{t("home.event.title")}</span>
             <Badge tone="verified">
               <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-              SIG VALID
+              {t("home.event.sigValid")}
             </Badge>
           </div>
 
@@ -865,12 +866,12 @@ export default function Home() {
                   to={`/model/${sampleEvent.m.infoHashHex}`}
                   className="font-mono text-xs text-primary hover:underline"
                 >
-                  Inspect event →
+                  {t("home.event.inspect")}
                 </Link>
               </div>
             </>
           ) : (
-            <LoadingLine text="awaiting signed kind-2003 event from relays…" />
+            <LoadingLine text={t("home.event.loading")} />
           )}
         </Panel>
       </section>
@@ -878,30 +879,30 @@ export default function Home() {
       <hr className="border-edge" />
 
       {/* Section 4 — Swarming Now (spacious 4-row minimalist table) */}
-      <section aria-label="Swarming now" className="space-y-6">
+      <section aria-label={t("home.swarm.aria")} className="space-y-6">
         <div className="flex items-baseline justify-between gap-3 flex-wrap">
           <h2 className="font-display text-2xl font-bold tracking-tight text-ink">
-            Swarming Now
+            {t("home.swarm.title")}
           </h2>
-          <span className="font-mono text-xs text-ink-faint">Live BitTorrent v1+v2</span>
+          <span className="font-mono text-xs text-ink-faint">{t("home.swarm.live")}</span>
         </div>
 
         {swarmingRows.length > 0 ? (
-          <div tabIndex={0} role="region" aria-label="Active swarms" className="table-wrapper">
+          <div tabIndex={0} role="region" aria-label={t("home.swarm.tableAria")} className="table-wrapper">
             <table className="w-full text-left border-collapse min-w-[640px]">
               <thead>
                 <tr className="border-b border-edge font-mono text-[11px] text-ink-faint">
                   <th scope="col" className="py-3 pr-4 font-normal">
-                    Archive
+                    {t("home.swarm.col.archive")}
                   </th>
                   <th scope="col" className="py-3 px-4 font-normal whitespace-nowrap">
-                    Size
+                    {t("home.swarm.col.size")}
                   </th>
                   <th scope="col" className="py-3 px-4 font-normal">
-                    Swarm
+                    {t("home.swarm.col.swarm")}
                   </th>
                   <th scope="col" className="py-3 pl-4 font-normal text-right">
-                    Pull
+                    {t("home.swarm.col.pull")}
                   </th>
                 </tr>
               </thead>
@@ -938,14 +939,14 @@ export default function Home() {
                           variant="secondary"
                           size="sm"
                           onClick={() => copyPull(m)}
-                          title={`Copy: ${downloadCommandFor(m, true)}`}
+                          title={t("home.copyCommand", { command: downloadCommandFor(m, true) })}
                         >
                           {isCopied ? (
                             <Check className="w-3 h-3 text-ok" aria-hidden="true" />
                           ) : (
                             <Copy className="w-3 h-3" aria-hidden="true" />
                           )}
-                          {isCopied ? "Copied" : "Copy nf pull"}
+                          {isCopied ? t("home.copied") : t("home.copyPull")}
                         </Button>
                       </td>
                     </tr>
@@ -955,7 +956,7 @@ export default function Home() {
             </table>
           </div>
         ) : (
-          <LoadingLine text="loading active swarms…" />
+          <LoadingLine text={t("home.swarm.loading")} />
         )}
 
         <div className="flex items-center justify-between gap-4 flex-wrap pt-2 font-mono text-xs">
@@ -963,7 +964,7 @@ export default function Home() {
             to="/discover"
             className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline"
           >
-            Open full catalog
+            {t("home.swarm.openCatalog")}
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
           {kpi.endangeredP2p > 0 ? (
@@ -971,14 +972,14 @@ export default function Home() {
               to="/swarm"
               className="inline-flex items-center gap-1.5 text-danger hover:underline"
             >
-              {kpi.endangeredP2p} endangered swarms (1–2 seeders) →
+              {tCount("home.swarm.endangered", kpi.endangeredP2p)}
             </Link>
           ) : kpi.webseedReady > 0 ? (
             <Link
               to="/swarm"
               className="inline-flex items-center gap-1.5 text-info hover:underline"
             >
-              {kpi.webseedReady} WebSeed-ready archives awaiting P2P seeders →
+              {tCount("home.swarm.webseed", kpi.webseedReady)}
             </Link>
           ) : null}
         </div>

@@ -21,10 +21,12 @@ import {
   X,
 } from "lucide-react";
 import { GUIDES } from "../lib/guides";
+import { localizeGuide } from "../lib/guideI18n";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth } from "../lib/health";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { humanSize } from "../lib/format";
+import { useT } from "../lib/i18n";
 
 export const OPEN_COMMAND_PALETTE_EVENT = "nostrface:open-palette";
 
@@ -47,82 +49,84 @@ interface PaletteItem {
   icon: ReactNode;
 }
 
-const PAGE_SHORTCUTS: {
+const PAGE_BEFORE_GUIDES: {
   id: string;
-  title: string;
-  subtitle: string;
+  titleKey: string;
+  subtitleKey: string;
   to: string;
   keywords: string;
   icon: ReactNode;
 }[] = [
   {
     id: "page:3d",
-    title: "3D Swarm Galaxy",
-    subtitle: "Interactive WebGL topology of live peer swarms",
+    titleKey: "shell.palette.page.3d.title",
+    subtitleKey: "shell.palette.page.3d.subtitle",
     to: "/swarm/3d",
     keywords: "3d galaxy webgl topology map swarm orbit",
     icon: <Orbit className="w-4 h-4 text-primary" aria-hidden="true" />,
   },
   {
     id: "page:discover",
-    title: "Discover Archives",
-    subtitle: "Browse all indexed models and datasets",
+    titleKey: "shell.palette.page.discover.title",
+    subtitleKey: "shell.palette.page.discover.subtitle",
     to: "/discover",
     keywords: "discover catalog browse models datasets",
     icon: <Compass className="w-4 h-4 text-info" aria-hidden="true" />,
   },
   {
     id: "page:swarm",
-    title: "Swarm Health & Pledge",
-    subtitle: "Survival breakdown, endangered swarms, pledge disk",
+    titleKey: "shell.palette.page.swarm.title",
+    subtitleKey: "shell.palette.page.swarm.subtitle",
     to: "/swarm",
     keywords: "swarm health seeders endangered pledge",
     icon: <Activity className="w-4 h-4 text-ok" aria-hidden="true" />,
   },
   {
     id: "page:cli",
-    title: "CLI, Docker & nf pledge",
-    subtitle: "Install nf CLI, Docker 1-liner, autopilot seeder, relays",
+    titleKey: "shell.palette.page.cli.title",
+    subtitleKey: "shell.palette.page.cli.subtitle",
     to: "/cli",
     keywords: "cli install docker pledge cross-seed relay node nip05",
     icon: <Terminal className="w-4 h-4 text-primary" aria-hidden="true" />,
   },
   {
     id: "page:guides",
-    title: "Visual How-To Guides",
-    subtitle: "Step-by-step guides for pulling, vLLM, Ollama, cross-seeding & Nostr",
+    titleKey: "shell.palette.page.guides.title",
+    subtitleKey: "shell.palette.page.guides.subtitle",
     to: "/guides",
     keywords: "guides docs tutorial howto quickstart python vllm ollama gguf cross-seed verify seedbox nas relay tor nsite",
     icon: <BookOpen className="w-4 h-4 text-primary" aria-hidden="true" />,
   },
-  ...GUIDES.map((g) => ({
-    id: `guide:${g.slug}`,
-    title: `Guide: ${g.title}`,
-    subtitle: g.summary,
-    to: `/guides/${g.slug}`,
-    keywords: `guide ${g.slug} ${g.badge} ${g.category} ${g.highlights.join(" ")}`.toLowerCase(),
-    icon: <BookOpen className="w-4 h-4 text-info" aria-hidden="true" />,
-  })),
+];
+
+const PAGE_AFTER_GUIDES: {
+  id: string;
+  titleKey: string;
+  subtitleKey: string;
+  to: string;
+  keywords: string;
+  icon: ReactNode;
+}[] = [
   {
     id: "page:publish",
-    title: "Publish Signed Release",
-    subtitle: "Sign and broadcast a kind:2003 model or dataset",
+    titleKey: "shell.palette.page.publish.title",
+    subtitleKey: "shell.palette.page.publish.subtitle",
     to: "/publish",
     keywords: "publish upload sign nostr kind 2003",
     icon: <Upload className="w-4 h-4 text-ink-dim" aria-hidden="true" />,
   },
   {
     id: "page:donate",
-    title: "Donate / Sponsor Seedboxes",
-    subtitle: "Fund 24/7 seedbox storage, relays, and Tor mirrors",
+    titleKey: "shell.palette.page.donate.title",
+    subtitleKey: "shell.palette.page.donate.subtitle",
     to: "/donate",
     keywords: "donate sponsor seedbox support monero bitcoin",
     icon: <Heart className="w-4 h-4 text-danger" aria-hidden="true" />,
   },
   {
     id: "page:settings",
-    title: "Settings & Relays",
-    subtitle: "Configure Nostr relays, NIP-07 keys, Web of Trust",
+    titleKey: "shell.palette.page.settings.title",
+    subtitleKey: "shell.palette.page.settings.subtitle",
     to: "/settings",
     keywords: "settings relays keys npub nsec theme wot",
     icon: <Settings className="w-4 h-4 text-ink-dim" aria-hidden="true" />,
@@ -151,6 +155,33 @@ export default function CommandPalette() {
   const { models } = useModelFeed();
   const { index } = useSwarmHealth();
   const sg = useSocialGraph();
+  const t = useT();
+
+  const pageShortcuts = useMemo(() => {
+    const mapDef = (p: (typeof PAGE_BEFORE_GUIDES)[number]) => ({
+      id: p.id,
+      title: t(p.titleKey),
+      subtitle: t(p.subtitleKey),
+      to: p.to,
+      keywords: p.keywords,
+      icon: p.icon,
+    });
+    return [
+      ...PAGE_BEFORE_GUIDES.map(mapDef),
+      ...GUIDES.map((raw) => {
+        const g = localizeGuide(raw);
+        return {
+        id: `guide:${g.slug}`,
+        title: t("shell.palette.guideTitle", { title: g.title }),
+        subtitle: g.summary,
+        to: `/guides/${g.slug}`,
+        keywords: `guide ${g.slug} ${g.badge} ${g.category} ${g.highlights.join(" ")}`.toLowerCase(),
+        icon: <BookOpen className="w-4 h-4 text-info" aria-hidden="true" />,
+        };
+      }),
+      ...PAGE_AFTER_GUIDES.map(mapDef),
+    ];
+  }, [t]);
 
   // Close on route change
   useEffect(() => {
@@ -241,7 +272,7 @@ export default function CommandPalette() {
           meta: m.totalSize > 0 ? humanSize(m.totalSize) : undefined,
           seeders: health.seeders,
           health: health.health,
-          badge: m.formats[0] ?? m.type,
+          badge: m.formats[0] ?? (m.type === "dataset" ? t("shell.type.dataset") : t("shell.type.model")),
           icon:
             m.type === "dataset" ? (
               <Database className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
@@ -250,7 +281,7 @@ export default function CommandPalette() {
             ),
         });
       }
-      for (const p of PAGE_SHORTCUTS) {
+      for (const p of pageShortcuts) {
         out.push({
           id: p.id,
           group: "pages",
@@ -301,7 +332,7 @@ export default function CommandPalette() {
         meta: m.totalSize > 0 ? humanSize(m.totalSize) : undefined,
         seeders: health.seeders,
         health: health.health,
-        badge: m.formats[0] ?? m.type,
+        badge: m.formats[0] ?? (m.type === "dataset" ? t("shell.type.dataset") : t("shell.type.model")),
         icon:
           m.type === "dataset" ? (
             <Database className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
@@ -312,7 +343,7 @@ export default function CommandPalette() {
     }
 
     // Matching page shortcuts
-    for (const p of PAGE_SHORTCUTS) {
+    for (const p of pageShortcuts) {
       const hay = `${p.title} ${p.subtitle} ${p.keywords}`.toLowerCase();
       if (tokens.every((t) => hay.includes(t))) {
         out.push({
@@ -330,14 +361,14 @@ export default function CommandPalette() {
     out.push({
       id: "action:full-search",
       group: "search",
-      title: `Search all archives for "${query.trim()}"`,
-      subtitle: "Open full faceted search with format, license, and health filters",
+      title: t("shell.palette.searchAll", { query: query.trim() }),
+      subtitle: t("shell.palette.searchAllSubtitle"),
       to: `/search?q=${encodeURIComponent(query.trim())}`,
       icon: <SearchIcon className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />,
     });
 
     return out;
-  }, [open, query, catalog]);
+  }, [open, query, catalog, pageShortcuts, t]);
 
   // Clamp active index when result count changes
   useEffect(() => {
@@ -386,7 +417,7 @@ export default function CommandPalette() {
       className="fixed inset-0 z-50 flex items-start justify-center px-3 sm:px-4 pt-[10vh] sm:pt-[12vh] bg-black/70 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Global search palette"
+      aria-label={t("shell.palette.aria")}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
@@ -400,8 +431,8 @@ export default function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
-            placeholder="Search models, datasets, infohashes, or jump to a page…"
-            aria-label="Search models, datasets, infohashes, or pages"
+            placeholder={t("shell.palette.placeholder")}
+            aria-label={t("shell.palette.inputAria")}
             className="flex-1 min-w-0 bg-transparent font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none"
           />
           {query && (
@@ -413,14 +444,14 @@ export default function CommandPalette() {
               }}
               className="rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-faint hover:text-ink cursor-pointer"
             >
-              Clear
+              {t("shell.palette.clear")}
             </button>
           )}
           <button
             type="button"
             onClick={() => setOpen(false)}
             className="inline-flex items-center justify-center rounded border border-edge bg-panel p-1 text-ink-faint hover:border-edge-strong hover:text-ink cursor-pointer"
-            aria-label="Close search palette"
+            aria-label={t("shell.palette.close")}
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -430,7 +461,7 @@ export default function CommandPalette() {
         <div ref={listRef} className="overflow-y-auto divide-y divide-edge/50" role="listbox">
           {items.length === 0 ? (
             <div className="px-4 py-8 text-center font-mono text-xs text-ink-faint">
-              No matching archives yet.
+              {t("shell.palette.empty")}
             </div>
           ) : (
             items.map((item, idx) => {
@@ -439,11 +470,11 @@ export default function CommandPalette() {
               const groupLabel =
                 item.group === "models"
                   ? query.trim()
-                    ? "Matching Models & Datasets"
-                    : "Top Active Swarms"
+                    ? t("shell.palette.group.matching")
+                    : t("shell.palette.group.top")
                   : item.group === "pages"
-                    ? "Navigate"
-                    : "Full Catalog Search";
+                    ? t("shell.palette.group.navigate")
+                    : t("shell.palette.group.search");
               const active = idx === activeIdx;
               const seederTone =
                 item.health === "immortal"
@@ -518,24 +549,24 @@ export default function CommandPalette() {
           <div className="flex items-center gap-3">
             <span>
               <kbd className="rounded border border-edge-strong bg-panel px-1 py-0.5 text-ink-dim">↑↓</kbd>{" "}
-              navigate
+              {t("shell.palette.navigate")}
             </span>
             <span>
               <kbd className="rounded border border-edge-strong bg-panel px-1 py-0.5 text-ink-dim">↵</kbd>{" "}
-              open
+              {t("shell.palette.open")}
             </span>
             <span>
               <kbd className="rounded border border-edge-strong bg-panel px-1 py-0.5 text-ink-dim">esc</kbd>{" "}
-              close
+              {t("shell.palette.closeHint")}
             </span>
           </div>
           <span>
             <kbd className="rounded border border-edge-strong bg-panel px-1 py-0.5 text-ink-dim">/</kbd>{" "}
-            or{" "}
+            {t("shell.palette.or")}{" "}
             <kbd className="rounded border border-edge-strong bg-panel px-1 py-0.5 text-ink-dim">
               {isMac ? "⌘K" : "Ctrl+K"}
             </kbd>{" "}
-            anywhere
+            {t("shell.palette.anywhere")}
           </span>
         </div>
       </div>

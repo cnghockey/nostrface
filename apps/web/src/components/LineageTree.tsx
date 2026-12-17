@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { OrthographicCamera, Vector3 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { lineageTree, type ModelLineage } from "../lib/lineage";
+import { tCount, useT } from "../lib/i18n";
 
 const colors = { base: "#73ffbf", derivative: "#70caff", quant: "#d2a0ff" };
 const stars = Array.from({ length: 320 }, (_, i) => (
@@ -19,6 +20,7 @@ const dust = Array.from({ length: 144 }, (_, i) => {
 });
 
 export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
+  const t = useT();
   const { branches, current } = useMemo(() => lineageTree(lineage), [lineage]);
   const [paused, setPaused] = useState(false);
   const [hash, select] = useState<string | null>(null);
@@ -78,15 +80,15 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
     <div className="overflow-hidden rounded-lg border border-edge bg-[#05131b] font-mono text-xs text-slate-200">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-4">
         {Object.entries(colors).map(([role, color]) => (
-          <span key={role} style={{ color }}>● {role}</span>
+          <span key={role} style={{ color }}>● {t(`detail.tree.role.${role}`)}</span>
         ))}
         <button className="ml-auto underline motion-reduce:hidden" onClick={() => setPaused(!paused)}>
-          {paused ? "Resume motion" : "Pause motion"}
+          {paused ? t("detail.tree.resume") : t("detail.tree.pause")}
         </button>
-        <button className="underline" onClick={() => orbit.current?.reset()}>Reset view</button>
+        <button className="underline" onClick={() => orbit.current?.reset()}>{t("detail.tree.reset")}</button>
       </div>
       <svg data-motion={paused ? "off" : "on"} ref={viewport} viewBox="0 0 600 460" className="mx-auto w-full max-w-[680px] cursor-grab active:cursor-grabbing"
-        aria-label="Model family tree" onPointerDownCapture={e => {
+        aria-label={t("detail.tree.aria")} onPointerDownCapture={e => {
           const index = (e.target as Element).closest("[data-index]")?.getAttribute("data-index");
           down.current = e.isPrimary && index != null ? [e.clientX, e.clientY, Number(index)] : null;
         }}
@@ -157,18 +159,18 @@ export default function LineageTree({ lineage }: { lineage: ModelLineage }) {
         })}
       </svg>
       <div className="px-4 pb-3 text-[11px] text-slate-400">
-        Drag to orbit · Scroll or pinch to zoom · Solid branches show declared parents. Dotted lines show related archives.
+        {t("detail.tree.help")}
       </div>
       <div className="space-y-2 border-t border-white/15 bg-white/5 p-4">
-        <select aria-label="Inspect model" className="w-full rounded bg-[#102630] p-2" value={active}
+        <select aria-label={t("detail.tree.inspect")} className="w-full rounded bg-[#102630] p-2" value={active}
           onChange={e => select(branches[Number(e.target.value)].node?.model.infoHashHex ?? "external")}>
           {branches.map(({ id }, i) => <option key={i} value={i}>{id}</option>)}
         </select>
         <div className="break-all">{focus.id}</div>
-        {!focus.node ? "External base model" : focus.node.isCurrent ? "Current archive" : (
-          <Link className="text-emerald-300 underline" to={`/model/${focus.node.model.infoHashHex}#lineage`}>Open archive ↗</Link>
+        {!focus.node ? t("detail.tree.external") : focus.node.isCurrent ? t("detail.tree.current") : (
+          <Link className="text-emerald-300 underline" to={`/model/${focus.node.model.infoHashHex}#lineage`}>{t("detail.tree.open")}</Link>
         )}
-        {!!focus.node?.sharedWeightFiles && <span> · {focus.node.sharedWeightFiles} weight files shared with current archive</span>}
+        {!!focus.node?.sharedWeightFiles && <span> · {tCount("detail.tree.shared", focus.node.sharedWeightFiles)}</span>}
       </div>
     </div>
   );

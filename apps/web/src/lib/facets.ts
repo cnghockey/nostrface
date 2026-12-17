@@ -13,11 +13,12 @@ import type { SocialRelation } from "./socialGraph";
 export const GIB = 1024 ** 3;
 
 export type SizeBucket = "lt10" | "10-50" | "50-250" | "250+";
+/** `label` is a `browse.*` message key. Render with `t(label)`; `value` stays URL state. */
 export const SIZE_BUCKETS: { value: SizeBucket; label: string }[] = [
-  { value: "lt10", label: "< 10 GB" },
-  { value: "10-50", label: "10–50 GB" },
-  { value: "50-250", label: "50–250 GB" },
-  { value: "250+", label: "250+ GB" },
+  { value: "lt10", label: "browse.size.lt10" },
+  { value: "10-50", label: "browse.size.10-50" },
+  { value: "50-250", label: "browse.size.50-250" },
+  { value: "250+", label: "browse.size.250plus" },
 ];
 
 export function sizeBucket(bytes: number): SizeBucket {
@@ -47,22 +48,24 @@ export function formatFacets(m: ParsedModelEvent): FormatFacet[] {
 export const HEALTH_FACETS: HealthBucket[] = ["immortal", "vulnerable", "endangered", "unknown"];
 
 export type WotFacet = "all" | "follows" | "network" | "extended";
+/** `label` is a `browse.*` message key. Render with `t(label)`; `value` stays URL state. */
 export const WOT_FACETS: { value: WotFacet; label: string; maxDistance: number | null }[] = [
-  { value: "all", label: "All relays", maxDistance: null },
-  { value: "follows", label: "Following (≤1)", maxDistance: 1 },
-  { value: "network", label: "Friends of friends (≤2)", maxDistance: 2 },
-  { value: "extended", label: "Extended network (≤3)", maxDistance: 3 },
+  { value: "all", label: "browse.wot.all", maxDistance: null },
+  { value: "follows", label: "browse.wot.follows", maxDistance: 1 },
+  { value: "network", label: "browse.wot.network", maxDistance: 2 },
+  { value: "extended", label: "browse.wot.extended", maxDistance: 3 },
 ];
 
 export type SortKey = "relevance" | "trust" | "newest" | "largest" | "smallest" | "seeded" | "name";
+/** `label` is a `browse.*` message key. Render with `t(label)`; `value` stays URL state. */
 export const SORTS: { value: SortKey; label: string }[] = [
-  { value: "relevance", label: "Relevance" },
-  { value: "trust", label: "Social Graph (WoT)" },
-  { value: "newest", label: "Newest" },
-  { value: "largest", label: "Largest" },
-  { value: "smallest", label: "Smallest" },
-  { value: "seeded", label: "Most seeded" },
-  { value: "name", label: "Name A–Z" },
+  { value: "relevance", label: "browse.sort.relevance" },
+  { value: "trust", label: "browse.sort.trust" },
+  { value: "newest", label: "browse.sort.newest" },
+  { value: "largest", label: "browse.sort.largest" },
+  { value: "smallest", label: "browse.sort.smallest" },
+  { value: "seeded", label: "browse.sort.seeded" },
+  { value: "name", label: "browse.sort.name" },
 ];
 
 export const PAGE_SIZES = [25, 50, 100] as const;

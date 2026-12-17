@@ -5,11 +5,12 @@
  */
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
-import SocialDistanceBadge from "./SocialDistanceBadge";
+import SocialDistanceBadge, { localizedRelationDescription } from "./SocialDistanceBadge";
 import UserAvatar from "./UserAvatar";
 import { useProfile } from "../lib/profiles";
 import { coolName } from "../lib/coolName";
 import { toNpub } from "../lib/format";
+import { useT } from "../lib/i18n";
 import type { SocialRelation } from "../lib/socialGraph";
 
 export interface PublisherBadgeProps {
@@ -29,6 +30,7 @@ export default function PublisherBadge({
   compact = false,
   className = "",
 }: PublisherBadgeProps) {
+  const t = useT();
   const profile = useProfile(pubkey);
   if (!pubkey) return null;
 
@@ -57,11 +59,15 @@ export default function PublisherBadge({
 
   const tooltipParts = [
     explicitName ? `${explicitName} (${npub})` : `${label} · ${npub}`,
-    relation?.description ?? (followed ? "Following" : null),
+    relation
+      ? localizedRelationDescription(relation)
+      : followed
+        ? t("shell.social.following")
+        : null,
     hashesPublished === true
-      ? "SHA-256 hashes published"
+      ? t("shell.publisher.hashesPublished")
       : hashesPublished === false
-        ? "Missing per-file SHA-256 hashes"
+        ? t("shell.publisher.hashesMissing")
         : null,
   ].filter(Boolean);
 
@@ -90,7 +96,7 @@ export default function PublisherBadge({
       {hashesPublished === false && (
         <ShieldAlert
           className="w-3 h-3 shrink-0 text-warn"
-          aria-label="Missing per-file SHA-256 hashes"
+          aria-label={t("shell.publisher.hashesMissing")}
         />
       )}
     </Link>

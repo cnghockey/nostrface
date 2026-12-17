@@ -8,7 +8,7 @@
  *   huggingface.co /resolve/, capped at 512 KiB) and computes WebCrypto SHA-256 in-browser
  *   against the publisher's signed kind:2003 file hash.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -25,7 +25,8 @@ import type { ParsedModelEvent } from "@nostrface/core";
 import type { CatalogIndex } from "../lib/feed";
 import { Badge, Button, LoadingLine } from "./ui";
 import { humanSize, shellQuote } from "../lib/format";
-import { detectSyntaxLang, highlightLine, syntaxLangLabel } from "../lib/syntax";
+import { t as tr, tCount, useT } from "../lib/i18n";
+import { detectSyntaxLang, highlightLine } from "../lib/syntax";
 
 export const MAX_PREVIEW_BYTES = 524_288; // 512 KiB
 const MAX_MARKDOWN_CHARS = 128_000;
@@ -141,6 +142,26 @@ export interface PreviewState {
   shaStatus?: "matched" | "mismatch" | "unpinned";
   actualSha256?: string;
   error?: string;
+  errorKey?: string;
+  errorVars?: Record<string, string | number>;
+}
+
+function fill(template: string, slots: Record<string, ReactNode>): ReactNode {
+  return template.split(/(\{[a-zA-Z0-9_]+\})/g).map((part, i) => {
+    const slot = /^\{([a-zA-Z0-9_]+)\}$/.exec(part);
+    if (slot && Object.prototype.hasOwnProperty.call(slots, slot[1])) {
+      return <Fragment key={i}>{slots[slot[1]]}</Fragment>;
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
+}
+
+function previewMessage(
+  state: PreviewState,
+  translate: (key: string, vars?: Record<string, string | number>) => string,
+): string {
+  if (state.errorKey) return translate(state.errorKey, state.errorVars);
+  return state.error ?? "";
 }
 
 const memoryPreviewCache = new Map<string, PreviewState>();
@@ -170,19 +191,17 @@ export async function fetchVerifiedPreview(
       : `/api/file-preview?url=${encodeURIComponent(hfUrl)}`;
     const res = await fetch(endpoint);
     if (!res.ok) {
+      if (res.status === 404) return { status: "error", errorKey: "detail.preview.notFound" };
+      if (res.status === 413) return { status: "error", errorKey: "detail.preview.tooBig" };
       return {
         status: "error",
-        error:
-          res.status === 404
-            ? "File not found at upstream mirror"
-            : res.status === 413
-              ? "File exceeds 512 KiB preview cap"
-              : `Preview fetch failed (HTTP ${res.status})`,
+        errorKey: "detail.preview.http",
+        errorVars: { status: res.status },
       };
     }
     const buf = await res.arrayBuffer();
     if (buf.byteLength > MAX_PREVIEW_BYTES) {
-      return { status: "error", error: "File exceeds 512 KiB preview cap" };
+      return { status: "error", errorKey: "detail.preview.tooBig" };
     }
     const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
     let shaStatus: "matched" | "mismatch" | "unpinned" = "unpinned";
@@ -204,10 +223,8 @@ export async function fetchVerifiedPreview(
     memoryPreviewCache.set(cacheKey, state);
     return state;
   } catch (err) {
-    return {
-      status: "error",
-      error: err instanceof Error ? err.message : "Network error loading preview",
-    };
+    if (err instanceof Error && err.message) return { status: "error", error: err.message };
+    return { status: "error", errorKey: "detail.preview.network" };
   }
 }
 
@@ -369,7 +386,7 @@ export function resolveMarkdownLink(
         to: `/search?q=${encodeURIComponent(org)}`,
         label: generic ? "NostrFace" : label,
         isBrandLabel: generic,
-        title: `Browse ${org} archives on NostrFace`,
+        title: tr("detail.link.browseOrg", { org }),
       };
     }
     return { kind: "external", href, label, isHfFallback: true };
@@ -424,7 +441,7 @@ export function resolveMarkdownLink(
       to: `/model/${exactHit.infoHashHex}`,
       label: generic ? "NostrFace" : label,
       isBrandLabel: generic,
-      title: `Open ${exactHit.modelId} on NostrFace`,
+      title: tr("detail.link.openModel", { model: exactHit.modelId }),
     };
   }
 
@@ -436,7 +453,7 @@ export function resolveMarkdownLink(
       to: `/model/${sameRepoHits[0].infoHashHex}`,
       label: generic ? "NostrFace" : label,
       isBrandLabel: generic,
-      title: `Open ${sameRepoHits[0].modelId} on NostrFace`,
+      title: tr("detail.link.openModel", { model: sameRepoHits[0].modelId }),
     };
   }
 
@@ -451,7 +468,7 @@ export function resolveMarkdownLink(
       to: `/search?q=${encodeURIComponent(repo)}`,
       label: generic ? "NostrFace" : label,
       isBrandLabel: generic,
-      title: `Search ${repo} variants on NostrFace`,
+      title: tr("detail.link.searchVariants", { repo }),
     };
   }
 
@@ -514,7 +531,7 @@ function renderInline(text: string, ctx?: MarkdownLinkContext): ReactNode[] {
             key={k++}
             type="button"
             onClick={() => ctx?.onSelectFile?.(resolved.file)}
-            title={`Inspect ${resolved.file.name} (SHA-256 verified)`}
+            title={tr("detail.link.inspectFile", { name: resolved.file.name })}
             className="inline-flex items-center gap-1 text-primary hover:underline break-words cursor-pointer font-mono"
           >
             <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -528,7 +545,7 @@ function renderInline(text: string, ctx?: MarkdownLinkContext): ReactNode[] {
             href={resolved.href}
             target="_blank"
             rel="noopener noreferrer"
-            title={resolved.isHfFallback ? "Not yet archived on NostrFace — opens Hugging Face" : undefined}
+            title={resolved.isHfFallback ? tr("detail.link.hfFallback") : undefined}
             className={
               resolved.isHfFallback
                 ? "inline-flex items-center gap-1 text-ink-dim hover:text-ink hover:underline break-words"
@@ -578,7 +595,7 @@ function renderResolvedLinkNode(
         key={key}
         type="button"
         onClick={() => ctx?.onSelectFile?.(resolved.file)}
-        title={`Inspect ${resolved.file.name} (SHA-256 verified)`}
+        title={tr("detail.link.inspectFile", { name: resolved.file.name })}
         className="inline-flex items-center gap-1 text-primary hover:underline break-words cursor-pointer font-mono"
       >
         <Code2 className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -593,7 +610,7 @@ function renderResolvedLinkNode(
         href={resolved.href}
         target="_blank"
         rel="noopener noreferrer"
-        title={resolved.isHfFallback ? "Not yet archived on NostrFace — opens Hugging Face" : undefined}
+        title={resolved.isHfFallback ? tr("detail.link.hfFallback") : undefined}
         className={
           resolved.isHfFallback
             ? "inline-flex items-center gap-1 text-ink-dim hover:text-ink hover:underline break-words"
@@ -776,6 +793,7 @@ function renderHtmlTableBlock(
 
 /** Highlighted fenced code block inside SafeMarkdown with copy-to-clipboard. */
 function FencedCodeBlock({ lang, codeLines }: { lang: string; codeLines: string[] }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const syntaxLang = useMemo(() => detectSyntaxLang(lang), [lang]);
   const raw = useMemo(() => codeLines.join("\n"), [codeLines]);
@@ -798,16 +816,16 @@ function FencedCodeBlock({ lang, codeLines }: { lang: string; codeLines: string[
     <div className="rounded border border-edge bg-panel-subtle overflow-hidden my-3">
       <div className="flex items-center justify-between gap-2 px-3 py-1 border-b border-edge bg-panel">
         <span className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-          {lang || "text"}
+          {lang || t("detail.preview.langFallback")}
         </span>
         <button
           type="button"
           onClick={copyCode}
           className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint hover:text-primary transition-colors cursor-pointer"
-          aria-label="Copy code block"
+          aria-label={t("detail.preview.copyCodeAria")}
         >
           {copied ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
-          {copied ? "Copied" : "Copy"}
+          {copied ? t("detail.copied") : t("detail.copy")}
         </button>
       </div>
       <pre className="p-3 font-mono text-xs text-ink overflow-x-auto leading-relaxed">
@@ -832,6 +850,7 @@ export function SafeMarkdown({
   text: string;
   linkContext?: MarkdownLinkContext;
 }) {
+  const t = useT();
   const { body, truncated } = useMemo(() => {
     const capped =
       text.length > MAX_MARKDOWN_CHARS ? text.slice(0, MAX_MARKDOWN_CHARS) : text;
@@ -1045,8 +1064,10 @@ export function SafeMarkdown({
       {blocks}
       {(truncated || lineTruncated) && (
         <p className="mt-3 font-mono text-[11px] text-ink-faint border-t border-edge pt-2">
-          Model card truncated for safe rendering ({MAX_MARKDOWN_CHARS.toLocaleString()} chars /{" "}
-          {MAX_MARKDOWN_LINES.toLocaleString()} lines limit).
+          {t("detail.preview.truncated", {
+            chars: MAX_MARKDOWN_CHARS.toLocaleString(),
+            lines: MAX_MARKDOWN_LINES.toLocaleString(),
+          })}
         </p>
       )}
     </div>
@@ -1054,11 +1075,12 @@ export function SafeMarkdown({
 }
 
 function ShaBadge({ state }: { state: PreviewState }) {
+  const t = useT();
   if (state.shaStatus === "matched") {
     return (
       <Badge tone="verified">
         <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-        SHA-256 matched
+        {t("detail.preview.shaMatched")}
       </Badge>
     );
   }
@@ -1066,11 +1088,11 @@ function ShaBadge({ state }: { state: PreviewState }) {
     return (
       <Badge tone="danger">
         <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-        SHA-256 mismatch
+        {t("detail.preview.shaMismatch")}
       </Badge>
     );
   }
-  return <Badge tone="info">Unpinned</Badge>;
+  return <Badge tone="info">{t("detail.preview.unpinned")}</Badge>;
 }
 
 export interface PythonAuditFinding {
@@ -1176,6 +1198,7 @@ export function CodeFileViewer({
   onClose: () => void;
   onSelectFile?: (file: { name: string; size: number; sha256?: string }) => void;
 }) {
+  const t = useT();
   const [state, setState] = useState<PreviewState>({ status: "loading" });
   const [prettyJson, setPrettyJson] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -1184,12 +1207,12 @@ export function CodeFileViewer({
   const isJson = file.name.toLowerCase().endsWith(".json");
   const isPython = file.name.toLowerCase().endsWith(".py");
   const syntaxLang = useMemo(() => detectSyntaxLang(file.name), [file.name]);
-  const langLabel = syntaxLangLabel(syntaxLang);
+  const langLabel = syntaxLang === "plain" ? null : t(`detail.lang.${syntaxLang}`);
   const pyFiles = useMemo(() => findPreviewablePythonFiles(model.files), [model.files]);
 
   useEffect(() => {
     if (!hfUrl) {
-      setState({ status: "error", error: "No HTTPS WebSeed mirror available for this file." });
+      setState({ status: "error", errorKey: "detail.preview.noWebseed" });
       return;
     }
     let cancelled = false;
@@ -1276,7 +1299,7 @@ export function CodeFileViewer({
               onClick={() => setPrettyJson((v) => !v)}
               className="rounded border border-edge bg-panel-subtle px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary cursor-pointer"
             >
-              {prettyJson ? "Raw" : "Pretty"}
+              {prettyJson ? t("detail.preview.raw") : t("detail.preview.pretty")}
             </button>
           )}
           {state.status === "ready" && (
@@ -1286,14 +1309,14 @@ export function CodeFileViewer({
               className="inline-flex items-center gap-1 rounded border border-edge bg-panel-subtle px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary cursor-pointer"
             >
               {copied ? <Check className="w-3 h-3 text-ok" /> : <Copy className="w-3 h-3" />}
-              {copied ? "Copied" : "Copy"}
+              {copied ? t("detail.copied") : t("detail.copy")}
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             className="inline-flex items-center justify-center rounded border border-edge bg-panel-subtle p-1 text-ink-dim hover:border-edge-strong hover:text-ink cursor-pointer"
-            aria-label="Close file preview"
+            aria-label={t("detail.preview.closeAria")}
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -1303,7 +1326,7 @@ export function CodeFileViewer({
       {isPython && pyFiles.length > 1 && onSelectFile && (
         <div className="flex items-center gap-1.5 flex-wrap px-3.5 py-2 border-b border-edge bg-panel/70 font-mono text-[11px]">
           <span className="text-[10px] uppercase tracking-widest text-ink-faint mr-1">
-            Python files ({pyFiles.length}):
+            {t("detail.preview.pythonFiles", { count: pyFiles.length })}
           </span>
           {pyFiles.map((pf) => {
             const active = pf.name === file.name;
@@ -1327,25 +1350,31 @@ export function CodeFileViewer({
 
       {state.status === "loading" && (
         <div className="p-4">
-          <LoadingLine text={`Fetching & SHA-256 verifying ${file.name}…`} />
+          <LoadingLine text={t("detail.preview.fetching", { name: file.name })} />
         </div>
       )}
 
       {state.status === "onion-blocked" && (
         <div className="p-4 font-mono text-xs text-ink-dim">
-          Remote file preview is disabled on <code className="text-ink">.onion</code> to prevent clearnet leaks. Pull locally via <code className="text-primary">nf pull {shellQuote(model.modelId)}</code>.
+          {fill(t("detail.preview.onionFile"), {
+            onion: <code className="text-ink">.onion</code>,
+            cmd: <code className="text-primary">nf pull {shellQuote(model.modelId)}</code>,
+          })}
         </div>
       )}
 
       {state.status === "error" && (
-        <div className="p-4 font-mono text-xs text-warn">{state.error}</div>
+        <div className="p-4 font-mono text-xs text-warn">{previewMessage(state, t)}</div>
       )}
 
       {state.status === "ready" && (
         <>
           {state.shaStatus === "mismatch" && (
             <div className="px-3.5 py-2 bg-danger-tint border-b border-danger/40 font-mono text-[11px] text-danger">
-              Warning: upstream bytes ({state.actualSha256?.slice(0, 12)}…) differ from the publisher&apos;s signed kind-2003 SHA-256 ({file.sha256?.slice(0, 12)}…).
+              {t("detail.preview.mismatchWarn", {
+                actual: state.actualSha256?.slice(0, 12) ?? "",
+                expected: file.sha256?.slice(0, 12) ?? "",
+              })}
             </div>
           )}
           {isPython && (
@@ -1366,11 +1395,14 @@ export function CodeFileViewer({
                     <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   )}
                   {pyFindings.length === 0
-                    ? `Python Audit: 0 static red flags in ${file.name}`
-                    : `Python Audit: ${pyFindings.length} static finding${pyFindings.length === 1 ? "" : "s"} (${highCount} high · ${medCount} medium)`}
+                    ? t("detail.preview.auditClean", { name: file.name })
+                    : tCount("detail.preview.audit", pyFindings.length, {
+                        high: highCount,
+                        med: medCount,
+                      })}
                 </span>
                 <span className="text-[10px] text-ink-dim">
-                  Static scan only — always inspect before using --trust-remote-code
+                  {t("detail.preview.auditDisclaimer")}
                 </span>
               </div>
               {pyFindings.length > 0 && (
@@ -1385,14 +1417,14 @@ export function CodeFileViewer({
                           ? "border-danger/50 bg-panel text-danger hover:bg-danger hover:text-on-primary"
                           : "border-warn/50 bg-panel text-warn hover:bg-warn hover:text-on-primary"
                       }`}
-                      title={`Line ${f.line}: ${f.snippet}`}
+                      title={t("detail.preview.auditLine", { line: f.line, snippet: f.snippet })}
                     >
-                      L{f.line} · {f.label}
+                      L{f.line} · {t(`detail.audit.rule.${f.rule}`)}
                     </button>
                   ))}
                   {pyFindings.length > 10 && (
                     <span className="text-[10px] text-ink-dim">
-                      +{pyFindings.length - 10} more highlighted below
+                      {t("detail.preview.auditMore", { count: pyFindings.length - 10 })}
                     </span>
                   )}
                 </div>
@@ -1418,7 +1450,7 @@ export function CodeFileViewer({
                         {nodes}
                         {lineFindings && (
                           <span className="ml-3 rounded border border-warn/40 bg-panel px-1.5 py-0.5 text-[10px] text-warn">
-                            {lineFindings.map((f) => f.label).join(" · ")}
+                            {lineFindings.map((f) => t(`detail.audit.rule.${f.rule}`)).join(" · ")}
                           </span>
                         )}
                       </td>
@@ -1444,6 +1476,7 @@ export function ModelCardViewer({
   catalog?: CatalogIndex;
   onSelectFile: (file: { name: string; size: number; sha256?: string }) => void;
 }) {
+  const t = useT();
   const readmeFile = useMemo(
     () =>
       model.files.find(
@@ -1473,12 +1506,12 @@ export function ModelCardViewer({
   );
 
   const [state, setState] = useState<PreviewState>(() =>
-    readmeUrl ? { status: "loading" } : { status: "error", error: "No README.md listed in manifest." },
+    readmeUrl ? { status: "loading" } : { status: "error", errorKey: "detail.card.noReadmeShort" },
   );
 
   useEffect(() => {
     if (!readmeFile || !readmeUrl) {
-      setState({ status: "error", error: "No README.md listed in this manifest." });
+      setState({ status: "error", errorKey: "detail.card.noReadme" });
       return;
     }
     let cancelled = false;
@@ -1499,7 +1532,7 @@ export function ModelCardViewer({
       {signedContent && (
         <div className="rounded border border-edge bg-panel-subtle p-4 space-y-1.5">
           <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-            Signed Nostr kind-2003 description
+            {t("detail.card.signed")}
           </div>
           <p className="font-mono text-xs text-ink whitespace-pre-wrap leading-relaxed">
             {signedContent}
@@ -1511,7 +1544,7 @@ export function ModelCardViewer({
       {quickFiles.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
           <span className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-            Inspect files:
+            {t("detail.card.inspect")}
           </span>
           {quickFiles.map((f) => (
             <button
@@ -1541,21 +1574,23 @@ export function ModelCardViewer({
             </div>
             <Button variant="ghost" size="sm" onClick={() => onSelectFile(readmeFile)}>
               <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
-              View Raw
+              {t("detail.card.viewRaw")}
             </Button>
           </div>
 
           <div className="p-4 sm:p-5">
             {state.status === "loading" && (
-              <LoadingLine text="Fetching & SHA-256 verifying README.md…" />
+              <LoadingLine text={t("detail.card.fetchingReadme")} />
             )}
             {state.status === "onion-blocked" && (
               <p className="font-mono text-xs text-ink-dim">
-                Remote README.md preview is disabled on <code className="text-ink">.onion</code> to guarantee zero clearnet leaks.
+                {fill(t("detail.card.onionReadme"), {
+                  onion: <code className="text-ink">.onion</code>,
+                })}
               </p>
             )}
             {state.status === "error" && (
-              <p className="font-mono text-xs text-ink-faint">{state.error}</p>
+              <p className="font-mono text-xs text-ink-faint">{previewMessage(state, t)}</p>
             )}
             {state.status === "ready" && state.text && (
               <SafeMarkdown
@@ -1569,7 +1604,7 @@ export function ModelCardViewer({
 
       {!readmeFile && !signedContent && (
         <p className="font-mono text-xs text-ink-faint">
-          No README.md or description text published in this manifest. Check the Files tab to inspect config files.
+          {t("detail.card.empty")}
         </p>
       )}
     </div>

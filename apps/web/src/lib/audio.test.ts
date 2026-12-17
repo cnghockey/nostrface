@@ -299,6 +299,39 @@ describe("sound engine (§3.7)", () => {
     expect(filter.frequency.value).toBeCloseTo(4000, 3);
   });
 
+  it("switches from synth pulses back to bells without creating voices", () => {
+    const h = harness({ [AUDIO_PREF_KEY]: "1" });
+    initAudioEngine(h.deps);
+    const count = h.ctx.nodes.length;
+    const oscs = h.ctx.nodes.filter(n => n.kind === "oscillator");
+    const bell = oscs[oscs.length - 1].node as FakeOsc;
+    setAmbienceActivity(0.5, true);
+    expect(bell.type).toBe("triangle");
+    expect(bell.frequency.value).toBe(110);
+    h.ctx.currentTime = 0.4;
+    setAmbienceActivity(0.5, true);
+    expect(bell.frequency.value).toBe(220);
+    setAmbienceActivity(0.5, false);
+    expect(bell.type).toBe("sine");
+    expect(h.ctx.nodes).toHaveLength(count);
+  });
+
+  it("changes harmony without adding voices or replaying missed beats", () => {
+    const h = harness({ [AUDIO_PREF_KEY]: "1" });
+    initAudioEngine(h.deps);
+    const count = h.ctx.nodes.length;
+    const oscs = h.ctx.nodes.filter(n => n.kind === "oscillator").map(n => n.node as FakeOsc);
+    setAmbienceActivity(0);
+    const first = oscs.map(osc => osc.frequency.value);
+    for (let i = 1; i <= 8; i++) {
+      h.ctx.currentTime = i * 10;
+      setAmbienceActivity(0);
+    }
+    expect(oscs[1].frequency.value).not.toBe(first[1]);
+    expect(h.ctx.nodes).toHaveLength(count);
+    expect(getAudioDebugState().activeVoiceCount).toBe(0);
+  });
+
   it("interaction SFX synthesize one procedural voice per call when enabled", () => {
     const h = harness({ [AUDIO_PREF_KEY]: "1" });
     initAudioEngine(h.deps);

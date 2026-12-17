@@ -156,27 +156,40 @@ export function GardenerHud({
   useLocale(); // re-render on locale switch
   const toast = useToast(controller);
   const [, force] = useState(0);
+  const [page, setPage] = useState(0);
   const targets = controller.gardenerTargets(models, seedersOf);
+  const pageSize = 6;
+  const pages = Math.ceil(targets.length / pageSize);
+  const current = Math.min(page, pages - 1);
   if (targets.length === 0) return null;
 
   return (
     <div className={hudClass(daylight, className)} data-testid="gardener-hud">
       <div className="mb-1 text-emerald-300">🌱 {t("quest.gardenerTitle")}</div>
       <div className="flex flex-col gap-1">
-        {targets.map((m) => {
+        {pages > 1 && (
+          <div className="flex items-center justify-between">
+            <button type="button" className="px-2 disabled:opacity-30" disabled={!current}
+              aria-label={t("quest.previous")} onClick={() => setPage(current - 1)}>←</button>
+            <span>{current + 1} / {pages}</span>
+            <button type="button" className="px-2 disabled:opacity-30" disabled={current === pages - 1}
+              aria-label={t("quest.next")} onClick={() => setPage(current + 1)}>→</button>
+          </div>
+        )}
+        {targets.slice(current * pageSize, (current + 1) * pageSize).map((m) => {
           const done = controller.isWatered(m.infoHashHex);
           return (
             <button
               key={m.infoHashHex}
               type="button"
               disabled={done}
-              className={`cursor-pointer text-left hover:text-emerald-200 disabled:cursor-default disabled:text-slate-500 ${
+              className={`truncate cursor-pointer text-left hover:text-emerald-200 disabled:cursor-default disabled:text-slate-500 ${
                 done ? "" : "text-emerald-200"
               }`}
               onClick={() => {
                 void controller.water(m).then(() => force((n) => n + 1));
               }}
-              title={done ? t("quest.wateredTitle") : t("quest.waterTitle")}
+              title={m.title + " · " + (done ? t("quest.wateredTitle") : t("quest.waterTitle"))}
             >
               {done ? "💧✓" : "💧"} {m.title}
             </button>

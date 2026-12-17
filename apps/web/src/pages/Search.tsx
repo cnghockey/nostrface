@@ -40,11 +40,12 @@ import { LoadingLine, Panel, Segmented, StatusDot } from "../components/ui";
 import ModelCard from "../components/ModelCard";
 import ArchiveTable from "../components/ArchiveTable";
 import Pager from "../components/Pager";
+import { tCount, usePageTitle, useT } from "../lib/i18n";
 
 type ViewMode = "table" | "cards";
 
-const SIZE_LABELS = Object.fromEntries(SIZE_BUCKETS.map((b) => [b.value, b.label]));
-const WOT_LABELS = Object.fromEntries(WOT_FACETS.map((w) => [w.value, w.label]));
+const SIZE_LABEL_KEYS = Object.fromEntries(SIZE_BUCKETS.map((b) => [b.value, b.label]));
+const WOT_LABEL_KEYS = Object.fromEntries(WOT_FACETS.map((w) => [w.value, w.label]));
 
 const HEALTH_TONE: Record<string, string> = {
   immortal: "text-ok",
@@ -54,6 +55,8 @@ const HEALTH_TONE: Record<string, string> = {
 };
 
 export default function Search() {
+  const t = useT();
+  usePageTitle(t("browse.search.title"));
   const [params, setParams] = useSearchParams();
   const s = readFacetState(params);
   const feed = useModelFeed();
@@ -132,11 +135,18 @@ export default function Search() {
     });
   };
 
+  const facetLabel = (key: ListFacetKey, value: string): string => {
+    if (key === "size") return t(SIZE_LABEL_KEYS[value] ?? value);
+    if (key === "health") return t(`browse.health.${value}`);
+    if (key === "format") return t(`browse.format.${value}`);
+    return value;
+  };
+
   const activeChips: { key: ListFacetKey; value: string; label: string }[] = [
-    ...s.format.map((v) => ({ key: "format" as const, value: v, label: v })),
-    ...s.size.map((v) => ({ key: "size" as const, value: v, label: SIZE_LABELS[v] ?? v })),
+    ...s.format.map((v) => ({ key: "format" as const, value: v, label: facetLabel("format", v) })),
+    ...s.size.map((v) => ({ key: "size" as const, value: v, label: facetLabel("size", v) })),
     ...s.license.map((v) => ({ key: "license" as const, value: v, label: v })),
-    ...s.health.map((v) => ({ key: "health" as const, value: v, label: v })),
+    ...s.health.map((v) => ({ key: "health" as const, value: v, label: facetLabel("health", v) })),
     ...s.arch.map((v) => ({ key: "arch" as const, value: v, label: v })),
     ...s.quant.map((v) => ({ key: "quant" as const, value: v, label: v })),
   ];
@@ -188,10 +198,12 @@ export default function Search() {
             aria-expanded={mobileFiltersOpen}
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-            Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ""}
+            {activeFilterCount > 0
+              ? t("browse.search.filtersCount", { count: activeFilterCount })
+              : t("browse.search.filters")}
           </button>
           <Segmented<FacetType>
-            ariaLabel="Artifact type"
+            ariaLabel={t("browse.discover.artifactType")}
             value={s.type}
             onChange={(type) =>
               update({
@@ -200,23 +212,23 @@ export default function Search() {
               })
             }
             options={[
-              { value: "all", label: `All (${typeCounts.all})` },
-              { value: "model", label: `Models (${typeCounts.model})` },
-              { value: "dataset", label: `Datasets (${typeCounts.dataset})` },
+              { value: "all", label: t("browse.count.all", { count: typeCounts.all, more: "" }) },
+              { value: "model", label: t("browse.count.models", { count: typeCounts.model, more: "" }) },
+              { value: "dataset", label: t("browse.count.datasets", { count: typeCounts.dataset, more: "" }) },
             ]}
           />
         </div>
 
         {/* Left Sidebar Facets */}
         <aside
-          aria-label="Search filters"
+          aria-label={t("browse.search.filtersAria")}
           className={`${mobileFiltersOpen ? "block" : "hidden"} lg:block`}
         >
           <Panel className="p-4 space-y-4">
             <div className="flex items-center justify-between border-b border-edge pb-3">
               <div className="flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-widest text-ink">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                Filters
+                {t("browse.search.filters")}
               </div>
               {hasActiveFilters && (
                 <button
@@ -224,7 +236,7 @@ export default function Search() {
                   onClick={clearAll}
                   className="font-mono text-[11px] text-primary hover:underline cursor-pointer"
                 >
-                  Clear all
+                  {t("browse.search.clearAll")}
                 </button>
               )}
             </div>
@@ -232,15 +244,20 @@ export default function Search() {
             {/* Type (All / Model / Dataset) */}
             <fieldset className="space-y-1.5 border-b border-edge pb-4">
               <legend className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint mb-2">
-                Type
+                {t("browse.search.type")}
               </legend>
-              {(["all", "model", "dataset"] as const).map((t) => {
-                const checked = s.type === t;
-                const count = typeCounts[t];
-                const label = t === "all" ? "All" : t === "model" ? "Model" : "Dataset";
+              {(["all", "model", "dataset"] as const).map((kind) => {
+                const checked = s.type === kind;
+                const count = typeCounts[kind];
+                const label =
+                  kind === "all"
+                    ? t("browse.search.all")
+                    : kind === "model"
+                      ? t("browse.type.model")
+                      : t("browse.type.dataset");
                 return (
                   <label
-                    key={t}
+                    key={kind}
                     className="flex items-center justify-between gap-2 py-1 px-1.5 rounded hover:bg-panel-elevated/70 cursor-pointer font-mono text-xs"
                   >
                     <span className="flex items-center gap-2">
@@ -250,8 +267,8 @@ export default function Search() {
                         checked={checked}
                         onChange={() =>
                           update({
-                            type: t,
-                            ...(t === "dataset" ? { arch: [], quant: [] } : {}),
+                            type: kind,
+                            ...(kind === "dataset" ? { arch: [], quant: [] } : {}),
                           })
                         }
                         className="accent-primary"
@@ -273,9 +290,9 @@ export default function Search() {
             <fieldset className="space-y-1.5 border-b border-edge pb-4">
               <legend
                 className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint mb-2"
-                title="Filter archives with verified IPFS directory CID mirrors"
+                title={t("browse.search.mirrorsTitle")}
               >
-                Mirrors
+                {t("browse.search.mirrors")}
               </legend>
               <label className="flex items-center justify-between gap-2 py-1 px-1.5 rounded hover:bg-panel-elevated/70 cursor-pointer font-mono text-xs">
                 <span className="flex items-center gap-2 min-w-0">
@@ -290,7 +307,7 @@ export default function Search() {
                       s.ipfs ? "text-info font-semibold" : "text-ink-dim"
                     }`}
                   >
-                    IPFS mirror
+                    {t("browse.search.ipfsMirror")}
                   </span>
                 </span>
                 <span className="text-[11px] text-ink-faint tabular-nums shrink-0">
@@ -303,9 +320,9 @@ export default function Search() {
             <fieldset className="space-y-1.5 border-b border-edge pb-4">
               <legend
                 className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint mb-2"
-                title="Filter publishers by follow distance in your Nostr Social Graph"
+                title={t("browse.search.socialTitle")}
               >
-                Social Graph
+                {t("browse.search.social")}
               </legend>
               {WOT_FACETS.map((opt) => {
                 const checked = s.wot === opt.value;
@@ -328,7 +345,7 @@ export default function Search() {
                           checked ? "text-ink font-semibold" : "text-ink-dim"
                         }`}
                       >
-                        {opt.label}
+                        {t(opt.label)}
                       </span>
                     </span>
                     <span className="text-[11px] text-ink-faint tabular-nums shrink-0">
@@ -340,34 +357,36 @@ export default function Search() {
             </fieldset>
 
             <FacetCheckboxGroup
-              title="Format"
+              title={t("browse.search.format")}
               options={[...FORMAT_FACETS]}
+              labels={Object.fromEntries(FORMAT_FACETS.map((f) => [f, t(`browse.format.${f}`)]))}
               selected={s.format}
               counts={facetCounts(rows, s, "format")}
               onToggle={(v) => toggle("format", v)}
             />
 
             <FacetCheckboxGroup
-              title="Size"
+              title={t("browse.search.size")}
               options={SIZE_BUCKETS.map((b) => b.value)}
-              labels={SIZE_LABELS}
+              labels={Object.fromEntries(SIZE_BUCKETS.map((b) => [b.value, t(b.label)]))}
               selected={s.size}
               counts={facetCounts(rows, s, "size")}
               onToggle={(v) => toggle("size", v)}
             />
 
             <FacetCheckboxGroup
-              title="Health"
+              title={t("browse.search.health")}
               options={HEALTH_FACETS}
+              labels={Object.fromEntries(HEALTH_FACETS.map((h) => [h, t(`browse.health.${h}`)]))}
               selected={s.health}
               counts={facetCounts(rows, s, "health")}
               onToggle={(v) => toggle("health", v)}
               toneMap={HEALTH_TONE}
-              hint="Trusted scrape if signed by a followed reporter, else claimed"
+              hint={t("browse.search.healthHint")}
             />
 
             <FacetCheckboxGroup
-              title="License"
+              title={t("browse.search.license")}
               options={dynamicOptions("license")}
               selected={s.license}
               counts={facetCounts(rows, s, "license")}
@@ -377,14 +396,14 @@ export default function Search() {
             {s.type !== "dataset" && (
               <>
                 <FacetCheckboxGroup
-                  title="Architecture"
+                  title={t("browse.search.architecture")}
                   options={dynamicOptions("arch")}
                   selected={s.arch}
                   counts={facetCounts(rows, s, "arch")}
                   onToggle={(v) => toggle("arch", v)}
                 />
                 <FacetCheckboxGroup
-                  title="Quantization"
+                  title={t("browse.search.quantization")}
                   options={dynamicOptions("quant")}
                   selected={s.quant}
                   counts={facetCounts(rows, s, "quant")}
@@ -406,12 +425,12 @@ export default function Search() {
                 onChange={(e) => update({ q: e.target.value })}
                 placeholder={
                   s.type === "dataset"
-                    ? "filter datasets (e.g. wikipedia parquet fineweb)…"
+                    ? t("browse.search.placeholderDataset")
                     : s.type === "model"
-                      ? "filter models (e.g. llama q4_k_m apache)…"
-                      : "filter models, datasets, infohashes (e.g. llama, wiki, gguf)…"
+                      ? t("browse.search.placeholderModel")
+                      : t("browse.search.placeholderAll")
                 }
-                aria-label="Search query"
+                aria-label={t("browse.search.queryAria")}
                 className="flex-1 min-w-0 bg-transparent py-2.5 font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none"
               />
               {s.q && (
@@ -419,7 +438,7 @@ export default function Search() {
                   type="button"
                   onClick={() => update({ q: "" })}
                   className="text-ink-faint hover:text-ink cursor-pointer"
-                  aria-label="Clear query"
+                  aria-label={t("browse.search.clearQuery")}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -434,13 +453,13 @@ export default function Search() {
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5 flex-wrap">
               <Segmented<FacetType>
-                ariaLabel="Filter by archive type"
+                ariaLabel={t("browse.search.typeAria")}
                 value={s.type}
                 onChange={(v) => update({ type: v })}
                 options={[
-                  { value: "all", label: `All (${typeCounts.all})` },
-                  { value: "model", label: `Models (${typeCounts.model})` },
-                  { value: "dataset", label: `Datasets (${typeCounts.dataset})` },
+                  { value: "all", label: t("browse.count.all", { count: typeCounts.all, more: "" }) },
+                  { value: "model", label: t("browse.count.models", { count: typeCounts.model, more: "" }) },
+                  { value: "dataset", label: t("browse.count.datasets", { count: typeCounts.dataset, more: "" }) },
                 ]}
               />
               {(ipfsMirrorCount > 0 || s.ipfs) && (
@@ -453,7 +472,7 @@ export default function Search() {
                       ? "border-info bg-info-tint text-info"
                       : "border-edge-strong bg-panel text-ink-dim hover:border-info/60 hover:text-info"
                   }`}
-                  title={s.ipfs ? "Clear IPFS mirror filter" : "Show only archives with verified IPFS CIDs"}
+                  title={s.ipfs ? t("browse.search.clearIpfs") : t("browse.search.onlyIpfs")}
                 >
                   <span>IPFS</span>
                   <span className="tabular-nums opacity-80">({ipfsMirrorCount})</span>
@@ -465,9 +484,9 @@ export default function Search() {
                   type="button"
                   onClick={() => update({ wot: "all" })}
                   className="inline-flex items-center gap-1 rounded border border-info/50 bg-info-tint px-2 py-0.5 font-mono text-[11px] font-semibold text-info hover:bg-info hover:text-on-primary transition-colors cursor-pointer"
-                  title="Remove Social Graph filter"
+                  title={t("browse.search.removeSocial")}
                 >
-                  {WOT_LABELS[s.wot] ?? s.wot}
+                  {t(WOT_LABEL_KEYS[s.wot] ?? s.wot)}
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               )}
@@ -477,44 +496,44 @@ export default function Search() {
                   type="button"
                   onClick={() => toggle(chip.key, chip.value)}
                   className="inline-flex items-center gap-1 rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[11px] text-primary hover:bg-primary hover:text-on-primary transition-colors cursor-pointer"
-                  title={`Remove filter ${chip.label}`}
+                  title={t("browse.search.removeFilter", { label: chip.label })}
                 >
                   {chip.label}
                   <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               ))}
               <span className="font-mono text-xs text-ink-dim tabular-nums">
-                {results.length} result{results.length === 1 ? "" : "s"}
-                {s.q.trim() ? ` for "${s.q.trim()}"` : ""}
+                {tCount("browse.search.results", results.length)}
+                {s.q.trim() ? t("browse.search.resultsFor", { query: s.q.trim() }) : ""}
               </span>
               {status === "connecting" ? (
-                <LoadingLine text="querying…" />
+                <LoadingLine text={t("browse.search.querying")} />
               ) : (
                 <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
                   <StatusDot state={dot} />
-                  {status}
+                  {t(`browse.feed.${status}`)}
                 </span>
               )}
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap">
               <label className="inline-flex items-center gap-2 font-mono text-[11px] text-ink-dim">
-                <span className="uppercase tracking-wider text-[10px] text-ink-faint">Sort:</span>
+                <span className="uppercase tracking-wider text-[10px] text-ink-faint">{t("browse.sort.label")}</span>
                 <select
                   value={s.sort}
                   onChange={(e) => update({ sort: e.target.value as SortKey })}
                   className="rounded border border-edge-strong bg-panel px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-primary"
-                  aria-label="Sort results"
+                  aria-label={t("browse.sort.aria")}
                 >
                   {SORTS.map((o) => (
                     <option key={o.value} value={o.value}>
-                      {o.label}
+                      {t(o.label)}
                     </option>
                   ))}
                 </select>
               </label>
               <Segmented<ViewMode>
-                ariaLabel="Results view mode"
+                ariaLabel={t("browse.search.viewMode")}
                 value={view}
                 onChange={setView}
                 options={[
@@ -523,7 +542,7 @@ export default function Search() {
                     label: (
                       <>
                         <LayoutGrid className="w-3 h-3" aria-hidden="true" />
-                        Cards
+                        {t("browse.view.cards")}
                       </>
                     ),
                   },
@@ -532,7 +551,7 @@ export default function Search() {
                     label: (
                       <>
                         <Table2 className="w-3 h-3" aria-hidden="true" />
-                        Table
+                        {t("browse.view.table")}
                       </>
                     ),
                   },
@@ -551,8 +570,12 @@ export default function Search() {
             <Panel className="p-10 text-center space-y-2">
               <p className="font-display text-sm font-semibold text-ink">
                 {models.length === 0
-                  ? "No kind-2003 events on the relays yet."
-                  : `No ${s.type === "dataset" ? "datasets" : s.type === "model" ? "models" : "archives"} match the current filters.`}
+                  ? t("browse.search.emptyRelays")
+                  : s.type === "dataset"
+                    ? t("browse.search.emptyDatasets")
+                    : s.type === "model"
+                      ? t("browse.search.emptyModels")
+                      : t("browse.search.emptyArchives")}
               </p>
               {hasActiveFilters && (
                 <button
@@ -560,7 +583,7 @@ export default function Search() {
                   onClick={clearAll}
                   className="font-mono text-xs text-primary hover:underline cursor-pointer"
                 >
-                  Reset active filters
+                  {t("browse.search.reset")}
                 </button>
               )}
             </Panel>
@@ -568,7 +591,7 @@ export default function Search() {
 
           {slice.length > 0 &&
             (view === "table" ? (
-              <ArchiveTable rows={slice} label="Search results" />
+              <ArchiveTable rows={slice} label={t("browse.search.resultsLabel")} />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {slice.map((r) => (

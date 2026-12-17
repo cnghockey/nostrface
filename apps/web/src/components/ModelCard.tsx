@@ -13,6 +13,7 @@ import { TrustBadge, TypeBadge } from "./HealthBadge";
 import PublisherBadge from "./PublisherBadge";
 import { downloadCommandFor, humanSize } from "../lib/format";
 import { NO_HEALTH, type ModelHealth } from "../lib/health";
+import { useT } from "../lib/i18n";
 import { bep19WebSeedsFor } from "../lib/webseed";
 import type { SocialRelation } from "../lib/socialGraph";
 
@@ -47,6 +48,7 @@ export default function ModelCard({
   followed?: boolean;
   relation?: SocialRelation | null;
 }) {
+  const t = useT();
   const hashesPublished = m.files.length > 0 && m.files.every((f) => Boolean(f.sha256));
   const magnet = magnetFor(m);
   const cmd = downloadCommandFor(m, true);
@@ -109,18 +111,18 @@ export default function ModelCard({
       <div className="space-y-1.5 pt-1 border-t border-edge/60">
         <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
           <span className={`font-semibold uppercase tracking-wider ${healthLabelTone}`}>
-            {health.health ?? "unscraped"}
+            {t(health.health ? `browse.health.${health.health}` : "browse.health.unscraped")}
             {health.source === "claimed" && (
-              <span className="ml-1.5 text-[9px] font-normal text-ink-faint">(claimed)</span>
+              <span className="ml-1.5 text-[9px] font-normal text-ink-faint">{t("browse.card.claimed")}</span>
             )}
           </span>
           {health.source !== "none" ? (
             <span className="text-ink-dim tabular-nums">
-              <span className="text-ok">{health.seeders}</span> seeders /{" "}
-              <span className="text-warn">{health.leechers}</span> leechers
+              <span className="text-ok">{health.seeders}</span> {t("browse.card.seeders")} /{" "}
+              <span className="text-warn">{health.leechers}</span> {t("browse.card.leechers")}
             </span>
           ) : (
-            <span className="text-ink-faint">no scrape data</span>
+            <span className="text-ink-faint">{t("browse.card.noScrape")}</span>
           )}
         </div>
         <AsciiHealthBar
@@ -135,7 +137,7 @@ export default function ModelCard({
         <a
           href={magnet}
           className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover ow-glow shrink-0"
-          title="Open magnet URI"
+          title={t("browse.card.magnetTitle")}
         >
           <Magnet className="w-3.5 h-3.5" aria-hidden="true" />
           Magnet

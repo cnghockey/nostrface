@@ -15,12 +15,15 @@ import {
   Zap,
 } from "lucide-react";
 import { Button, Panel } from "../components/ui";
+import { usePageTitle, useT } from "../lib/i18n";
 
 const DONATION_BASE_URL = "https://pwa.cash/s/xbtoshi";
 const LIGHTNING_ADDRESS = "nostrface@cake.cash";
 const X_URL = "https://x.com/nostrface";
 
 export default function Donate() {
+  const t = useT();
+  usePageTitle(t("home.donate.metaTitle"));
   const [searchParams] = useSearchParams();
   const [memo, setMemo] = useState(() => (searchParams.get("memo") ?? "").slice(0, 200));
   const [copied, setCopied] = useState(false);
@@ -57,13 +60,15 @@ export default function Donate() {
     <main className="mx-auto max-w-[860px] px-4 sm:px-6 py-10 space-y-6">
       <div className="space-y-2">
         <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">
-          SUPPORT // INDEPENDENT · AD-FREE · ZERO VC LOCK-IN
+          {t("home.donate.kicker")}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
-          Fund the Swarm
+          {t("home.donate.title")}
         </h1>
         <p className="text-sm sm:text-base text-ink-dim leading-relaxed max-w-2xl">
-          NostrFace is non-commercial, MIT-licensed, and runs with zero ads, zero paywalls, and zero tracking. Donations fund dedicated seedbox storage for endangered weights, the default Nostr relay, Tor <code className="text-ink">.onion</code> hosting, and open-source CLI development.
+          {t("home.donate.leadBefore")}{" "}
+          <code className="text-ink">.onion</code>{" "}
+          {t("home.donate.leadAfter")}
         </p>
       </div>
 
@@ -73,13 +78,13 @@ export default function Donate() {
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-primary">
               <Zap className="w-4 h-4" aria-hidden="true" />
-              Direct Support — No Account / No KYC
+              {t("home.donate.direct")}
             </div>
             <h2 className="font-display text-2xl font-bold text-ink">
-              Donate via pwa.cash
+              {t("home.donate.via")}
             </h2>
             <p className="font-mono text-xs text-ink-dim max-w-xl leading-relaxed">
-              Can&apos;t leave a box running 24/7 or don&apos;t have terabytes of spare disk? Sponsor seedbox storage &amp; unmetered bandwidth — 100% goes toward seeding endangered archives, relay &amp; Tor infrastructure, and core development.
+              {t("home.donate.pitch")}
             </p>
           </div>
           <a
@@ -89,7 +94,7 @@ export default function Donate() {
             className="ow-btn-primary inline-flex items-center gap-2 rounded bg-primary px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover ow-glow shrink-0"
           >
             <Heart className="w-3.5 h-3.5" aria-hidden="true" />
-            Donate Now
+            {t("home.donate.now")}
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
           </a>
         </div>
@@ -100,7 +105,7 @@ export default function Donate() {
             htmlFor="donate-memo"
             className="block font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint"
           >
-            Optional memo — prioritize a model or infohash for seeding
+            {t("home.donate.memoLabel")}
           </label>
           <input
             id="donate-memo"
@@ -108,7 +113,7 @@ export default function Donate() {
             maxLength={200}
             value={memo}
             onChange={(e) => setMemo(e.target.value)}
-            placeholder="e.g. deepseek-ai/DeepSeek-R1 or 40-char infohash (prefilled on pwa.cash)"
+            placeholder={t("home.donate.memoPlaceholder")}
             className="w-full rounded border border-edge-strong bg-panel-subtle px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
           />
         </div>
@@ -123,7 +128,7 @@ export default function Donate() {
             ) : (
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
             )}
-            {copied ? "Copied" : "Copy URL"}
+            {copied ? t("home.copied") : t("home.donate.copyUrl")}
           </Button>
         </div>
 
@@ -132,10 +137,10 @@ export default function Donate() {
           <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px]">
             <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-warn">
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              Lightning &amp; Nostr Zaps (NIP-57)
+              {t("home.donate.lnTitle")}
             </span>
             <span className="text-ink-faint">
-              Also live on every indexed model page via <code className="text-ink">_@nostrface.co</code>
+              {t("home.donate.lnAlso")} <code className="text-ink">_@nostrface.co</code>
             </span>
           </div>
           <div className="flex items-center gap-2 flex-wrap font-mono text-xs sm:text-sm">
@@ -148,14 +153,14 @@ export default function Donate() {
               ) : (
                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              {copiedLn ? "Copied" : "Copy LN"}
+              {copiedLn ? t("home.copied") : t("home.donate.copyLn")}
             </Button>
             <a
               href={`lightning:${LIGHTNING_ADDRESS}`}
               className="inline-flex items-center gap-1.5 rounded border border-warn/50 bg-warn-tint px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-warn hover:bg-warn hover:text-on-primary transition-colors"
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              Zap Wallet
+              {t("home.donate.zap")}
             </a>
           </div>
         </div>
@@ -165,34 +170,41 @@ export default function Donate() {
           <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1">
             <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-ok">
               <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
-              Swarm Seeding
+              {t("home.donate.seedTitle")}
             </div>
             <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-              High-bandwidth seedbox disks pinning endangered (&lt;3 seeders), uncensored, and 70B+–671B open-weight archives 24/7.
+              {t("home.donate.seedBody")}
             </p>
           </div>
           <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1">
             <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-info">
               <Server className="w-3.5 h-3.5" aria-hidden="true" />
-              Relay &amp; Tor Mirror
+              {t("home.donate.relayTitle")}
             </div>
             <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-              VPS hosting for <code className="text-ink">wss://relay.nostrface.co</code>, the vanity Tor v3 <code className="text-ink">.onion</code> mirror, and tracker scraping.
+              {t("home.donate.relayBefore")}{" "}
+              <code className="text-ink">wss://relay.nostrface.co</code>{t("home.donate.relayMid")}{" "}
+              <code className="text-ink">.onion</code>{" "}
+              {t("home.donate.relayAfter")}
             </p>
           </div>
           <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-1">
             <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-primary">
               <Shield className="w-3.5 h-3.5" aria-hidden="true" />
-              Open-Source CLI
+              {t("home.donate.cliTitle")}
             </div>
             <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-              Maintenance of <code className="text-ink">nf</code> (BEP-52 hybrid torrents, SHA-256 verification, <code className="text-ink">nf run</code>, <code className="text-ink">nf cross-seed</code>).
+              {t("home.donate.cliBefore")}{" "}
+              <code className="text-ink">nf</code>{" "}
+              {t("home.donate.cliMid")}{" "}
+              <code className="text-ink">nf run</code>{", "}
+              <code className="text-ink">nf cross-seed</code>{t("home.donate.cliEnd")}
             </p>
           </div>
         </div>
 
         <p className="font-mono text-[11px] text-ink-faint leading-relaxed">
-          Want a specific endangered model or infohash prioritized on our seedboxes? Include the model ID or infohash in your payment memo — or ping{" "}
+          {t("home.donate.priorityBefore")}{" "}
           <a
             href={X_URL}
             target="_blank"
@@ -200,8 +212,7 @@ export default function Donate() {
             className="text-primary hover:underline"
           >
             @nostrface
-          </a>{" "}
-          on X / Nostr.
+          </a>{t("home.donate.priorityAfter")}
         </p>
       </Panel>
 
@@ -211,14 +222,16 @@ export default function Donate() {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 font-display text-base font-bold text-ink">
               <Activity className="w-4 h-4 text-ok" aria-hidden="true" />
-              Seed Endangered Weights
+              {t("home.donate.weightsTitle")}
             </div>
             <p className="font-mono text-xs text-ink-dim leading-relaxed">
-              Already have weights in Hugging Face, Ollama, or LM Studio? Run <code className="text-ink">nf cross-seed --auto</code> to seed with zero extra disk, or pledge spare TB.
+              {t("home.donate.weightsBefore")}{" "}
+              <code className="text-ink">nf cross-seed --auto</code>{" "}
+              {t("home.donate.weightsAfter")}
             </p>
           </div>
           <Link to="/swarm" className="font-mono text-xs text-primary hover:underline">
-            Open Pledge Simulator →
+            {t("home.donate.pledge")}
           </Link>
         </Panel>
 
@@ -226,14 +239,16 @@ export default function Donate() {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 font-display text-base font-bold text-ink">
               <Server className="w-4 h-4 text-info" aria-hidden="true" />
-              Mirror a Nostr Relay
+              {t("home.donate.mirrorTitle")}
             </div>
             <p className="font-mono text-xs text-ink-dim leading-relaxed">
-              Run <code className="text-ink">nf-relay</code> on any small VPS or Tor .onion (~60 MB RAM, zero weight binaries).
+              {t("home.donate.mirrorBefore")}{" "}
+              <code className="text-ink">nf-relay</code>{" "}
+              {t("home.donate.mirrorAfter")}
             </p>
           </div>
           <Link to="/cli" className="font-mono text-xs text-primary hover:underline">
-            Relay &amp; CLI Setup →
+            {t("home.donate.relaySetup")}
           </Link>
         </Panel>
 
@@ -241,10 +256,10 @@ export default function Donate() {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 font-display text-base font-bold text-ink">
               <ExternalLink className="w-4 h-4 text-primary" aria-hidden="true" />
-              Follow &amp; Share
+              {t("home.donate.followTitle")}
             </div>
             <p className="font-mono text-xs text-ink-dim leading-relaxed">
-              Follow updates, release notes, and new swarm drops from the maintainer on X.
+              {t("home.donate.followBody")}
             </p>
           </div>
           <a
@@ -253,7 +268,7 @@ export default function Donate() {
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 font-mono text-xs text-primary hover:underline"
           >
-            @nostrface on X
+            {t("home.donate.followLink")}
             <ExternalLink className="w-3 h-3" aria-hidden="true" />
           </a>
         </Panel>

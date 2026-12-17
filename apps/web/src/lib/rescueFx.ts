@@ -61,7 +61,7 @@ export const RESCUE_BURST_PARTICLES = 48;
 export const RESCUE_BURST_LIFETIME_SECONDS = 1.6;
 
 /** Marker sphere radius (scene-space units). */
-export const RESCUE_MARKER_RADIUS = 0.9;
+export const RESCUE_MARKER_RADIUS = 0.14;
 
 const RED = new THREE.Color("#ff3344");
 const RED_DIM = new THREE.Color("#7a1622");
@@ -91,6 +91,7 @@ export interface RescueNodeState {
 }
 
 export interface RescueFx {
+  setVisible(visible: boolean): void;
   /** Register an endangered model: red pulsing marker at its anchor. */
   markEndangered(infoHashHex: string): void;
   /**
@@ -150,6 +151,7 @@ export function createRescueFx(refs: RescueFxRefs): RescueFx {
     );
     const nodeGroup = new THREE.Group();
     nodeGroup.position.copy(toVector3(pos));
+    marker.position.y = 0.95;
     nodeGroup.add(marker);
     group.add(nodeGroup);
     const node: RescueNode = {
@@ -203,6 +205,7 @@ export function createRescueFx(refs: RescueFxRefs): RescueFx {
   }
 
   return {
+    setVisible(visible) { group.visible = visible; },
     markEndangered(infoHashHex) {
       ensureNode(infoHashHex);
     },

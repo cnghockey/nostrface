@@ -38,6 +38,8 @@ import {
 import GuideDiagram from "../components/GuideDiagram";
 import BeginnerToolkit from "../components/BeginnerToolkit";
 import { Button, Panel } from "../components/ui";
+import { localizeCategoryLabel, localizeGuide, localizeHeroGoal } from "../lib/guideI18n";
+import { usePageTitle, useT } from "../lib/i18n";
 
 /** Safely render inline `code` and **bold** spans without raw HTML injection. */
 function RichInline({ text }: { text: string }) {
@@ -69,6 +71,7 @@ function RichInline({ text }: { text: string }) {
 }
 
 function CommandBlock({ label, cmd, note }: GuideCommand) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const trimmed = cmd.trim();
   const isUrl =
@@ -116,14 +119,14 @@ function CommandBlock({ label, cmd, note }: GuideCommand) {
             type="button"
             onClick={onCopy}
             className="shrink-0 inline-flex items-center gap-1 rounded border border-edge bg-panel px-2.5 py-1 font-mono text-[11px] font-semibold text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
-            title="Copy command"
+            title={t("guide.ui.copyCommand")}
           >
             {copied ? (
               <Check className="w-3 h-3 text-ok" aria-hidden="true" />
             ) : (
               <Copy className="w-3 h-3" aria-hidden="true" />
             )}
-            {copied ? "Copied" : "Copy"}
+            {copied ? t("guide.ui.copied") : t("guide.ui.copy")}
           </button>
         </div>
         {note && (
@@ -137,6 +140,7 @@ function CommandBlock({ label, cmd, note }: GuideCommand) {
 }
 
 function InlineCopyBar({ cmd }: { cmd: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
 
   const onCopy = async (e: MouseEvent<HTMLButtonElement>) => {
@@ -161,15 +165,16 @@ function InlineCopyBar({ cmd }: { cmd: string }) {
         type="button"
         onClick={onCopy}
         className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-faint hover:text-primary transition-colors cursor-pointer"
-        title="Copy command"
+        title={t("guide.ui.copyCommand")}
       >
-        {copied ? "COPIED" : "COPY"}
+        {copied ? t("guide.ui.copiedUpper") : t("guide.ui.copyUpper")}
       </button>
     </div>
   );
 }
 
 function StepPanel({ step, index }: { step: GuideStep; index: number }) {
+  const t = useT();
   const tabs: GuideTab[] = step.tabs ?? [];
   const [activeTabId, setActiveTabId] = useState(tabs[0]?.id ?? "");
 
@@ -188,7 +193,7 @@ function StepPanel({ step, index }: { step: GuideStep; index: number }) {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
           <span className="rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
-            STEP {stepNum}
+            {t("guide.ui.step", { n: stepNum })}
           </span>
           <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
             {step.title}
@@ -281,18 +286,22 @@ function StepPanel({ step, index }: { step: GuideStep; index: number }) {
   );
 }
 
-function GuideDetailView({ guide }: { guide: GuideItem }) {
+function GuideDetailView({ guide: source }: { guide: GuideItem }) {
+  const t = useT();
   const [copiedLink, setCopiedLink] = useState(false);
+  const guide = useMemo(() => localizeGuide(source), [source, t]);
+  const guides = useMemo(() => GUIDES.map(localizeGuide), [t]);
 
-  const idx = GUIDES.findIndex((g) => g.slug === guide.slug);
-  const prev = idx > 0 ? GUIDES[idx - 1] : null;
-  const next = idx >= 0 && idx < GUIDES.length - 1 ? GUIDES[idx + 1] : null;
+  const idx = guides.findIndex((g) => g.slug === guide.slug);
+  const prev = idx > 0 ? guides[idx - 1] : null;
+  const next = idx >= 0 && idx < guides.length - 1 ? guides[idx + 1] : null;
   const flagsStepNum = String(guide.steps.length + 1).padStart(2, "0");
 
+  usePageTitle(t("guide.ui.pageTitle.dossier", { doc: guide.docCode, title: guide.title }));
+
   useEffect(() => {
-    document.title = `${guide.docCode} ${guide.title} — NostrFace Field Manual`;
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-  }, [guide.slug, guide.docCode, guide.title]);
+  }, [guide.slug]);
 
   const copyShareUrl = async () => {
     try {
@@ -315,15 +324,15 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
             className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim hover:text-primary transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Field Manual
+            {t("guide.ui.fieldManual")}
           </Link>
 
           {/* On This Page */}
           <Panel className="p-4 space-y-3">
             <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-              ON THIS PAGE
+              {t("guide.ui.onThisPage")}
             </div>
-            <nav aria-label="Playbook steps" className="space-y-1">
+            <nav aria-label={t("guide.ui.playbookSteps")} className="space-y-1">
               {guide.steps.map((s, i) => {
                 const num = String(i + 1).padStart(2, "0");
                 return (
@@ -352,7 +361,7 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                   className="flex items-center justify-between gap-2 rounded border-l-2 border-transparent px-2.5 py-1.5 font-mono text-xs text-ink-dim hover:bg-panel-subtle hover:text-ink transition-colors"
                 >
                   <span className="truncate">
-                    {flagsStepNum} {guide.quickRefTitle ?? "Quick Reference"}
+                    {flagsStepNum} {guide.quickRefTitle ?? t("guide.ui.quickReference")}
                   </span>
                   <span className="w-1.5 h-1.5 rounded-full bg-edge-strong shrink-0" aria-hidden="true" />
                 </a>
@@ -366,7 +375,7 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                 ) : (
                   <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                {copiedLink ? "Dossier Link Copied" : "Share Dossier"}
+                {copiedLink ? t("guide.ui.linkCopied") : t("guide.ui.shareDossier")}
               </Button>
             </div>
           </Panel>
@@ -374,10 +383,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
           {/* Sibling Playbook Index */}
           <Panel className="p-4 space-y-2.5 hidden lg:block">
             <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-              PLAYBOOK INDEX ({GUIDES.length})
+              {t("guide.ui.playbookIndex", { n: guides.length })}
             </div>
             <ul className="space-y-1 font-mono text-[11px]">
-              {GUIDES.map((item) => {
+              {guides.map((item) => {
                 const active = item.slug === guide.slug;
                 return (
                   <li key={item.slug}>
@@ -476,10 +485,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
               <Panel className="p-5 sm:p-6 space-y-4">
               <div className="flex items-center gap-2.5">
                 <span className="rounded border border-primary/50 bg-primary-tint px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest text-primary">
-                  STEP {flagsStepNum}
+                  {t("guide.ui.step", { n: flagsStepNum })}
                 </span>
                 <h2 className="font-display text-lg sm:text-xl font-bold text-ink">
-                  {guide.quickRefTitle ?? "Quick Reference"}
+                  {guide.quickRefTitle ?? t("guide.ui.quickReference")}
                 </h2>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -505,10 +514,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
           <Panel className="p-5 border-primary/40 flex items-center justify-between gap-4 flex-wrap">
             <div className="space-y-1">
               <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
-                EXECUTE LIVE
+                {t("guide.ui.executeLive")}
               </div>
               <div className="font-display text-base sm:text-lg font-bold text-ink">
-                Ready to run {guide.docCode} on NostrFace?
+                {t("guide.ui.readyToRun", { doc: guide.docCode })}
               </div>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -524,20 +533,20 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                 className="ow-btn-secondary inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3.5 py-2 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary"
               >
                 <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-                CLI / Node
+                {t("guide.ui.cliNode")}
               </Link>
             </div>
           </Panel>
 
           {/* Prev / Next Dossier Footer */}
-          <nav aria-label="Adjacent dossiers" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <nav aria-label={t("guide.ui.adjacentDossiers")} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {prev ? (
               <Link
                 to={`/guides/${prev.slug}`}
                 className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1"
               >
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
-                  ← PREVIOUS
+                  {t("guide.ui.previous")}
                 </div>
                 <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
                   {prev.docCode} // {prev.shortTitle}
@@ -549,10 +558,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                 className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1"
               >
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
-                  ← PREVIOUS
+                  {t("guide.ui.previous")}
                 </div>
                 <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
-                  Field Manual Index
+                  {t("guide.ui.fieldManualIndex")}
                 </div>
               </Link>
             )}
@@ -562,7 +571,7 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                 className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1 sm:text-right"
               >
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
-                  NEXT DOSSIER →
+                  {t("guide.ui.nextDossier")}
                 </div>
                 <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
                   {next.docCode} // {next.shortTitle}
@@ -574,10 +583,10 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
                 className="group rounded border border-edge bg-panel p-4 hover:border-primary transition-colors space-y-1 sm:text-right"
               >
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint group-hover:text-primary">
-                  COMPLETE →
+                  {t("guide.ui.complete")}
                 </div>
                 <div className="font-display text-sm font-bold text-ink group-hover:text-primary">
-                  Back to All {GUIDES.length} Dossiers
+                  {t("guide.ui.backToAll", { n: guides.length })}
                 </div>
               </Link>
             )}
@@ -589,6 +598,7 @@ function GuideDetailView({ guide }: { guide: GuideItem }) {
 }
 
 function GuidesHubView() {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const catRaw = (params.get("cat") ?? "all") as GuideCategory;
   const activeCat: GuideCategory = GUIDE_CATEGORIES.some((c) => c.id === catRaw)
@@ -596,15 +606,23 @@ function GuidesHubView() {
     : "all";
   const query = params.get("q") ?? "";
 
+  const guides = useMemo(() => GUIDES.map(localizeGuide), [t]);
+  const categories = useMemo(
+    () =>
+      GUIDE_CATEGORIES.map((c) => ({
+        ...c,
+        label: localizeCategoryLabel(c.id, c.label),
+      })),
+    [t],
+  );
+  const goals = useMemo(() => HERO_MISSION_GOALS.map(localizeHeroGoal), [t]);
+
   const [goalId, setGoalId] = useState(HERO_MISSION_GOALS[0].id);
   const [copiedHero, setCopiedHero] = useState(false);
 
-  const activeGoal =
-    HERO_MISSION_GOALS.find((g) => g.id === goalId) ?? HERO_MISSION_GOALS[0];
+  const activeGoal = goals.find((g) => g.id === goalId) ?? goals[0];
 
-  useEffect(() => {
-    document.title = "Operator Field Manual — NostrFace Guides";
-  }, []);
+  usePageTitle(t("guide.ui.pageTitle.manual"));
 
   const setFilter = (patch: { cat?: GuideCategory; q?: string }) => {
     const next = new URLSearchParams(params);
@@ -629,9 +647,10 @@ function GuidesHubView() {
 
   const visibleGuides = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return GUIDES.filter((g) => {
+    return guides.filter((g) => {
       if (activeCat !== "all" && g.category !== activeCat) return false;
       if (!q) return true;
+      const source = GUIDES.find((item) => item.slug === g.slug);
       const haystack = [
         g.docCode,
         g.title,
@@ -642,12 +661,17 @@ function GuidesHubView() {
         g.oneLiner,
         ...g.highlights,
         ...g.steps.map((s) => `${s.title} ${s.body}`),
+        source?.title,
+        source?.shortTitle,
+        source?.summary,
+        source?.badge,
+        ...(source?.highlights ?? []),
       ]
         .join(" ")
         .toLowerCase();
       return q.split(/\s+/).every((tok) => haystack.includes(tok));
     });
-  }, [activeCat, query]);
+  }, [activeCat, guides, query]);
 
   return (
     <main className="mx-auto max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
@@ -655,18 +679,17 @@ function GuidesHubView() {
       <Panel className="p-4 sm:p-5 border-primary/45 bg-primary-tint/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
-            NEW TO LOCAL AI? // ZERO TERMINAL NEEDED
+            {t("guide.ui.newToLocalAi")}
           </div>
           <p className="text-sm text-ink leading-snug">
-            Just want to download a small model and chat offline on Windows, Mac, or Linux? Start with our{" "}
-            <strong>Starter Pack &amp; Open-Source Desktop Apps Guide</strong> (KoboldCpp, Jan, GPT4All).
+            <RichInline text={t("guide.ui.beginnerBlurb")} />
           </p>
         </div>
         <Link
           to="/guides/beginners"
           className="inline-flex items-center gap-1.5 shrink-0 rounded border border-primary bg-primary px-3.5 py-2 font-mono text-xs font-semibold text-on-primary hover:opacity-90 transition-opacity"
         >
-          Open Beginner Guide →
+          {t("guide.ui.openBeginnerGuide")}
         </Link>
       </Panel>
 
@@ -676,22 +699,22 @@ function GuidesHubView() {
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2 rounded border border-edge-strong bg-bg/90 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
               <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
-              FIELD MANUAL // ZERO CENTRAL STORAGE
+              {t("guide.ui.zeroCentralStorage")}
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
-              Operator Field Manual
+              {t("guide.ui.operatorFieldManual")}
             </h1>
             <p className="text-sm text-ink-dim leading-relaxed max-w-xl">
-              Uncensorable Nostr + BitTorrent v1+v2 open-weight AI archive. Pull verified weights, wire local inference, cross-seed with zero extra disk, and publish signed manifests without centralized gatekeepers.
+              {t("guide.ui.manualSubtitle")}
             </p>
           </div>
 
           <div className="space-y-2">
             <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-              SELECT_MISSION_GOAL:
+              {t("guide.ui.selectMissionGoal")}
             </div>
-            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Mission goal selector">
-              {HERO_MISSION_GOALS.map((goal) => {
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("guide.ui.missionGoalSelector")}>
+              {goals.map((goal) => {
                 const active = goal.id === activeGoal.id;
                 return (
                   <button
@@ -723,14 +746,14 @@ function GuidesHubView() {
                 <span className="w-2.5 h-2.5 rounded-full bg-warn/90" />
                 <span className="w-2.5 h-2.5 rounded-full bg-primary" />
               </div>
-              <span className="font-mono text-[11px] text-ink-dim">nf-cli — zsh</span>
+              <span className="font-mono text-[11px] text-ink-dim">{t("guide.ui.terminalTitle")}</span>
             </div>
             <div className="flex items-center gap-2">
               <Link
                 to={`/guides/${activeGoal.slug}`}
                 className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline"
               >
-                Open {activeGoal.docCode} →
+                {t("guide.ui.openDoc", { doc: activeGoal.docCode })}
               </Link>
               <button
                 type="button"
@@ -742,7 +765,7 @@ function GuidesHubView() {
                 ) : (
                   <Copy className="w-3 h-3" aria-hidden="true" />
                 )}
-                {copiedHero ? "COPIED" : "COPY"}
+                {copiedHero ? t("guide.ui.copiedUpper") : t("guide.ui.copyUpper")}
               </button>
             </div>
           </div>
@@ -806,7 +829,7 @@ function GuidesHubView() {
               htmlFor="dossier-filter"
               className="block font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint"
             >
-              FILTER_DOSSIERS
+              {t("guide.ui.filterDossiers")}
             </label>
             <div className="relative flex items-center">
               <span
@@ -820,14 +843,14 @@ function GuidesHubView() {
                 type="search"
                 value={query}
                 onChange={(e) => setFilter({ q: e.target.value })}
-                placeholder="filter dossiers..."
+                placeholder={t("guide.ui.filterPlaceholder")}
                 className="w-full rounded border border-edge-strong bg-bg/90 pl-6 pr-7 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-primary"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setFilter({ q: "" })}
-                  aria-label="Clear filter"
+                  aria-label={t("guide.ui.clearFilter")}
                   className="absolute right-2 rounded p-0.5 text-ink-faint hover:text-ink cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -839,15 +862,15 @@ function GuidesHubView() {
           {/* Numbered Mission Tracks */}
           <Panel className="p-3.5 space-y-2">
             <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-              MISSION_TRACKS
+              {t("guide.ui.missionTracks")}
             </div>
-            <ul className="space-y-1" role="tablist" aria-label="Mission tracks">
-              {GUIDE_CATEGORIES.map((cat) => {
+            <ul className="space-y-1" role="tablist" aria-label={t("guide.ui.missionTracksAria")}>
+              {categories.map((cat) => {
                 const active = activeCat === cat.id;
                 const count =
                   cat.id === "all"
-                    ? GUIDES.length
-                    : GUIDES.filter((g) => g.category === cat.id).length;
+                    ? guides.length
+                    : guides.filter((g) => g.category === cat.id).length;
                 return (
                   <li key={cat.id}>
                     <button
@@ -876,28 +899,28 @@ function GuidesHubView() {
           <Panel className="p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                3-LAYER_STACK
+                {t("guide.ui.threeLayerStack")}
               </span>
               <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
             </div>
             <div className="space-y-2">
               <div className="rounded border border-edge bg-bg/90 p-2.5">
                 <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
-                  LAYER 1 // DISCOVERY
+                  {t("guide.ui.layer1")}
                 </div>
-                <div className="font-mono text-xs text-ink mt-0.5">Nostr kind:2003</div>
+                <div className="font-mono text-xs text-ink mt-0.5">{t("guide.ui.layer1Value")}</div>
               </div>
               <div className="rounded border border-edge bg-bg/90 p-2.5">
                 <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-info">
-                  LAYER 2 // TRANSPORT
+                  {t("guide.ui.layer2")}
                 </div>
-                <div className="font-mono text-xs text-ink mt-0.5">BitTorrent v1+v2 + WebSeed</div>
+                <div className="font-mono text-xs text-ink mt-0.5">{t("guide.ui.layer2Value")}</div>
               </div>
               <div className="rounded border border-edge bg-bg/90 p-2.5">
                 <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-warn">
-                  LAYER 3 // VERIFICATION
+                  {t("guide.ui.layer3")}
                 </div>
-                <div className="font-mono text-xs text-ink mt-0.5">BEP-52 SHA-256 + NIP-05</div>
+                <div className="font-mono text-xs text-ink mt-0.5">{t("guide.ui.layer3Value")}</div>
               </div>
             </div>
           </Panel>
@@ -907,13 +930,13 @@ function GuidesHubView() {
         <div className="flex-1 min-w-0 space-y-4">
           {visibleGuides.length === 0 ? (
             <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-3">
-              <p>No dossiers match &ldquo;{query}&rdquo;.</p>
+              <p>{t("guide.ui.noMatch", { query })}</p>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => setFilter({ cat: "all", q: "" })}
               >
-                Show all {GUIDES.length} dossiers
+                {t("guide.ui.showAll", { n: guides.length })}
               </Button>
             </Panel>
           ) : (
@@ -933,7 +956,7 @@ function GuidesHubView() {
                             {g.docCode}
                           </span>
                           <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                            START_HERE // FUNDAMENTALS
+                            {t("guide.ui.startHereFundamentals")}
                           </span>
                         </div>
                         <span className="rounded border border-edge bg-bg/90 px-2 py-0.5 font-mono text-[10px] text-ink-dim">
@@ -956,27 +979,27 @@ function GuidesHubView() {
                           <HardDrive className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-primary">
-                              1. OPEN WEIGHTS
+                              {t("guide.ui.mini.openWeights")}
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">.safetensors &amp; .gguf</div>
+                            <div className="font-mono text-[11px] text-ink-dim">{t("guide.ui.mini.openWeightsSub")}</div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5">
                           <Radio className="w-4 h-4 text-info shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-info">
-                              2. NOSTR NATIVE
+                              {t("guide.ui.mini.nostrNative")}
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">kind:2003 + Web of Trust</div>
+                            <div className="font-mono text-[11px] text-ink-dim">{t("guide.ui.mini.nostrNativeSub")}</div>
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5">
                           <Network className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
                           <div>
                             <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-warn">
-                              3. ZERO CHOKEPOINTS
+                              {t("guide.ui.mini.zeroChokepoints")}
                             </div>
-                            <div className="font-mono text-[11px] text-ink-dim">BT v2 + Nsite + Tor</div>
+                            <div className="font-mono text-[11px] text-ink-dim">{t("guide.ui.mini.zeroChokepointsSub")}</div>
                           </div>
                         </div>
                       </div>
@@ -996,7 +1019,7 @@ function GuidesHubView() {
                     >
                       <div className="space-y-1.5 max-w-2xl">
                         <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-warn">
-                          {g.docCode} · {g.readTime} // OPSEC
+                          {g.docCode} · {g.readTime} // {t("guide.ui.opsecTag")}
                         </div>
                         <h2 className="font-display text-lg sm:text-xl font-bold text-ink group-hover:text-warn transition-colors">
                           {g.title}
@@ -1040,10 +1063,10 @@ function GuidesHubView() {
           <Panel className="p-4 sm:p-5 bg-panel-subtle flex items-center justify-between gap-4 flex-wrap">
             <div className="space-y-0.5">
               <div className="font-display text-sm sm:text-base font-bold text-ink">
-                Need raw Markdown node docs or interactive CLI role tabs?
+                {t("guide.ui.docsTitle")}
               </div>
               <p className="font-mono text-[11px] text-ink-dim">
-                Read the auditable GitHub node guide or jump into the live 3D Model Lineage Forest.
+                {t("guide.ui.docsSubtitle")}
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -1053,25 +1076,50 @@ function GuidesHubView() {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
               >
-                docs/node-setup.md
+                {t("guide.ui.nodeSetup")}
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </a>
               <Link
                 to="/cli"
                 className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel px-3 py-1.5 font-mono text-xs font-semibold text-ink hover:border-primary hover:text-primary transition-colors"
               >
-                CLI / Node Hub →
+                {t("guide.ui.cliNodeHub")}
               </Link>
               <Link
                 to="/discover/3d"
                 className="inline-flex items-center gap-1.5 rounded border border-primary/50 bg-primary-tint/50 px-3 py-1.5 font-mono text-xs font-semibold text-primary hover:bg-primary hover:text-on-primary transition-colors"
               >
-                3D Forest →
+                {t("guide.ui.forest")}
               </Link>
             </div>
           </Panel>
         </div>
       </section>
+    </main>
+  );
+}
+
+function GuideNotFound({ slug }: { slug: string }) {
+  const t = useT();
+  const last = String(GUIDES.length).padStart(2, "0");
+  return (
+    <main className="mx-auto max-w-xl px-4 py-16 text-center space-y-4">
+      <div className="font-mono text-xs uppercase tracking-widest text-primary">
+        {t("guide.ui.notFoundKicker")}
+      </div>
+      <h1 className="font-display text-2xl font-bold text-ink">
+        {t("guide.ui.notFoundTitle", { slug })}
+      </h1>
+      <p className="font-mono text-xs text-ink-dim">
+        {t("guide.ui.notFoundBody", { n: GUIDES.length, last })}
+      </p>
+      <Link
+        to="/guides"
+        className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+        {t("guide.ui.backToManual")}
+      </Link>
     </main>
   );
 }
@@ -1083,26 +1131,7 @@ export default function Guides() {
   }
   const guide = findGuide(slug);
   if (!guide) {
-    return (
-      <main className="mx-auto max-w-xl px-4 py-16 text-center space-y-4">
-        <div className="font-mono text-xs uppercase tracking-widest text-primary">
-          DOSSIER NOT FOUND
-        </div>
-        <h1 className="font-display text-2xl font-bold text-ink">
-          No Field Manual dossier found for &ldquo;{slug}&rdquo;
-        </h1>
-        <p className="font-mono text-xs text-ink-dim">
-          Browse all {GUIDES.length} NostrFace Operator Field Manual dossiers (DOC-01 – DOC-{String(GUIDES.length).padStart(2, "0")}).
-        </p>
-        <Link
-          to="/guides"
-          className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Back to Field Manual
-        </Link>
-      </main>
-    );
+    return <GuideNotFound slug={slug} />;
   }
   return <GuideDetailView guide={guide} />;
 }

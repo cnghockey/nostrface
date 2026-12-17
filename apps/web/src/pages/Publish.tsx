@@ -45,6 +45,7 @@ import {
   inputClass,
 } from "../components/ui";
 import { humanSize } from "../lib/format";
+import { tCount, usePageTitle, useT } from "../lib/i18n";
 
 interface HashedFile {
   name: string;
@@ -56,6 +57,8 @@ const PIECE_LENGTH = 1 << 18; // 256 KiB
 const QUANT_PRESETS = ["Q4_K_M", "Q5_K_M", "Q8_0", "FP16", "BF16"];
 
 export default function Publish() {
+  const t = useT();
+  usePageTitle(t("account.publish.title"));
   const [files, setFiles] = useState<File[]>([]);
   const [hashed, setHashed] = useState<HashedFile[]>([]);
   const [hashing, setHashing] = useState(false);
@@ -263,13 +266,13 @@ export default function Publish() {
       let signed: Event;
       if (isNip07Available()) {
         signed = await signWithNip07(template);
-        setPublishLog((l) => [...l, "signed via NIP-07 extension (key never left the extension)"]);
+        setPublishLog((l) => [...l, t("account.publish.log.signedNip07")]);
       } else {
         const { secretKey } = loadOrCreateLocalKey();
         signed = finalizeWithLocalKey(template, secretKey);
         setPublishLog((l) => [
           ...l,
-          "signed with local nsec in localStorage — back it up in Settings",
+          t("account.publish.log.signedLocal"),
         ]);
       }
       setSignedEvent(signed);
@@ -278,30 +281,35 @@ export default function Publish() {
       const pool = new RelayPool(configuredRelays, { timeoutMs: 5000 });
       setPublishLog((l) => [
         ...l,
-        `connecting to ${configuredRelays.length} relay(s): ${configuredRelays.join(", ")}`,
+        t("account.publish.log.connecting", {
+          count: configuredRelays.length,
+          list: configuredRelays.join(", "),
+        }),
       ]);
       try {
         await pool.connect();
       } catch {
-        setPublishLog((l) => [...l, "warning: some relays did not connect"]);
+        setPublishLog((l) => [...l, t("account.publish.log.warnConnect")]);
       }
       if (pool.connectedRelays.length === 0) {
-        throw new Error("no relay reachable — configure one in Settings");
+        throw new Error(t("account.publish.log.noRelay"));
       }
       setPublishLog((l) => [
         ...l,
-        `publishing to ${pool.connectedRelays.length} connected relay(s)…`,
+        t("account.publish.log.publishing", { count: pool.connectedRelays.length }),
       ]);
       const result = await pool.publish(signed);
       pool.close();
       if (result.accepted) {
         setPublishLog((l) => [
           ...l,
-          `accepted by: ${result.acceptedBy.join(", ")}`,
-          ...(result.rejectedBy.length ? [`rejected by: ${result.rejectedBy.join(", ")}`] : []),
+          t("account.publish.log.accepted", { list: result.acceptedBy.join(", ") }),
+          ...(result.rejectedBy.length
+            ? [t("account.publish.log.rejected", { list: result.rejectedBy.join(", ") })]
+            : []),
         ]);
       } else {
-        setPublishLog((l) => [...l, "no relay accepted the event (rejected or timed out)"]);
+        setPublishLog((l) => [...l, t("account.publish.log.noneAccepted")]);
       }
     } catch (err) {
       setPublishError(err instanceof Error ? err.message : String(err));
@@ -342,10 +350,10 @@ export default function Publish() {
   };
 
   const steps = [
-    { num: 1, title: "Files", done: step1Done },
-    { num: 2, title: "Metadata", done: step2Done },
-    { num: 3, title: "Torrent", done: step3Done },
-    { num: 4, title: "Sign & Publish", done: step4Done },
+    { num: 1, title: t("account.publish.step.files"), done: step1Done },
+    { num: 2, title: t("account.publish.step.metadata"), done: step2Done },
+    { num: 3, title: t("account.publish.step.torrent"), done: step3Done },
+    { num: 4, title: t("account.publish.step.sign"), done: step4Done },
   ];
 
   return (
@@ -354,17 +362,17 @@ export default function Publish() {
       <div className="flex items-end justify-between gap-4 flex-wrap">
         <div className="space-y-1">
           <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">
-            NOSTR KIND-2003 // BROWSER SHA-256 + BEP-3 METAINFO
+            {t("account.publish.kicker")}
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Publish Artifact to Swarm
+            {t("account.publish.title")}
           </h1>
         </div>
         <div className="font-mono text-xs text-ink-dim flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-ok" aria-hidden="true" />
           {hashed.length > 0
-            ? `${hashed.length} file${hashed.length === 1 ? "" : "s"} hashed · ${humanSize(totalSize)}`
-            : "Local WebCrypto hashing — bytes never leave your browser"}
+            ? tCount("account.publish.filesHashed", hashed.length, { size: humanSize(totalSize) })
+            : t("account.publish.hashLocal")}
         </div>
       </div>
 
@@ -372,12 +380,14 @@ export default function Publish() {
       <Panel className="p-3.5 sm:px-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-panel-subtle">
         <div className="space-y-0.5 min-w-0">
           <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
-            CLI SHORTCUT // ZERO-COPY HUGGING FACE CACHE
+            {t("account.publish.cliKicker")}
           </div>
           <p className="font-mono text-xs text-ink-dim">
-            Publishing large weights in <code className="text-ink">~/.cache/huggingface/hub</code> (or cross-seeding Ollama / LM Studio / NAS via <code className="text-ink">nf cross-seed --auto</code>)?{" "}
+            {t("account.publish.cliBefore")} <code className="text-ink">~/.cache/huggingface/hub</code>{" "}
+            {t("account.publish.cliMid")} <code className="text-ink">nf cross-seed --auto</code>
+            {t("account.publish.cliAfter")}{" "}
             <Link to="/cli" className="text-primary hover:underline">
-              CLI docs →
+              {t("account.publish.cliDocs")}
             </Link>
           </p>
         </div>
@@ -414,7 +424,9 @@ export default function Publish() {
               </span>
               <div className="min-w-0">
                 <div className="text-[10px] uppercase tracking-widest text-ink-faint">
-                  Step 0{st.num} {isCurrent ? "// ACTIVE" : ""}
+                  {isCurrent
+                    ? t("account.publish.stepActive", { num: st.num })
+                    : t("account.publish.stepIdle", { num: st.num })}
                 </div>
                 <div className="text-xs font-semibold text-ink truncate">{st.title}</div>
               </div>
@@ -431,18 +443,19 @@ export default function Publish() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-mono text-xs font-semibold uppercase tracking-widest text-ink flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-primary rounded-[1px]" aria-hidden="true" />
-                01. Source Files
+                {t("account.publish.filesTitle")}
               </h2>
-              <span className="font-mono text-[10px] text-ink-faint">WEBCRYPTO SHA-256</span>
+              <span className="font-mono text-[10px] text-ink-faint">{t("account.publish.webcrypto")}</span>
             </div>
 
             <label className="flex flex-col items-center justify-center gap-2 rounded border border-dashed border-edge-strong bg-panel-subtle px-4 py-6 text-center hover:border-primary transition-colors cursor-pointer">
               <FileUp className="w-5 h-5 text-primary" aria-hidden="true" />
               <span className="font-mono text-xs text-ink">
-                Select weight files (.gguf, .safetensors, .parquet, config.json…)
+                {t("account.publish.selectFiles")}
               </span>
               <span className="font-mono text-[10px] text-ink-faint">
-                Hashed locally in your browser; for multi-GB hybrid BEP-52 torrents use <code className="text-ink-dim">nf publish</code> CLI
+                {t("account.publish.selectHintBefore")} <code className="text-ink-dim">nf publish</code>{" "}
+                {t("account.publish.selectHintAfter")}
               </span>
               <input
                 type="file"
@@ -454,19 +467,19 @@ export default function Publish() {
 
             {hashing && (
               <p className="font-mono text-xs text-primary">
-                Hashing {hashed.length}/{files.length} files (WebCrypto SHA-256)…
+                {t("account.publish.hashing", { done: hashed.length, total: files.length })}
               </p>
             )}
             {hashError && <p className="font-mono text-xs text-danger">{hashError}</p>}
 
             {hashed.length > 0 && (
-              <div tabIndex={0} role="region" aria-label="Hashed files" className="table-wrapper rounded border border-edge">
+              <div tabIndex={0} role="region" aria-label={t("account.publish.hashedAria")} className="table-wrapper rounded border border-edge">
                 <table className="w-full text-left border-collapse font-mono text-[11px]">
                   <thead>
                     <tr className="border-b border-edge bg-panel-subtle text-[10px] uppercase tracking-widest text-ink-faint">
-                      <th scope="col" className="py-1.5 px-3">File</th>
-                      <th scope="col" className="py-1.5 px-2 text-right">Size</th>
-                      <th scope="col" className="py-1.5 px-3">SHA-256</th>
+                      <th scope="col" className="py-1.5 px-3">{t("account.publish.col.file")}</th>
+                      <th scope="col" className="py-1.5 px-2 text-right">{t("account.publish.col.size")}</th>
+                      <th scope="col" className="py-1.5 px-3">{t("account.publish.col.sha")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-edge/70">
@@ -490,22 +503,22 @@ export default function Publish() {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-mono text-xs font-semibold uppercase tracking-widest text-ink flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-primary rounded-[1px]" aria-hidden="true" />
-                02. Artifact Metadata
+                {t("account.publish.metaTitle")}
               </h2>
               <Segmented<ModelType>
-                ariaLabel="Artifact type"
+                ariaLabel={t("account.publish.typeAria")}
                 value={itemType}
                 onChange={setItemType}
                 options={[
-                  { value: "model", label: "Model" },
-                  { value: "dataset", label: "Dataset" },
+                  { value: "model", label: t("account.publish.type.model") },
+                  { value: "dataset", label: t("account.publish.type.dataset") },
                 ]}
               />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                {itemType === "dataset" ? "Dataset ID (org/name)" : "Model ID (org/name)"}
+                {itemType === "dataset" ? t("account.publish.datasetId") : t("account.publish.modelId")}
                 <MonoInput
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
@@ -513,7 +526,7 @@ export default function Publish() {
                 />
               </label>
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                Display Title
+                {t("account.publish.displayTitle")}
                 <input
                   className={inputClass}
                   value={title}
@@ -525,7 +538,7 @@ export default function Publish() {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                License
+                {t("account.publish.license")}
                 <select
                   className={`${inputClass} font-mono`}
                   value={license}
@@ -533,7 +546,9 @@ export default function Publish() {
                 >
                   {["Apache-2.0", "MIT", "llama3.1", "cc-by-4.0", "cc-by-sa-4.0", "Other"].map(
                     (l) => (
-                      <option key={l}>{l}</option>
+                      <option key={l} value={l}>
+                        {l === "Other" ? t("account.publish.licenseOther") : l}
+                      </option>
                     ),
                   )}
                 </select>
@@ -541,7 +556,7 @@ export default function Publish() {
               {itemType === "model" && (
                 <>
                   <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                    Architecture
+                    {t("account.publish.architecture")}
                     <MonoInput
                       value={architecture}
                       onChange={(e) => setArchitecture(e.target.value)}
@@ -549,7 +564,7 @@ export default function Publish() {
                     />
                   </label>
                   <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                    Parameters
+                    {t("account.publish.parameters")}
                     <MonoInput
                       value={params}
                       onChange={(e) => setParams(e.target.value)}
@@ -563,7 +578,7 @@ export default function Publish() {
             {itemType === "model" && (
               <div className="space-y-1.5">
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                  Quantization
+                  {t("account.publish.quantization")}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {QUANT_PRESETS.map((q) => (
@@ -583,9 +598,9 @@ export default function Publish() {
                   <MonoInput
                     value={quantization}
                     onChange={(e) => setQuantization(e.target.value)}
-                    placeholder="custom…"
+                    placeholder={t("account.publish.quantPlaceholder")}
                     className="w-28 py-1 text-[11px]"
-                    aria-label="Custom quantization"
+                    aria-label={t("account.publish.quantAria")}
                   />
                 </div>
               </div>
@@ -593,7 +608,7 @@ export default function Publish() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                Revision (optional commit SHA)
+                {t("account.publish.revision")}
                 <MonoInput
                   value={revision}
                   onChange={(e) => setRevision(e.target.value)}
@@ -601,7 +616,7 @@ export default function Publish() {
                 />
               </label>
               <label className="space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                Upstream URL (optional)
+                {t("account.publish.upstream")}
                 <MonoInput
                   value={upstream}
                   onChange={(e) => setUpstream(e.target.value)}
@@ -611,13 +626,13 @@ export default function Publish() {
             </div>
 
             <label className="block space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              Description / Notes
+              {t("account.publish.description")}
               <textarea
                 className={inputClass}
                 rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Model card notes, verification info, or benchmark summary…"
+                placeholder={t("account.publish.descriptionPlaceholder")}
               />
             </label>
           </Panel>
@@ -627,13 +642,13 @@ export default function Publish() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-mono text-xs font-semibold uppercase tracking-widest text-ink flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-primary rounded-[1px]" aria-hidden="true" />
-                03. Torrent &amp; Swarm Config
+                {t("account.publish.torrentTitle")}
               </h2>
-              <span className="font-mono text-[10px] text-ink-faint">BEP-3 BROWSER BUILDER</span>
+              <span className="font-mono text-[10px] text-ink-faint">{t("account.publish.bep3")}</span>
             </div>
 
             <label className="block space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              Announce Trackers (1 per line)
+              {t("account.publish.trackers")}
               <textarea
                 className={`${inputClass} font-mono text-[11px]`}
                 rows={4}
@@ -645,12 +660,12 @@ export default function Publish() {
             <div className="rounded border border-warn/40 bg-warn-tint px-3.5 py-2.5 flex items-start gap-2.5 font-mono text-[11px] text-warn">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                Trackers see your IP address when announcing or seeding. Clear the tracker list for DHT-only publishing, or route via VPN / Tor.
+                {t("account.publish.trackerWarn")}
               </span>
             </div>
 
             <label className="block space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              Web Seeds (BEP-19 HTTP/S, 1 per line, optional)
+              {t("account.publish.webSeeds")}
               <textarea
                 className={`${inputClass} font-mono text-[11px]`}
                 rows={2}
@@ -661,13 +676,13 @@ export default function Publish() {
             </label>
 
             <label className="block space-y-1 font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              IPFS CIDs (CIDv0 / CIDv1, 1 per line, optional — auto-fallback in nf pull)
+              {t("account.publish.ipfs")}
               <textarea
                 className={`${inputClass} font-mono text-[11px]`}
                 rows={2}
                 value={ipfsCidsText}
                 onChange={(e) => setIpfsCidsText(e.target.value)}
-                placeholder="bafybeig… (or ipfs://bafybeig…)"
+                placeholder={t("account.publish.ipfsPlaceholder")}
               />
             </label>
 
@@ -677,12 +692,12 @@ export default function Publish() {
                 disabled={files.length === 0 || computing}
                 onClick={computeTorrent}
               >
-                {computing ? "Computing infohash…" : "Compute BEP-3 Metainfo + Infohash"}
+                {computing ? t("account.publish.computing") : t("account.publish.compute")}
               </Button>
               {metainfo && (
                 <Button variant="ghost" onClick={downloadTorrent}>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  Download .torrent
+                  {t("account.publish.downloadTorrent")}
                 </Button>
               )}
             </div>
@@ -691,13 +706,13 @@ export default function Publish() {
               <div className="space-y-2 pt-1">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] uppercase text-ink-faint w-20 shrink-0">
-                    v1 btih
+                    {t("account.publish.btih")}
                   </span>
                   <MonoInput readOnly value={metainfo.infoHashHex} className="text-[11px]" />
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] uppercase text-ink-faint w-20 shrink-0">
-                    magnet
+                    {t("account.publish.magnet")}
                   </span>
                   <MonoInput readOnly value={metainfo.magnet} className="text-[11px]" />
                 </div>
@@ -710,17 +725,17 @@ export default function Publish() {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-mono text-xs font-semibold uppercase tracking-widest text-ink flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-primary rounded-[1px]" aria-hidden="true" />
-                04. Key &amp; Signing
+                {t("account.publish.signTitle")}
               </h2>
               <Badge tone={nip07 ? "verified" : "unverified"}>
                 <KeyRound className="w-3 h-3" aria-hidden="true" />
-                {nip07 ? "NIP-07 Extension Active" : "Local nsec (localStorage)"}
+                {nip07 ? t("account.publish.nip07Active") : t("account.publish.localNsec")}
               </Badge>
             </div>
 
             {!nip07 && (
               <div className="rounded border border-warn/40 bg-warn-tint px-3.5 py-2.5 font-mono text-[11px] text-warn">
-                No NIP-07 extension detected — signing uses your browser-local nsec in localStorage. Back it up in Settings.
+                {t("account.publish.noNip07")}
               </div>
             )}
 
@@ -732,17 +747,17 @@ export default function Publish() {
             >
               <Upload className="w-4 h-4" aria-hidden="true" />
               {publishing
-                ? "Signing & Publishing…"
-                : `Publish to ${relays.length} Relay${relays.length === 1 ? "" : "s"}`}
+                ? t("account.publish.signing")
+                : tCount("account.publish.relays", relays.length)}
             </Button>
 
             {!canPublish && (
               <p className="font-mono text-[11px] text-ink-faint">
                 {files.length === 0
-                  ? "Select files in Step 01 first."
+                  ? t("account.publish.needFiles")
                   : !idValid
-                    ? "Enter a valid org/name identifier in Step 02."
-                    : "Click 'Compute BEP-3 Metainfo + Infohash' in Step 03 first."}
+                    ? t("account.publish.needId")
+                    : t("account.publish.needMeta")}
               </p>
             )}
 
@@ -761,25 +776,25 @@ export default function Publish() {
         </div>
 
         {/* Right sticky: Live Kind-2003 Event JSON Preview + README Badge */}
-        <aside className="xl:sticky xl:top-20 space-y-4" aria-label="Live kind-2003 event preview">
+        <aside className="xl:sticky xl:top-20 space-y-4" aria-label={t("account.publish.previewAria")}>
           <Panel className="overflow-hidden">
             <div className="px-4 py-3 border-b border-edge bg-panel-subtle flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-ink">
                 <Code2 className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                Kind-2003 Event Preview
+                {t("account.publish.previewTitle")}
               </div>
               <div className="flex items-center gap-1.5">
                 <Badge tone={signedEvent ? "verified" : "claimed"}>
-                  {signedEvent ? "Signed" : "Unsigned"}
+                  {signedEvent ? t("account.publish.signed") : t("account.publish.unsigned")}
                 </Badge>
-                <Badge tone="verified">Live JSON</Badge>
+                <Badge tone="verified">{t("account.publish.liveJson")}</Badge>
               </div>
             </div>
             <pre className="p-4 font-mono text-[11px] leading-relaxed text-ink-dim overflow-auto max-h-[680px]">
               {previewJson}
             </pre>
             <div className="px-4 py-2.5 border-t border-edge bg-panel-subtle flex items-center justify-between font-mono text-[10px] text-ink-faint">
-              <span>NIP-35 // Torrent Event</span>
+              <span>{t("account.publish.nip35")}</span>
               <button
                 type="button"
                 onClick={copyPreview}
@@ -790,7 +805,7 @@ export default function Publish() {
                 ) : (
                   <Copy className="w-3 h-3" aria-hidden="true" />
                 )}
-                {copiedJson ? "Copied" : "Copy JSON"}
+                {copiedJson ? t("account.action.copied") : t("account.publish.copyJson")}
               </button>
             </div>
           </Panel>
@@ -798,11 +813,12 @@ export default function Publish() {
           {idValid && (
             <Panel className="p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
-                <span className="text-primary font-semibold">README.md Badge for Labs</span>
-                <span className="text-ink-faint">Auto-updates live</span>
+                <span className="text-primary font-semibold">{t("account.publish.readmeTitle")}</span>
+                <span className="text-ink-faint">{t("account.publish.readmeLive")}</span>
               </div>
               <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-                Paste into your Hugging Face or GitHub <code className="text-ink">README.md</code> after publishing:
+                {t("account.publish.readmeHintBefore")} <code className="text-ink">README.md</code>{" "}
+                {t("account.publish.readmeHintAfter")}
               </p>
               <div className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink-dim overflow-x-auto whitespace-nowrap">
                 <code>
@@ -819,26 +835,31 @@ export default function Publish() {
                 }}
               >
                 <Copy className="w-3 h-3" aria-hidden="true" />
-                Copy README Badge Markdown
+                {t("account.publish.copyReadme")}
               </Button>
             </Panel>
           )}
 
           <Panel className="p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-widest">
-              <span className="text-primary font-semibold">Official Lab Verification</span>
-              <span className="text-ink-faint">1-Line Badge Claim</span>
+              <span className="text-primary font-semibold">{t("account.publish.labTitle")}</span>
+              <span className="text-ink-faint">{t("account.publish.labBadge")}</span>
             </div>
             <p className="font-mono text-[11px] text-ink-dim leading-relaxed">
-              Publishing for an AI lab? Just append <code className="text-ink">?npub=npub1…</code> to your NostrFace README badge URL — zero KYC, automatic{" "}
-              <strong className="text-ink">Official Lab</strong> #1 precedence over indexers, and direct Publisher Zaps:
+              {t("account.publish.labBefore")} <code className="text-ink">?npub=npub1…</code>{" "}
+              {t("account.publish.labMid")}{" "}
+              <strong className="text-ink">{t("account.publish.labOfficial")}</strong>{" "}
+              {t("account.publish.labAfter")}
             </p>
             <pre className="rounded border border-edge bg-panel-subtle px-2.5 py-2 font-mono text-[10px] text-ink overflow-x-auto whitespace-pre-wrap break-all">{`[![Archived on NostrFace](https://nostrface.co/badge/${itemType === "dataset" ? "datasets" : "models"}/${idValid ? modelId.trim() : "your-org/Your-Model"}.svg?npub=npub1<your_lab_npub>)](https://nostrface.co/${itemType === "dataset" ? "datasets/" : ""}${idValid ? modelId.trim() : "your-org/Your-Model"})`}</pre>
             <p className="font-mono text-[10px] text-ink-faint">
-              Also accepts YAML frontmatter (<code className="text-ink-dim">nostr: npub1…</code>) or{" "}
-              <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>.{" "}
+              {t("account.publish.labAlsoBefore")}
+              <code className="text-ink-dim">nostr: npub1…</code>
+              {t("account.publish.labAlsoOr")}{" "}
+              <code className="text-ink-dim">&lt;!-- nostr: npub1… --&gt;</code>
+              {t("account.publish.labAlsoAfter")}{" "}
               <a href="/guides/lab-self-publishing" className="text-primary hover:underline">
-                Read DOC-17 Lab Guide →
+                {t("account.publish.labGuide")}
               </a>
             </p>
           </Panel>

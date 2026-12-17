@@ -146,11 +146,12 @@ describe("§3.6 forest skin resolution", () => {
     const darkSkin = resolveSkin(effectiveSkinId("forest", false), "forest") as ForestSkinDef;
     expect(daylightSkin.id).toBe("sunlit-forest");
     expect(darkSkin.id).toBe("pandora-night");
+    expect(daylightSkin.bloom.strength).toBe(0);
+    expect(darkSkin.bloom.strength).toBeGreaterThan(0);
     for (const skin of [daylightSkin, darkSkin]) {
       expect(skin.scene).toBe("forest");
       expect(Object.keys(skin.rolePalette)).toEqual(["base", "derivative", "quant", "external"]);
       expect(skin.fog.density).toBeGreaterThan(0);
-      expect(skin.bloom.strength).toBeGreaterThan(0);
       expect(typeof skin.sky.top).toBe("number");
       expect(typeof skin.ground).toBe("number");
     }
@@ -162,6 +163,13 @@ describe("§3.6 forest skin resolution", () => {
 /* ------------------------------------------------------------------ */
 
 describe("§3.11 history replay wiring", () => {
+  it("keeps reported zero seeders distinct from missing health", () => {
+    const unknown = makeRow(HASH_A, 0, 1);
+    unknown.health.source = "none";
+    const reported = makeRow(HASH_B, 0, 1);
+    expect(forestHealthRows([unknown, reported]).map(row => row.infoHash)).toEqual([HASH_B]);
+  });
+
   it("normalizes recorder rows (lowercase hash, seeders, leechers, size)", () => {
     const rows = [makeRow(HASH_A, 7, 1)];
     const healthRows = forestHealthRows(rows);
@@ -171,7 +179,7 @@ describe("§3.11 history replay wiring", () => {
   });
 
   it("applySnapshotToNodes tints by historical bucket via the scene adapter", () => {
-       // Same adapter shape the scene effect registers in replayApplyRef.
+       // Same adapter shape the scene effect registers for replay.
     const scales: number[] = [];
     const hexes: number[] = [];
     const views: NodeVisualView[] = [

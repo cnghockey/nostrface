@@ -4,15 +4,46 @@ All notable shipments across `nostrface.co`, the `nf` CLI (`nostrface/nostrface`
 
 ---
 
-## Unreleased — Zero-Gatekeeper Official Lab Claims, 3-Tier Publisher Precedence & Per-Seeder Zaps
+## Unreleased
 
-- **Zero-Gatekeeper Official Lab Verification (`apps/web/src/lib/publishers.ts`, `ModelDetail.tsx`, `Publish.tsx`, `DOC-17`):**
-  - AI labs can cryptographically claim any model or dataset with zero KYC and zero manual approval by adding `nostr: npub1…` to their upstream Hugging Face `README.md` YAML frontmatter (or `<!-- nostr: npub1… -->`) and signing a canonical `kind:2003` release.
-  - **Strict 3-Tier Publisher Precedence (`Official Lab > WoT Trusted > Community`):** Prevents untrusted strangers with newer `created_at` timestamps from overriding trusted indexers or hijacking Publisher Zaps across `ModelDetail`, `Discover`, `CatalogIndex`, and `server/relay` HTTP views.
-  - **Reproducible-Build Co-Signers & Publishers Switcher:** Preserves all distinct signed publishers for the same `infoHashHex` / `modelId` via background `useModelPublishers` relay discovery, automatically promoting the Official Lab (routing NIP-57 Publisher Zaps directly to the lab's `lud16`) while displaying indexers as `✓ Co-signed (+N)` attestations.
-  - Added inline **`Claim as <org>`** 2-step drawer on model pages, **Official Lab Verification** card on `/publish`, and **`DOC-17: Self-Publish & Claim Models as an Official AI Lab`** (`/guides/lab-self-publishing`) with custom blueprint SVG + SSR/sitemap metadata.
-- **Per-Seeder NIP-57 Zaps (`PR #12` by `@cnghockey`, `0190642`):** Added WoT-ranked per-seeder Zaps (`TRUSTED` first, `SELF-CLAIMED` warning in dialog, mute/overmute filtering) and deduplicated concurrent `fetchPublisherLightning` lookups.
-- **Cold-Load Lineage Fix & 3-Server Nsite Redundancy (`8e2c176`, Issue `#13`):** Made `useCatalogIndex` reactive across cold model URLs and upgraded Nsite hosting to 3 Blossom servers (`blossom.yakihonne.com`, `nostr.download`, `blossom.primal.net`) with ≥2 verified copies per blob.
+Working tree after `679cc1c`. Not in the commits below.
+
+- **Web i18n (`en`, `fr`, `de`, `zh`):** Site chrome, pages, privacy, terms, and the field manual follow the browser language until a language is pinned in Settings.
+- **Header and 3D chrome:** The desktop identity chip drops the truncated name. The forest HUD is one bar. The galaxy skin menu sits in the scene toolbar.
+- **Homepage:** Catalog numbers lead to two equal cards, galaxy (`/swarm/3d`) and forest (`/discover/3d`).
+
+## v0.3.0 — changes since `v0.2.0` (`19350dc..679cc1c`)
+
+### 1. Official Lab claims (`70547a0`, `826bde7`, `28052c6`)
+- Zero-gatekeeper lab claims, strict 3-tier publisher precedence, co-signers, and **DOC-17**.
+- README SVG badges verify a claim directly with `?npub=`.
+- The claim panel is a centered dialog.
+
+### 2. Seeder zaps and partial relays (`fa31995`, `0190642`, `8e2c176`, `b1ef4e6`, `820919e`)
+- **PR #12:** NIP-57 zaps to the seeders of a model.
+- Cold model URLs hydrate lineage and variants. `useCatalogIndex` stays reactive.
+- **PR #14:** Seeders and comments still show when one relay is down.
+
+### 3. Catalog navigation (`b31a673`, `ead4028`)
+- **Models** and **Datasets** are top-level routes (`/models`, `/datasets`) with their own OG cards. Settings moves to the gear icon. Search has type tabs.
+- Sizes use SI decimal KB/MB/GB/TB.
+
+### 4. Guides and social cards (`80c8f17`, `2348dd7`, `d8a7714`)
+- **DOC-18:** zero-terminal beginner guide, a `.gguf` starter pack, and Win/Mac/Linux FOSS clients.
+- Dynamic edge OG cards for the menu pages and the 18 guides. Subtitle wrap is 90ch, and fallback stats are not cached.
+
+### 5. IPFS (`efd03bd`, `9a362e4`, `b5fc867`, `679cc1c`)
+- Relay `/stats.json` exposes `ipfsCids`. Model cards show an IPFS chip. Publish accepts a CID. The 6529 matcher only treats weight files as the Hugging Face repo.
+- Download & Use has an IPFS tab beside WebSeeds. Search and the archive table filter with `?ipfs=1`.
+
+### 6. Pandora V2 scenes (`bfb5022`)
+- Forest and galaxy scenes take the Pandora V2 integration, including the local demo.
+
+### 7. Relay 3 and the archiver (`cff36f7`, `50bf1cb`, `78ab5bd`, `ded61c0`, `4109a03`)
+- Relays enforce the NostrFace kind allowlist, NIP-01 ephemeral and replaceable rules, and `(pubkey, infohash)` compaction for `kind:2003`.
+- Persistence is async and chunked. REQ sort order is cached so low-RAM relays do not stall the event loop.
+- `relay3.nostrface.co` (DE) is wired through the web, worker failover, NIP-05, CLI, and archiver.
+- Archiver file cap rises from 5,000 to 30,000. Trending models and datasets are interleaved so datasets are not starved.
 
 ---
 

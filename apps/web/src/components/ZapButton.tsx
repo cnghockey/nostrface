@@ -9,6 +9,7 @@ import { encode } from "uqr";
 import type { Event } from "nostr-tools";
 import { isNip07Available } from "@nostrface/core";
 import { Button } from "./ui";
+import { tCount, useT } from "../lib/i18n";
 import { fetchPublisherLightning } from "../lib/feed";
 import {
   fetchZapEndpoint,
@@ -63,6 +64,7 @@ function formatSats(n: number): string {
 
 /** QR code drawn in the page: no request to any QR image service. */
 function InvoiceQr({ invoice }: { invoice: string }) {
+  const t = useT();
   const { path, size } = useMemo(() => {
     const { data } = encode(`lightning:${invoice}`.toUpperCase(), { ecc: "L", border: 2 });
     let d = "";
@@ -78,7 +80,7 @@ function InvoiceQr({ invoice }: { invoice: string }) {
       viewBox={`0 0 ${size} ${size}`}
       shapeRendering="crispEdges"
       role="img"
-      aria-label="Lightning invoice QR code"
+      aria-label={t("detail.zap.qrAria")}
       className="w-56 h-56 rounded bg-white"
     >
       <path d={path} fill="#000" />
@@ -88,7 +90,7 @@ function InvoiceQr({ invoice }: { invoice: string }) {
 
 type Step =
   | { kind: "form" }
-  | { kind: "working"; note: string }
+  | { kind: "working"; noteKey: "detail.zap.workingSign" | "detail.zap.workingInvoice" }
   | { kind: "invoice"; invoice: string }
   | { kind: "paid" }
   | { kind: "error"; message: string };
@@ -100,7 +102,7 @@ export function ZapButton({
   tally,
   onZapped,
   size = "md",
-  recipient = "the publisher",
+  recipient,
   warning,
 }: {
   target: Event;
@@ -109,11 +111,13 @@ export function ZapButton({
   tally: ZapTally | null;
   onZapped: () => void;
   size?: "sm" | "md";
-  /** Who gets the sats, as in "Zap the publisher". */
+  /** Who gets the sats, already translated, as in "Zap the publisher". */
   recipient?: string;
   /** Shown in the dialog, e.g. for a self-claimed seeder. */
   warning?: string;
 }) {
+  const t = useT();
+  const who = recipient ?? t("detail.zap.recipientPublisher");
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const btn =
@@ -135,9 +139,9 @@ export function ZapButton({
   // No NIP-57 support (or still looking): today's plain Lightning-address link.
   if (!endpoint) {
     return (
-      <a href={`lightning:${lud16}`} onClick={() => copy("lud16", lud16)} className={btn} title={`Zap ${lud16}`}>
+      <a href={`lightning:${lud16}`} onClick={() => copy("lud16", lud16)} className={btn} title={t("detail.zap.titleAddress", { address: lud16 })}>
         <Zap className={icon} aria-hidden="true" />
-        {copied === "lud16" ? "Copied LN" : "Zap"}
+        {copied === "lud16" ? t("detail.zap.copiedLn") : t("detail.zap.zap")}
       </a>
     );
   }
@@ -148,13 +152,13 @@ export function ZapButton({
         type="button"
         onClick={() => setOpen(true)}
         className={btn}
-        title={`Zap ${recipient} (${lud16})`}
+        title={t("detail.zap.titleRecipient", { recipient: who, address: lud16 })}
       >
         <Zap className={icon} aria-hidden="true" />
-        Zap
+        {t("detail.zap.zap")}
         {tally && tally.count > 0 && (
           <span className="normal-case tracking-normal font-normal">
-            · {formatSats(tally.sats)} sats
+            {t("detail.zap.tallyInline", { sats: formatSats(tally.sats) })}
           </span>
         )}
       </button>
@@ -163,7 +167,7 @@ export function ZapButton({
           target={target}
           endpoint={endpoint}
           tally={tally}
-          recipient={recipient}
+          recipient={who}
           warning={warning}
           onClose={() => {
             setOpen(false);
@@ -198,11 +202,12 @@ function ZapDialog({
   const presets = PRESETS_SATS.filter((s) => s >= minSats && s <= maxSats);
   const [sats, setSats] = useState<number>(presets[0] ?? minSats);
   const [comment, setComment] = useState("");
+  const t = useT();
   const [step, setStep] = useState<Step>({ kind: "form" });
   const [copied, setCopied] = useState(false);
   const signer = isNip07Available()
-    ? "Signed by your NIP-07 extension."
-    : "Anonymous zap: a one-time key signs the zap request.";
+    ? t("detail.zap.signedNip07")
+    : t("detail.zap.anonymous");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -216,10 +221,10 @@ function ZapDialog({
 
   const zap = async () => {
     try {
-      setStep({ kind: "working", note: "Signing the zap request…" });
+      setStep({ kind: "working", noteKey: "detail.zap.workingSign" });
       const amountMsat = sats * 1000;
       const { zapRequest } = await signZapRequest(target, endpoint, amountMsat, comment.trim());
-      setStep({ kind: "working", note: "Asking for the invoice…" });
+      setStep({ kind: "working", noteKey: "detail.zap.workingInvoice" });
       const invoice = await requestZapInvoice(endpoint, zapRequest, amountMsat);
       if (await payWithWebln(invoice)) {
         setStep({ kind: "paid" });
@@ -237,7 +242,7 @@ function ZapDialog({
       className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[10vh] bg-black/70"
       role="dialog"
       aria-modal="true"
-      aria-label={`Zap ${recipient}`}
+      aria-label={t("detail.zap.aria", { recipient })}
       onClick={onClose}
     >
       <div
@@ -248,17 +253,17 @@ function ZapDialog({
           <div>
             <div className="flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-warn">
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              Zap {recipient}
+              {t("detail.zap.heading", { recipient })}
             </div>
             <div className="mt-1 font-mono text-[11px] text-ink-faint break-all">{endpoint.lud16}</div>
             {warning && <div className="mt-1 font-mono text-[11px] text-warn">{warning}</div>}
             {tally && tally.count > 0 && (
               <div className="mt-1 font-mono text-[11px] text-ink-dim">
-                {formatSats(tally.sats)} sats in {tally.count} zap{tally.count === 1 ? "" : "s"} so far
+                {tCount("detail.zap.tally", tally.count, { sats: formatSats(tally.sats) })}
               </div>
             )}
           </div>
-          <button type="button" onClick={onClose} className="text-ink-dim hover:text-ink" aria-label="Close">
+          <button type="button" onClick={onClose} className="text-ink-dim hover:text-ink" aria-label={t("detail.zap.close")}>
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
@@ -279,7 +284,7 @@ function ZapDialog({
               ))}
             </div>
             <label className="block font-mono text-[11px] text-ink-dim">
-              Sats ({formatSats(minSats)}–{formatSats(maxSats)})
+              {t("detail.zap.satsRange", { min: formatSats(minSats), max: formatSats(maxSats) })}
               <input
                 type="number"
                 inputMode="numeric"
@@ -293,7 +298,7 @@ function ZapDialog({
             </label>
             {endpoint.commentAllowed > 0 && (
               <label className="block font-mono text-[11px] text-ink-dim">
-                Comment (optional)
+                {t("detail.zap.comment")}
                 <input
                   type="text"
                   maxLength={endpoint.commentAllowed}
@@ -309,13 +314,13 @@ function ZapDialog({
               <p className="font-mono text-[11px] text-danger">
                 {step.message}.{" "}
                 <a href={`lightning:${endpoint.lud16}`} className="underline">
-                  Pay the Lightning address directly
+                  {t("detail.zap.payDirect")}
                 </a>
               </p>
             )}
             <Button onClick={zap} disabled={!valid || step.kind === "working"} className="w-full">
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              {step.kind === "working" ? step.note : valid ? `Zap ${formatSats(sats)} sats` : "Zap"}
+              {step.kind === "working" ? t(step.noteKey) : valid ? t("detail.zap.amount", { sats: formatSats(sats) }) : t("detail.zap.zap")}
             </Button>
           </div>
         )}
@@ -329,7 +334,7 @@ function ZapDialog({
                 className="inline-flex items-center gap-1.5 rounded bg-primary px-3.5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
               >
                 <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-                Open wallet
+                {t("detail.zap.openWallet")}
               </a>
               <Button
                 variant="secondary"
@@ -347,18 +352,18 @@ function ZapDialog({
                 ) : (
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                {copied ? "Copied" : "Copy invoice"}
+                {copied ? t("detail.copied") : t("detail.zap.copyInvoice")}
               </Button>
             </div>
             <p className="font-mono text-[11px] text-ink-faint text-center">
-              {formatSats(sats)} sats. The total updates when the receipt reaches the relays.
+              {t("detail.zap.invoiceNote", { sats: formatSats(sats) })}
             </p>
           </div>
         )}
 
         {step.kind === "paid" && (
           <p className="font-mono text-xs text-ok">
-            Paid {formatSats(sats)} sats. Thank you. The total updates when the receipt reaches the relays.
+            {t("detail.zap.paid", { sats: formatSats(sats) })}
           </p>
         )}
       </div>
@@ -372,6 +377,7 @@ function ZapDialog({
  * invoice that pays several people at once.
  */
 export function SeederZap({ status, trusted }: { status: Event; trusted: boolean }) {
+  const t = useT();
   const [lud16, setLud16] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -392,12 +398,8 @@ export function SeederZap({ status, trusted }: { status: Event; trusted: boolean
       tally={zap.tally}
       onZapped={zap.refreshTally}
       size="sm"
-      recipient="this seeder"
-      warning={
-        trusted
-          ? undefined
-          : "Self-claimed: nobody you follow vouches that this key seeds the model."
-      }
+      recipient={t("detail.zap.recipientSeeder")}
+      warning={trusted ? undefined : t("detail.zap.seederWarning")}
     />
   );
 }

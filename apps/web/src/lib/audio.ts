@@ -77,6 +77,11 @@ interface Engine {
   padOscs: OscillatorNode[];
   padFilter: BiquadFilterNode;
   padGain: GainNode;
+  bell: OscillatorNode;
+  bellGain: GainNode;
+  cyber: boolean;
+  nextBeat: number;
+  beat: number;
   // lifecycle
   voices: Set<AudioScheduledSourceNode>;
   voiceGains: Set<GainNode>;
@@ -215,7 +220,7 @@ function buildEngine(): Engine {
   droneNoise.connect(noiseGain);
   noiseGain.connect(droneGain);
 
-  // ambience layer: 3 detuned oscillators (A3/C#4/E4 pad) -> filter -> gain
+  // A warm, slightly detuned pad underneath a single reusable bell voice.
   const padGain = ctx.createGain();
   padGain.gain.value = 0;
   padGain.connect(master);
@@ -226,16 +231,25 @@ function buildEngine(): Engine {
   padFilter.Q.value = 1;
   padFilter.connect(padGain);
 
-  const padOscs: OscillatorNode[] = [220, 277.18, 329.63].map((freq, i) => {
+  const padOscs: OscillatorNode[] = HARMONY[0].map((freq, i) => {
     const osc = ctx.createOscillator();
-    osc.type = "triangle";
+    osc.type = i === 0 ? "triangle" : "sine";
     osc.frequency.value = freq;
     osc.detune.value = i * 4 - 4;
     osc.connect(padFilter);
     return osc;
   });
 
+  const bell = ctx.createOscillator();
+  bell.type = "sine";
+  const bellGain = ctx.createGain();
+  bellGain.gain.value = 0;
+  bell.connect(bellGain);
+  bellGain.connect(master);
+  bell.start();
+
   const e: Engine = {
+    bell, bellGain, cyber: false, nextBeat: 0, beat: 0,
     ctx,
     master,
     limiter,
@@ -350,6 +364,58 @@ export function updateSpatialLoudness(position: Vec3 | null, loudness: number): 
   }
 }
 
+// A major pentatonic. Close chord voicings keep the pad moving by small intervals.
+const HARMONY = [
+  [165, 220, 277.18], [185, 220, 277.18],
+  [185, 247, 293.66], [165, 247, 329.63],
+];
+const NOTES = [329.63, 369.99, 440, 493.88, 554.37, 659.25, 739.99, 880];
+const PHRASES = [
+  [2, -1, 4, 5, -1, 3, -1, -1],
+  [1, -1, -1, 2, 4, -1, -1, -1],
+  [3, 5, -1, 6, -1, 5, 3, -1],
+  [0, -1, 3, -1, 2, -1, -1, -1],
+];
+
+// Syncopated A-minor synth pulses reuse the bell oscillator and envelope.
+const SYNTH_BASS = [110, 87.31, 130.81, 98];
+const SYNTH_STEPS = [1, 2, 0, 3, 1, 0, 2, 4];
+
+function advanceMusic(e: Engine, t: number, activity: number): void {
+  if (t < e.nextBeat) return;
+  // Use the audio clock. After a stalled frame, never play missed notes in a burst.
+  const interval = e.cyber ? 0.36 - activity * 0.08 : 0.94 - activity * 0.32;
+  e.nextBeat = t + interval;
+  const step = e.beat % 8;
+  const bar = Math.floor(e.beat / 8);
+  e.beat = (e.beat + 1) % (PHRASES.length * 8);
+  if (e.cyber) {
+    const bass = SYNTH_BASS[bar];
+    if (step === 0) {
+      e.padOscs.forEach((osc, i) => osc.frequency.setTargetAtTime(bass * [1, 1.5, 2][i], t, 0.04));
+    }
+    const multiplier = SYNTH_STEPS[step];
+    if (!multiplier) return;
+    e.bell.frequency.setValueAtTime(bass * multiplier, t);
+    const gain = e.bellGain.gain;
+    gain.setValueAtTime(0.0001, t);
+    gain.exponentialRampToValueAtTime(multiplier === 1 ? 0.11 : 0.064, t + 0.009);
+    gain.exponentialRampToValueAtTime(0.0001, t + interval * 0.87);
+    return;
+  }
+  if (step === 0) {
+    e.padOscs.forEach((osc, i) => osc.frequency.setTargetAtTime(HARMONY[bar][i], t, 0.09));
+  }
+  const note = PHRASES[bar][step];
+  if (note < 0) return;
+  const pitch = NOTES[note] * (deps.random() < 0.18 ? 0.5 : 1);
+  e.bell.frequency.setValueAtTime(pitch, t);
+  const volume = e.bellGain.gain;
+  volume.setValueAtTime(0.0001, t);
+  volume.exponentialRampToValueAtTime((0.036 + activity * 0.025) * (0.8 + deps.random() * 0.2), t + 0.025);
+  volume.exponentialRampToValueAtTime(0.0001, t + interval * 0.97);
+}
+
 /**
  * Particle layer: fire one short blip with seeded-random pitch.
  * Throttled to at most one blip per {@link BLIP_THROTTLE_MS}.
@@ -365,10 +431,10 @@ export function playParticleBlip(): void {
   const t = ctx.currentTime;
   const osc = ctx.createOscillator();
   osc.type = "sine";
-  osc.frequency.value = 1200 + deps.random() * 2800; // seeded-random pitch
+  osc.frequency.value = NOTES[2 + Math.floor(deps.random() * 6)];
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, t);
-  gain.gain.exponentialRampToValueAtTime(0.12, t + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.027, t + 0.008);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
   osc.connect(gain);
   gain.connect(e.master);
@@ -386,13 +452,22 @@ export function playParticleBlip(): void {
  * Ambience layer: normalized activity (0..1) raises the pad's filter cutoff
  * and volume — closer/more active areas sound livelier.
  */
-export function setAmbienceActivity(activity: number): void {
+export function setAmbienceActivity(activity: number, cyber = false): void {
   const e = active();
   if (!e) return;
   const a = clamp01(activity);
   const t = e.ctx.currentTime;
+  if (e.cyber !== cyber) {
+    e.cyber = cyber;
+    e.beat = 0;
+    e.nextBeat = t;
+    e.bellGain.gain.cancelScheduledValues?.(t);
+    e.bell.type = cyber ? "triangle" : "sine";
+  }
   e.padFilter.frequency.setTargetAtTime(300 + a * 3700, t, 0.2);
-  e.padGain.gain.setTargetAtTime(a * 0.12, t, 0.2);
+  const swell = 0.78 + 0.22 * Math.sin(t * 0.57);
+  e.padGain.gain.setTargetAtTime((0.018 + a * 0.037) * swell, t, 0.3);
+  advanceMusic(e, t, a);
 }
 
 /* ------------------------------------------------------------------ */
@@ -416,15 +491,19 @@ export function playInteractionSfx(kind: InteractionSfxKind = "tap"): void {
   const gain = ctx.createGain();
   let duration = 0.09;
   switch (kind) {
-    case "confirm": // rising two-note chime
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(660, t);
-      osc.frequency.linearRampToValueAtTime(990, t + 0.12);
-      duration = 0.18;
+    case "confirm": {
+      const root = Math.floor(deps.random() * 4);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(NOTES[root], t);
+      osc.frequency.setValueAtTime(NOTES[root + 3], t + 0.105);
+      duration = 0.48;
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.14, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.085, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.068, t + 0.12);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
       break;
+    }
     case "dismiss": // short descending blip
       osc.type = "sine";
       osc.frequency.setValueAtTime(520, t);
@@ -437,7 +516,7 @@ export function playInteractionSfx(kind: InteractionSfxKind = "tap"): void {
     case "tap":
     default: // short neutral click
       osc.type = "sine";
-      osc.frequency.value = 880;
+      osc.frequency.value = NOTES[3 + Math.floor(deps.random() * 3)];
       duration = 0.05;
       gain.gain.setValueAtTime(0.0001, t);
       gain.gain.exponentialRampToValueAtTime(0.08, t + 0.005);
@@ -489,7 +568,7 @@ export function disposeAudioEngine(): void {
   }
   e.voiceGains.clear();
 
-  for (const osc of [e.droneOsc, e.droneNoise, ...e.padOscs]) {
+  for (const osc of [e.droneOsc, e.droneNoise, e.bell, ...e.padOscs]) {
     try {
       osc.stop();
       osc.disconnect();
@@ -506,6 +585,7 @@ export function disposeAudioEngine(): void {
     e.droneGain,
     e.padFilter,
     e.padGain,
+    e.bellGain,
   ]) {
     try {
       node.disconnect();

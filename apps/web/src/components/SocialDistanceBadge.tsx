@@ -14,6 +14,53 @@ import {
   type SocialBadgeState,
   type SocialRelation,
 } from "../lib/socialGraph";
+import { getLocale, t as translate, tCount, useT } from "../lib/i18n";
+
+function degreeOrdinal(n: number): string {
+  const locale = getLocale();
+  if (locale === "fr") return `${n}e`;
+  if (locale === "de") return `${n}.`;
+  if (locale === "zh") return String(n);
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+export function localizedRelationDescription(relation: SocialRelation): string {
+  if (getLocale() === "en") return relation.description;
+  if (relation.isMuted) return translate("shell.social.muted");
+  if (relation.distance === 0) {
+    return relation.isViewer ? translate("shell.social.you") : translate("shell.social.selectedRoot");
+  }
+  if (relation.distance === 1) {
+    if (relation.isGraphFollow && relation.isLocalFollow) return translate("shell.social.following");
+    if (relation.isGraphFollow) return translate("shell.social.followingNostr");
+    if (relation.isLocalFollow) return translate("shell.social.followingLocal");
+    return translate("shell.social.directFollow");
+  }
+  if (relation.isOvermuted) return translate("shell.social.warningNetwork");
+  if (relation.distance === 2) {
+    if (relation.followedByFriendsCount > 0) {
+      return relation.rootedAtViewer
+        ? tCount("shell.social.friends", relation.followedByFriendsCount)
+        : tCount("shell.social.knownAccounts", relation.followedByFriendsCount);
+    }
+    return translate("shell.social.secondDegree");
+  }
+  if (relation.distance !== null && relation.distance > 2) {
+    return translate("shell.social.nthDegree", { ordinal: degreeOrdinal(relation.distance) });
+  }
+  return translate("shell.social.outside");
+}
 
 const BADGE_BG: Record<Exclude<SocialBadgeState, null>, string> = {
   self: "#0a84ff",
@@ -45,6 +92,7 @@ export default function SocialDistanceBadge({
   title,
   className = "",
 }: SocialDistanceBadgeProps) {
+  const t = useT();
   const effectiveDistance = distance !== undefined ? distance : (relation?.distance ?? null);
   const effectiveFriends =
     followedByFriends !== undefined
@@ -71,18 +119,18 @@ export default function SocialDistanceBadge({
 
   const label =
     title ||
-    relation?.description ||
+    (relation ? localizedRelationDescription(relation) : null) ||
     (state === "muted"
-      ? "Muted"
+      ? t("shell.social.muted")
       : state === "self"
-        ? "You"
+        ? t("shell.social.you")
         : state === "following"
-          ? "Following"
+          ? t("shell.social.following")
           : state === "warning"
-            ? "More mutes than follows in your network"
+            ? t("shell.social.warningYours")
             : effectiveFriends > 0
-              ? `Followed by ${effectiveFriends} ${effectiveFriends === 1 ? "friend" : "friends"}`
-              : "Followed by your network");
+              ? tCount("shell.social.friends", effectiveFriends)
+              : t("shell.social.followedByNetwork"));
 
   const iconSize = Math.round(size * 0.72);
 
@@ -145,14 +193,16 @@ export function SocialDistanceTag({
   relation: SocialRelation;
   className?: string;
 }) {
+  const t = useT();
+  const title = localizedRelationDescription(relation);
   if (relation.isMuted) {
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-danger/50 bg-danger-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        muted
+        {t("shell.social.tagMuted")}
       </span>
     );
   }
@@ -160,10 +210,10 @@ export function SocialDistanceTag({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-warn/60 bg-warn-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-warn whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        overmuted
+        {t("shell.social.tagOvermuted")}
       </span>
     );
   }
@@ -171,10 +221,10 @@ export function SocialDistanceTag({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        {relation.isViewer ? "you" : "root"}
+        {relation.isViewer ? t("shell.social.tagYou") : t("shell.social.tagRoot")}
       </span>
     );
   }
@@ -182,10 +232,10 @@ export function SocialDistanceTag({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        following
+        {t("shell.social.tagFollowing")}
       </span>
     );
   }
@@ -195,10 +245,11 @@ export function SocialDistanceTag({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-info/50 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
         <SocialDistanceBadge relation={relation} size={13} />
-        2nd deg{friendsLabel}
+        {t("shell.social.tagSecond")}
+        {friendsLabel}
       </span>
     );
   }
@@ -206,9 +257,9 @@ export function SocialDistanceTag({
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim whitespace-nowrap ${className}`}
-        title={relation.description}
+        title={title}
       >
-        {relation.distance} deg
+        {t("shell.social.tagDegree", { count: relation.distance })}
       </span>
     );
   }

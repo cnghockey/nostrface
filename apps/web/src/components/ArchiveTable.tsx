@@ -10,37 +10,39 @@ import { magnetFor } from "./ModelCard";
 import { HealthBadge, TrustBadge, TypeBadge } from "./HealthBadge";
 import PublisherBadge from "./PublisherBadge";
 import { humanSize } from "../lib/format";
+import { tCount, useT } from "../lib/i18n";
 import type { SocialRelation } from "../lib/socialGraph";
 
 export default function ArchiveTable({
   rows,
   follows = new Set<string>(),
   getRelation,
-  label = "Archive index",
+  label,
 }: {
   rows: Row[];
   follows?: Set<string>;
   getRelation?: (pubkey: string) => SocialRelation;
   label?: string;
 }) {
+  const t = useT();
   return (
     <div
       tabIndex={0}
       role="region"
-      aria-label={label}
+      aria-label={label ?? t("browse.table.label")}
       className="table-wrapper rounded border border-edge bg-panel"
     >
       <table className="w-full text-left border-collapse min-w-[680px]">
         <thead>
           <tr className="border-b border-edge bg-panel-subtle font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-            <th scope="col" className="py-2.5 px-3">Name / ID</th>
-            <th scope="col" className="py-2.5 px-1.5">Type</th>
-            <th scope="col" className="py-2.5 px-1.5">Format</th>
-            <th scope="col" className="py-2.5 px-1.5 text-right">Size</th>
-            <th scope="col" className="py-2.5 px-1.5">License</th>
-            <th scope="col" className="py-2.5 px-1.5">Publisher</th>
-            <th scope="col" className="py-2.5 px-1.5">Health</th>
-            <th scope="col" className="py-2.5 px-1.5 text-right">S / L</th>
+            <th scope="col" className="py-2.5 px-3">{t("browse.table.name")}</th>
+            <th scope="col" className="py-2.5 px-1.5">{t("browse.table.type")}</th>
+            <th scope="col" className="py-2.5 px-1.5">{t("browse.table.format")}</th>
+            <th scope="col" className="py-2.5 px-1.5 text-right">{t("browse.table.size")}</th>
+            <th scope="col" className="py-2.5 px-1.5">{t("browse.table.license")}</th>
+            <th scope="col" className="py-2.5 px-1.5">{t("browse.table.publisher")}</th>
+            <th scope="col" className="py-2.5 px-1.5">{t("browse.table.health")}</th>
+            <th scope="col" className="py-2.5 px-1.5 text-right">{t("browse.table.sl")}</th>
             <th scope="col" className="py-2.5 px-3 text-right">Magnet</th>
           </tr>
         </thead>
@@ -81,7 +83,7 @@ export default function ArchiveTable({
                     {m.ipfsCids.length > 0 && (
                       <span
                         className="inline-flex items-center rounded border border-info/40 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info"
-                        title={`${m.ipfsCids.length} verified IPFS CID mirror${m.ipfsCids.length > 1 ? "s" : ""}`}
+                        title={tCount("browse.table.ipfs", m.ipfsCids.length)}
                       >
                         IPFS
                       </span>
@@ -142,7 +144,7 @@ export default function ArchiveTable({
                   <a
                     href={magnet}
                     className="inline-flex items-center gap-1 rounded bg-primary px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover transition-colors"
-                    title="Open magnet URI"
+                    title={t("browse.table.magnetTitle")}
                   >
                     <Magnet className="w-3 h-3" aria-hidden="true" />
                     Magnet

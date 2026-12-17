@@ -26,6 +26,7 @@ import {
 export function TimelineHud({
   snapshots,
   onFrame,
+  onLive,
   daylight = false,
   className = "absolute bottom-14 left-1/2 -translate-x-1/2 z-30",
 }: {
@@ -33,6 +34,7 @@ export function TimelineHud({
   snapshots: readonly HistorySnapshot[];
   /** Fired on every scrub/live tick — the scene applies this frame in animate(). */
   onFrame?: (frame: ReplayFrame) => void;
+  onLive?: () => void;
   daylight?: boolean;
   className?: string;
 }) {
@@ -48,18 +50,20 @@ export function TimelineHud({
   useEffect(() => {
     if (!controller.enabled || fraction < 1) return;
     const id = setInterval(() => {
-      controller.live();
+      if (onLive) onLive();
+      else controller.live();
       forceTick((n) => n + 1);
     }, 30_000);
     return () => clearInterval(id);
-  }, [controller, fraction]);
+  }, [controller, fraction, onLive]);
 
   const handleScrub = useCallback(
     (value: number) => {
       setFraction(value);
-      controller.scrub(value);
+      if (value === 1 && onLive) onLive();
+      else controller.scrub(value);
     },
-    [controller],
+    [controller, onLive],
   );
 
   const frame = useMemo(() => {
@@ -78,8 +82,9 @@ export function TimelineHud({
   return (
     <div
       role="group"
+      title={t("timeline.scrubAria")}
       aria-label={t("timeline.groupLabel")}
-      className={`flex items-center gap-2 rounded border px-2 py-1 backdrop-blur-md font-mono text-[11px] ${hudBg} ${className}`}
+      className={`flex max-w-[95%] items-center gap-2 rounded border px-2 py-1 backdrop-blur-md font-mono text-[11px] ${hudBg} ${className}`}
     >
       <span className="opacity-70">{t("timeline.label")}</span>
       <input
@@ -88,11 +93,11 @@ export function TimelineHud({
         max={1000}
         value={Math.round(fraction * 1000)}
         onChange={(e) => handleScrub(Number(e.target.value) / 1000)}
-        className="h-1 w-48 accent-emerald-400"
+        className="h-1 min-w-16 w-40 accent-emerald-400"
         aria-label={t("timeline.scrubAria")}
       />
       <span className="w-24 text-right tabular-nums">
-        {frame ? new Date(frame.snapshot.t).toLocaleString() : "—"}
+        {fraction === 1 ? t("timeline.live") : frame ? new Date(frame.snapshot.t).toLocaleString() : "—"}
       </span>
     </div>
   );

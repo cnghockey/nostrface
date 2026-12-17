@@ -20,6 +20,7 @@ import Donate from "./pages/Donate";
 import Profile from "./pages/Profile";
 import { NSITE_URL, ONION_URL } from "./lib/store";
 import { warmSocialGraph } from "./lib/socialGraph";
+import { useT } from "./lib/i18n";
 import pkg from "../package.json";
 
 const APP_VERSION = `v${pkg.version}`;
@@ -28,6 +29,7 @@ const CHANGELOG_URL = "https://github.com/nostrface/nostrface/blob/main/CHANGELO
 const Swarm3D = lazy(() => import("./pages/Swarm3D"));
 
 export default function App() {
+  const t = useT();
   const { pathname, search } = useLocation();
   const isFullBleed =
     pathname === "/swarm/3d" ||
@@ -59,7 +61,7 @@ export default function App() {
               <Suspense
                 fallback={
                   <main className="flex h-[calc(100dvh-56px)] items-center justify-center bg-[#050807] font-mono text-xs text-primary">
-                    Loading 3D Swarm Topology…
+                    {t("shell.loading3d")}
                   </main>
                 }
               >
@@ -85,24 +87,24 @@ export default function App() {
             element={
               <main className="mx-auto max-w-xl px-4 py-20 text-center space-y-4">
                 <div className="font-mono text-xs uppercase tracking-widest text-primary">
-                  HTTP 404 // NOT FOUND
+                  {t("shell.notFound.code")}
                 </div>
-                <h1 className="font-display text-3xl font-bold text-ink">Route not in swarm.</h1>
+                <h1 className="font-display text-3xl font-bold text-ink">{t("shell.notFound.title")}</h1>
                 <p className="font-mono text-xs text-ink-dim">
-                  This path does not exist on NostrFace. Browse the live catalog or head home.
+                  {t("shell.notFound.body")}
                 </p>
                 <div className="flex items-center justify-center gap-3 pt-2">
                   <Link
                     to="/"
                     className="ow-btn-primary inline-flex items-center rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
                   >
-                    Home
+                    {t("shell.notFound.home")}
                   </Link>
                   <Link
                     to="/discover"
                     className="ow-btn-secondary inline-flex items-center rounded border border-edge-strong bg-panel-subtle px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary"
                   >
-                    Discover
+                    {t("shell.notFound.discover")}
                   </Link>
                 </div>
               </main>
@@ -122,35 +124,35 @@ export default function App() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded border border-edge-strong bg-panel-subtle px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:border-primary transition-colors"
-                title={`NostrFace ${APP_VERSION} release notes`}
+                title={t("shell.footer.versionTitle", { version: APP_VERSION })}
               >
                 {APP_VERSION}
               </a>
             </div>
             <span className="hidden sm:inline text-edge-strong">·</span>
-            <span>MIT Licensed · Zero central storage · Zero telemetry</span>
+            <span>{t("shell.footer.tagline")}</span>
           </div>
           <nav
-            aria-label="Footer"
+            aria-label={t("shell.footer.aria")}
             className="flex items-center gap-x-3 sm:gap-x-4 gap-y-2 flex-wrap"
           >
             <Link to="/guides" className="hover:text-primary transition-colors">
-              Guides
+              {t("shell.footer.guides")}
             </Link>
             <Link to="/donate" className="text-primary font-semibold hover:underline transition-colors">
-              Donate
+              {t("shell.footer.donate")}
             </Link>
             <Link to="/privacy" className="hover:text-primary transition-colors">
-              Privacy
+              {t("shell.footer.privacy")}
             </Link>
             <Link to="/terms" className="hover:text-primary transition-colors">
-              Terms
+              {t("shell.footer.terms")}
             </Link>
             <a
               href={ONION_URL}
               rel="noopener noreferrer"
               className="hover:text-primary transition-colors"
-              title="Open NostrFace Tor v3 .onion mirror (requires Tor Browser)"
+              title={t("shell.footer.torTitle")}
             >
               Tor .onion
             </a>
@@ -159,7 +161,7 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-primary transition-colors"
-              title="Open NostrFace zero-DNS Nsite mirror (served from Nostr + Blossom)"
+              title={t("shell.footer.nsiteTitle")}
             >
               Nsite
             </a>
@@ -176,7 +178,7 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-primary transition-colors"
-              title="NostrFace Indexer on Nostr"
+              title={t("shell.footer.nostrTitle")}
             >
               Nostr
             </a>
@@ -185,7 +187,7 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-primary transition-colors"
-              title="@nostrface on X"
+              title={t("shell.footer.xTitle")}
             >
               X
             </a>

@@ -1,236 +1,122 @@
 /**
- * Lightweight i18n — technical plan v1.1 addendum (operator hint: 3D scene
- * UI must not hardcode Chinese; English is the default locale, Chinese is an
- * optional locale).
+ * Lightweight i18n for the NostrFace web UI.
  *
- * Design (no heavy state library, no new dependency):
- *  - Two flat message dictionaries (`en` / `zh`) keyed by dotted names.
- *  - `getLocale()` / `setLocale()` with localStorage persistence under the
- *    shared `openweights:*` prefix (`openweights:locale`); default is "en".
- *  - `t(key, vars?)` resolves the current locale, falls back to English,
- *    then to the raw key; `{name}` placeholders are interpolated.
- *  - `subscribeLocale()` + `useLocale()` (useSyncExternalStore) let React
- *    HUD overlays re-render live when the locale switches in the same tab;
- *    cross-tab switches arrive via the `storage` event.
- *  - Headless controllers (lib/identityHud.ts, lib/questHud.ts, lib/history.ts)
- *    call `t()` directly — no React needed.
+ * Locales: English (default), French, German, and Chinese. French and German
+ * are the largest non-English audiences. Chinese stays because the 3D HUD
+ * already shipped it. Dictionaries live in ./i18n/slices, one slice per
+ * surface, each with the same keys in every locale.
  *
- * The demo guide doc (docs/本地演示指南.md) intentionally stays Chinese; only
- * UI code must go through this module.
+ * No extra dependency. `t(key, vars?)` resolves the active locale, falls
+ * back to English, then to the raw key. `{name}` placeholders are
+ * interpolated. `useT()` subscribes a component so it re-renders on switch.
+ *
+ * The choice persists under `openweights:locale`. With nothing stored, the
+ * site follows the browser language list (`navigator.languages`), then a
+ * language tag in the user agent, then English.
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  LOCALE_IDS,
+  LOCALE_META,
+  type Locale,
+  type MessageSlice,
+} from "./i18n-locales";
+import { account } from "./i18n/slices/account";
+import { catalog } from "./i18n/slices/catalog";
+import { detail } from "./i18n/slices/detail";
+import { guide } from "./i18n/slices/guide";
+import { home } from "./i18n/slices/home";
+import { hud } from "./i18n/slices/hud";
+import { scene } from "./i18n/slices/scene";
+import { shell } from "./i18n/slices/shell";
 
-export type Locale = "en" | "zh";
+export type { Locale, MessageSlice };
+export { LOCALE_IDS, LOCALE_META };
 
 export const LOCALE_STORAGE_KEY = "openweights:locale";
 
-const EN: Record<string, string> = {
-  // CoopHud (§3.13 co-explore)
-  "coop.enable": "Start co-op",
-  "coop.disable": "Stop co-op",
-  "coop.enableTitle": "Start co-op (broadcast anonymous light points)",
-  "coop.disableTitle": "Stop co-op (stop broadcasting)",
-  "coop.peerCountTitle": "Nearby co-op peer light points",
-  "coop.markInteresting": "Mark interesting model",
-  "coop.markInterestingTitle":
-    "Mark the currently focused model as interesting (ephemeral broadcast to co-op peers)",
-  "coop.needTree": "Select a tree in the scene first",
-  "coop.interesting": "Interesting",
-  "coop.squadTitle": "Squad {id}… members {count}",
-  "coop.squadCount": "{count} in squad",
-  "coop.rally": "Rally",
-  "coop.rallyAria": "Rally to squad centroid",
-  "coop.rallyTitle": "Move camera to the squad centroid",
-  "coop.leave": "Leave",
-  "coop.leaveAria": "Leave squad",
-  "coop.createSquad": "Form squad",
-  "coop.createSquadAria": "Create rescue squad",
-  "coop.createSquadTitle": "Temporarily form a rescue squad (random 64-bit group id)",
-  "coop.joinPlaceholder": "Squad group id",
-  "coop.joinInputAria": "Join squad group id",
-  "coop.join": "Join",
-  "coop.joinAria": "Join squad",
-  "coop.joinTitle": "Enter a group id to join an existing rescue squad",
+/** `auto` follows the browser. A locale value is an explicit override. */
+export type LocalePreference = "auto" | Locale;
 
-  // IdentityHud (§3.3 / §3.10)
-  "identity.contributions": "Contributions {mine}/{total}",
-  "identity.contributionsAria": "My contributions {mine}/{total}",
-  "identity.viewToggleTitle": "Switch My Forest / My Galaxy view",
-  "identity.claimTerritory": "Claim territory",
-  "identity.releaseTerritory": "Release territory",
-  "identity.territoryTitleActive": "Remove this tree's territory badge",
-  "identity.territoryTitleIdle":
-    "Mark your territory badge on this tree (persisted locally only)",
-  "identity.loginHint":
-    "Log in with Nostr to enable the firefly avatar and contribution halo",
-  "identity.contributed": "You contributed",
+const UA_LANG = /\b(?:lang|locale|language)[/:=]([a-z]{2})(?:[-_][a-z]{2,4})?\b/i;
 
-  // Quest HUD (§3.5 / §3.9)
-  "quest.treasureTitle": "Treasure hunt",
-  "quest.chest": "Chest #{index}",
-  "quest.chestRevealTitle": "Click to reveal the chest model",
-  "quest.copy": "Copy {command}",
-  "quest.gardenerTitle": "Gardener quests",
-  "quest.wateredTitle": "Watered (rescue command copied)",
-  "quest.waterTitle": "Water = copy rescue command nf pull --seed",
-  "quest.rescueTitle": "Rescue mode — {count} endangered models saved",
-  "quest.rescueButton": "Rescue {title} (copy rescue command)",
-  "quest.rescueCommandTitle": "Copy rescue command: nf pull {modelId} --seed",
-  "quest.toastCopied": "Rescue command copied: {command}",
-  "quest.toastCopyFailed": "Copy failed, run manually: {command}",
-  "quest.toastChestOpened": "Chest opened: {title} — run {command}",
-  "quest.toastRescued": "Rescue success! {count} endangered models saved",
+export const messageSlices: { name: string; slice: MessageSlice }[] = [
+  { name: "hud", slice: hud },
+  { name: "shell", slice: shell },
+  { name: "home", slice: home },
+  { name: "catalog", slice: catalog },
+  { name: "detail", slice: detail },
+  { name: "account", slice: account },
+  { name: "guide", slice: guide },
+  { name: "scene", slice: scene },
+];
 
-  // RaceHud (§3.5 flight race)
-  "race.title": "Flight race",
-  "race.best": "(best {time} · {runs} runs)",
-  "race.startTitle":
-    "Fly between canopies; hitting leaves drops you (pure fun, no scene data impact)",
-  "race.falling": "Hit a canopy — falling",
-  "race.recovered": "Landed, stabilizing…",
-  "race.speed": "Speed {value} m/s",
-  "race.altitude": "Altitude {value} m",
-  "race.time": "Time {value}",
-  "race.passed": "Canopies {value}",
-  "race.hits": "Hits {value}",
-  "race.exit": "Exit race",
-
-  // Skin picker (§3.6 / §3.12)
-  "skin.groupLabel": "Scene skin",
-  "skin.sunlit-forest": "Sunlit Forest",
-  "skin.pandora-night": "Pandora Night",
-  "skin.cyber-mech-forest": "Cyber Mech Forest",
-  "skin.abyss-coral-forest": "Abyss Coral Forest",
-  "skin.orbital-dark": "Orbital Dark",
-  "skin.nebula": "Nebula",
-  "skin.swarm-hive": "Swarm Hive",
-  "skin.circuit-board": "Circuit Board",
-
-  // Sound toggle (§3.7)
-  "sound.on": "Sound on",
-  "sound.off": "Sound off",
-  "sound.onTitle": "Sound on (M)",
-  "sound.offTitle": "Sound off (M)",
-
-  // TimelineHud (§3.11)
-  "timeline.groupLabel": "Timeline replay",
-  "timeline.label": "Timeline",
-  "timeline.scrubAria": "Drag to review history snapshots",
-
-  // CatalogTree hybrid popup (§3.2)
-  "catalog.hybridAria": "Hybrid tree parents",
-  "catalog.hybridTitle": "Hybrid · {id}",
-
-  // history.ts mutation labels (§3.11)
-  "history.growLabel": "▲ Sudden growth",
-  "history.diedLabel": "✖ swarm death",
-};
-
-const ZH: Record<string, string> = {
-  "coop.enable": "开启共游",
-  "coop.disable": "关闭共游",
-  "coop.enableTitle": "开启共游（广播匿名光点）",
-  "coop.disableTitle": "关闭共游（停止广播）",
-  "coop.peerCountTitle": "附近共游者光点数量",
-  "coop.markInteresting": "标记有趣模型",
-  "coop.markInterestingTitle": "把当前聚焦的模型标记为有趣（临时广播给共游 peer）",
-  "coop.needTree": "先在场景里选中一棵树",
-  "coop.interesting": "有趣",
-  "coop.squadTitle": "小队 {id}… 成员 {count}",
-  "coop.squadCount": "{count} 人",
-  "coop.rally": "集合",
-  "coop.rallyAria": "集合到小队质心",
-  "coop.rallyTitle": "相机集合到小队成员质心",
-  "coop.leave": "退出",
-  "coop.leaveAria": "退出小队",
-  "coop.createSquad": "组队",
-  "coop.createSquadAria": "创建救援小队",
-  "coop.createSquadTitle": "临时组成救援小队（随机 64bit group id）",
-  "coop.joinPlaceholder": "小队 group id",
-  "coop.joinInputAria": "加入小队 group id",
-  "coop.join": "加入",
-  "coop.joinAria": "加入小队",
-  "coop.joinTitle": "输入 group id 加入既有救援小队",
-
-  "identity.contributions": "贡献 {mine}/{total}",
-  "identity.contributionsAria": "我的贡献 {mine}/{total}",
-  "identity.viewToggleTitle": "切换 我的森林/我的星系 视图",
-  "identity.claimTerritory": "标记领地",
-  "identity.releaseTerritory": "取消领地",
-  "identity.territoryTitleActive": "移除该树的领地徽章",
-  "identity.territoryTitleIdle": "在这棵树上标记你的领地徽章（仅本地持久化）",
-  "identity.loginHint": "登录 Nostr 后启用萤火虫化身与贡献光环",
-  "identity.contributed": "你贡献过",
-
-  "quest.treasureTitle": "寻宝",
-  "quest.chest": "宝箱 #{index}",
-  "quest.chestRevealTitle": "点击揭示宝箱模型",
-  "quest.copy": "复制 {command}",
-  "quest.gardenerTitle": "园丁任务",
-  "quest.wateredTitle": "已浇水（已复制救援命令）",
-  "quest.waterTitle": "浇水 = 复制救援命令 nf pull --seed",
-  "quest.rescueTitle": "救援模式 — 已救回 {count} 个濒危模型",
-  "quest.rescueButton": "救援 {title}（复制救援命令）",
-  "quest.rescueCommandTitle": "复制救援命令：nf pull {modelId} --seed",
-  "quest.toastCopied": "已复制救援命令：{command}",
-  "quest.toastCopyFailed": "复制失败，请手动执行：{command}",
-  "quest.toastChestOpened": "宝箱开启：{title} — 执行 {command}",
-  "quest.toastRescued": "救援成功！已救回 {count} 个濒危模型",
-
-  "race.title": "飞行竞速",
-  "race.best": "（最佳 {time} · {runs} 局）",
-  "race.startTitle": "在树冠之间飞行，撞到叶子会掉下来（纯娱乐，不影响主场景数据）",
-  "race.falling": "撞到树冠 — 掉落中",
-  "race.recovered": "已着陆，稳定中…",
-  "race.speed": "速度 {value} m/s",
-  "race.altitude": "高度 {value} m",
-  "race.time": "时间 {value}",
-  "race.passed": "穿冠 {value}",
-  "race.hits": "撞击 {value}",
-  "race.exit": "退出竞速",
-
-  "skin.groupLabel": "场景皮肤",
-  "skin.sunlit-forest": "阳光森林",
-  "skin.pandora-night": "潘多拉暗夜",
-  "skin.cyber-mech-forest": "赛博机械林",
-  "skin.abyss-coral-forest": "深海珊瑚林",
-  "skin.orbital-dark": "轨道暗域",
-  "skin.nebula": "太空星云",
-  "skin.swarm-hive": "虫群",
-  "skin.circuit-board": "电路板",
-
-  "sound.on": "开启声音",
-  "sound.off": "关闭声音",
-  "sound.onTitle": "开启声音 (M)",
-  "sound.offTitle": "关闭声音 (M)",
-
-  "timeline.groupLabel": "时间轴回放",
-  "timeline.label": "时间轴",
-  "timeline.scrubAria": "拖动回看历史快照",
-
-  "catalog.hybridAria": "杂交树 parents",
-  "catalog.hybridTitle": "杂交树 · {id}",
-
-  "history.growLabel": "▲ 突然变大",
-  "history.diedLabel": "✖ swarm 死亡",
-};
-
-const DICTS: Record<Locale, Record<string, string>> = { en: EN, zh: ZH };
-
-export function isLocale(value: unknown): value is Locale {
-  return value === "en" || value === "zh";
+function buildDict(locale: Locale): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const { slice } of messageSlices) Object.assign(out, slice[locale]);
+  return out;
 }
 
-function readStoredLocale(): Locale {
+const DICTS: Record<Locale, Record<string, string>> = {
+  en: buildDict("en"),
+  fr: buildDict("fr"),
+  de: buildDict("de"),
+  zh: buildDict("zh"),
+};
+
+export function isLocale(value: unknown): value is Locale {
+  return typeof value === "string" && (LOCALE_IDS as readonly string[]).includes(value);
+}
+
+function applyDocumentLang(locale: Locale): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = LOCALE_META[locale].htmlLang;
+}
+
+/** First supported language in `tags`, or null. `zh-Hant` and `fr_FR` count. */
+export function localeFromLanguageTags(tags: readonly string[]): Locale | null {
+  for (const tag of tags) {
+    const base = String(tag ?? "")
+      .toLowerCase()
+      .split("-")[0]
+      ?.split("_")[0];
+    if (base && isLocale(base)) return base;
+  }
+  return null;
+}
+
+function browserLanguageTags(): string[] {
+  if (typeof navigator === "undefined") return [];
+  const tags: string[] = [];
+  if (navigator.languages?.length) tags.push(...navigator.languages);
+  else if (navigator.language) tags.push(navigator.language);
+  const ua = navigator.userAgent || "";
+  const match = ua.match(UA_LANG);
+  if (match?.[1]) tags.push(match[1]);
+  return tags;
+}
+
+/** Locale the browser would use when the preference is automatic. */
+export function detectedLocale(): Locale {
+  return localeFromLanguageTags(browserLanguageTags()) ?? "en";
+}
+
+function detectLocale(): Locale {
+  return detectedLocale();
+}
+
+function readStoredPreference(): LocalePreference {
   try {
     const raw = globalThis.localStorage?.getItem(LOCALE_STORAGE_KEY);
-    return isLocale(raw) ? raw : "en";
+    if (raw == null || raw === "" || raw === "auto") return "auto";
+    return isLocale(raw) ? raw : "auto";
   } catch {
-    return "en";
+    return "auto";
   }
 }
 
+let currentPreference: LocalePreference | null = null;
 let currentLocale: Locale | null = null;
 const listeners = new Set<() => void>();
 
@@ -238,40 +124,52 @@ function notify(): void {
   for (const fn of [...listeners]) fn();
 }
 
-export function getLocale(): Locale {
-  if (currentLocale === null) currentLocale = readStoredLocale();
-  return currentLocale;
+function ensureLocale(): void {
+  if (currentPreference !== null && currentLocale !== null) return;
+  currentPreference = readStoredPreference();
+  currentLocale = currentPreference === "auto" ? detectLocale() : currentPreference;
+  applyDocumentLang(currentLocale);
 }
 
-/**
- * Switch the active locale, persist it under `openweights:locale` and notify
- * same-tab subscribers (cross-tab via the `storage` event in subscribeLocale).
- */
-export function setLocale(locale: Locale): void {
-  if (!isLocale(locale)) return;
-  currentLocale = locale;
+/** `auto` when nothing is stored. An explicit locale is a user override. */
+export function getLocalePreference(): LocalePreference {
+  ensureLocale();
+  return currentPreference ?? "auto";
+}
+
+export function getLocale(): Locale {
+  ensureLocale();
+  return currentLocale ?? "en";
+}
+
+export function setLocalePreference(preference: LocalePreference): void {
+  if (preference !== "auto" && !isLocale(preference)) return;
+  currentPreference = preference;
+  currentLocale = preference === "auto" ? detectLocale() : preference;
+  applyDocumentLang(currentLocale);
   try {
-    globalThis.localStorage?.setItem(LOCALE_STORAGE_KEY, locale);
+    if (preference === "auto") globalThis.localStorage?.removeItem(LOCALE_STORAGE_KEY);
+    else globalThis.localStorage?.setItem(LOCALE_STORAGE_KEY, preference);
   } catch {
     /* storage unavailable — session-only switch */
   }
   notify();
 }
 
-/** Toggle between English and Chinese. */
-export function toggleLocale(): Locale {
-  const next: Locale = getLocale() === "en" ? "zh" : "en";
+export function setLocale(locale: Locale): void {
+  if (!isLocale(locale)) return;
+  setLocalePreference(locale);
+}
+
+/** Advance en → fr → de → zh → en. */
+export function cycleLocale(): Locale {
+  const i = LOCALE_IDS.indexOf(getLocale());
+  const next = LOCALE_IDS[(i + 1) % LOCALE_IDS.length] ?? "en";
   setLocale(next);
   return next;
 }
 
-/**
- * Translate `key` in the active locale with English fallback, then the raw
- * key. `{name}` placeholders are replaced from `vars`.
- */
-export function t(key: string, vars?: Record<string, string | number>): string {
-  const locale = getLocale();
-  const template = DICTS[locale][key] ?? EN[key] ?? key;
+function interpolate(template: string, vars?: Record<string, string | number>): string {
   if (!vars) return template;
   let out = template;
   for (const [name, value] of Object.entries(vars)) {
@@ -281,15 +179,48 @@ export function t(key: string, vars?: Record<string, string | number>): string {
 }
 
 /**
- * Subscribe to locale changes from BOTH sources: cross-tab `storage` events
- * and same-tab `setLocale()` calls (the storage event only fires in other
- * tabs, so same-tab subscribers must be notified directly).
+ * Translate `key` in the active locale with English fallback, then the raw
+ * key. `{name}` placeholders are replaced from `vars`.
+ */
+export function t(key: string, vars?: Record<string, string | number>): string {
+  const locale = getLocale();
+  const template = DICTS[locale][key] ?? DICTS.en[key] ?? key;
+  return interpolate(template, vars);
+}
+
+/**
+ * Plural form. Looks up `key.one` when count is 1, otherwise `key.other`.
+ * Chinese always uses `key.other`. `{count}` is interpolated along with `vars`.
+ */
+export function tCount(
+  key: string,
+  count: number,
+  vars?: Record<string, string | number>,
+): string {
+  const locale = getLocale();
+  const form = locale === "zh" ? "other" : count === 1 ? "one" : "other";
+  const dict = DICTS[locale];
+  const template =
+    dict[`${key}.${form}`] ??
+    dict[`${key}.other`] ??
+    DICTS.en[`${key}.${form}`] ??
+    DICTS.en[`${key}.other`] ??
+    DICTS.en[key] ??
+    key;
+  return interpolate(template, { ...vars, count });
+}
+
+/**
+ * Subscribe to locale changes from cross-tab `storage` events and same-tab
+ * `setLocale()` calls (the storage event only fires in other tabs).
  */
 export function subscribeLocale(listener: () => void): () => void {
   listeners.add(listener);
   const handler = (e: StorageEvent) => {
-    if (e.key === LOCALE_STORAGE_KEY) {
-      currentLocale = readStoredLocale();
+    if (e.key === LOCALE_STORAGE_KEY || e.key === null) {
+      currentPreference = readStoredPreference();
+      currentLocale = currentPreference === "auto" ? detectLocale() : currentPreference;
+      applyDocumentLang(currentLocale);
       listener();
     }
   };
@@ -305,7 +236,33 @@ export function useLocale(): Locale {
   return useSyncExternalStore(subscribeLocale, getLocale, getLocale);
 }
 
+/** `auto` or a pinned locale. Re-renders when the preference changes. */
+export function useLocalePreference(): LocalePreference {
+  return useSyncExternalStore(subscribeLocale, getLocalePreference, getLocalePreference);
+}
+
+/** Bound translator. Calling it subscribes the component to locale changes. */
+export function useT(): (key: string, vars?: Record<string, string | number>) => string {
+  const locale = useLocale();
+  return useMemo(() => {
+    return (key: string, vars?: Record<string, string | number>) => {
+      void locale;
+      return t(key, vars);
+    };
+  }, [locale]);
+}
+
+/** Set `document.title` and refresh it when the locale changes. */
+export function usePageTitle(title: string): void {
+  const locale = useLocale();
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = title;
+  }, [title, locale]);
+}
+
 /** Test helper: reset the in-memory locale cache (does not touch storage). */
 export function __resetLocaleCacheForTests(): void {
+  currentPreference = null;
   currentLocale = null;
 }

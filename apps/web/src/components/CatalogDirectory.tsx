@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import { tCount, useT } from "../lib/i18n";
 
 /** Rows rendered per page before the user clicks "Show more". */
 export const DEFAULT_PAGE_SIZE = 50;
@@ -116,6 +117,7 @@ export function CatalogDirectory({
   onClose,
   className = "",
 }: CatalogDirectoryProps) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(DEFAULT_PAGE_SIZE);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -213,22 +215,24 @@ export function CatalogDirectory({
   return (
     <aside
       className={`flex w-[min(calc(100%-1.5rem),22rem)] max-h-[60dvh] flex-col overflow-hidden rounded border border-white/20 bg-[#0a1b16]/88 shadow-2xl backdrop-blur-md font-mono ${className}`}
-      aria-label="Model directory"
+      aria-label={t("browse.directory.aria")}
     >
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="font-mono text-xs font-bold text-white">
-            {query ? `Matches (${filtered.length})` : "Model Directory"}
+            {query
+              ? t("browse.directory.matches", { count: filtered.length })
+              : t("browse.directory.title")}
           </div>
           <div className="font-mono text-[10px] text-slate-300">
-            Click any model to swoop into its canopy
+            {t("browse.directory.hint")}
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
           className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:text-white cursor-pointer"
-          aria-label="Hide model directory"
+          aria-label={t("browse.directory.hide")}
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -244,8 +248,8 @@ export function CatalogDirectory({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by model id…"
-            aria-label="Filter models by id"
+            placeholder={t("browse.directory.filterPlaceholder")}
+            aria-label={t("browse.directory.filterAria")}
             className="w-full rounded border border-white/15 bg-black/35 pl-8 pr-3 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none"
           />
         </div>
@@ -296,7 +300,7 @@ export function CatalogDirectory({
                 >
                   <span className="truncate">{e.label}</span>
                   <span className="shrink-0 text-emerald-300 tabular-nums text-[10px]">
-                    {e.leafCount} {e.leafCount === 1 ? "archive" : "archives"}
+                    {tCount("browse.directory.archives", e.leafCount)}
                   </span>
                 </button>
               );
@@ -305,7 +309,7 @@ export function CatalogDirectory({
         </div>
         {filtered.length === 0 && (
           <div className="px-3.5 py-6 text-center font-mono text-xs text-slate-300">
-            No matching models.
+            {t("browse.directory.empty")}
           </div>
         )}
       </div>
@@ -317,7 +321,7 @@ export function CatalogDirectory({
           className="border-t border-white/10 px-3.5 py-2 font-mono text-[11px] text-emerald-300 hover:text-white hover:bg-white/5 cursor-pointer"
           data-testid="directory-show-more"
         >
-          Show more ({shownEntries} of {filtered.length})
+          {t("browse.directory.showMore", { shown: shownEntries, total: filtered.length })}
         </button>
       )}
     </aside>

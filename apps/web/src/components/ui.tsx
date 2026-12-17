@@ -12,6 +12,7 @@ import {
 } from "react";
 import { Check, Copy } from "lucide-react";
 import type { HealthClass } from "@nostrface/core";
+import { tCount, useT } from "../lib/i18n";
 
 export function Button({
   variant = "primary",
@@ -339,6 +340,7 @@ export function AsciiHealthBar({
   mode?: "pct" | "seeders" | "none";
   blocks?: number;
 }) {
+  const t = useT();
   const active = !unknown && Boolean(health);
   const filled = active
     ? Math.round((seederBlocks(seeders) / 10) * blocks)
@@ -391,7 +393,9 @@ export function AsciiHealthBar({
       )}
       {mode === "seeders" && (
         <span className={`font-medium tabular-nums text-xs whitespace-nowrap ${textColor}`}>
-          {!active ? "unscraped" : `${seeders.toLocaleString()} seeder${seeders === 1 ? "" : "s"}`}
+          {!active
+            ? t("shell.health.unscraped")
+            : tCount("shell.health.seeders", seeders, { formatted: seeders.toLocaleString() })}
         </span>
       )}
     </div>
@@ -408,6 +412,7 @@ export function CopyCommand({
   compact?: boolean;
   className?: string;
 }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const doCopy = async () => {
     try {
@@ -434,11 +439,11 @@ export function CopyCommand({
         className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider hover:text-primary hover:bg-panel-elevated active:translate-y-px transition-colors shrink-0 cursor-pointer ${
           copied ? "text-ok" : "text-ink-dim"
         }`}
-        aria-label={`Copy command: ${command}`}
-        title="Copy command"
+        aria-label={t("shell.copy.commandAria", { command })}
+        title={t("shell.copy.command")}
       >
         {copied ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
-        {!compact && <span>{copied ? "Copied" : "Copy"}</span>}
+        {!compact && <span>{copied ? t("shell.copy.copied") : t("shell.copy.copy")}</span>}
       </button>
     </div>
   );

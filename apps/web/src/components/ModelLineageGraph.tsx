@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from "react";
+import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUpRight, GitBranch, Layers, Plus, ShieldCheck } from "lucide-react";
 import type { HealthIndex } from "../lib/health";
 import { resolveHealth } from "../lib/health";
 import type { LineageNode, LineageReason, ModelLineage } from "../lib/lineage";
 import { humanSize } from "../lib/format";
+import { tCount, useT } from "../lib/i18n";
 import { Badge, Chip } from "./ui";
 import { HealthBadge } from "./HealthBadge";
 
@@ -17,13 +18,23 @@ interface ModelLineageGraphProps {
 
 const REASON_LABELS: Record<
   LineageReason,
-  { label: string; tone: "verified" | "wot" | "info" | "model" }
+  { key: string; tone: "verified" | "wot" | "info" | "model" }
 > = {
-  base_model: { label: "NIP-35 base_model", tone: "verified" },
-  shared_weights: { label: "shared SHA-256", tone: "wot" },
-  subset: { label: "repo subset", tone: "info" },
-  family: { label: "same family", tone: "model" },
+  base_model: { key: "detail.lineage.reason.baseModel", tone: "verified" },
+  shared_weights: { key: "detail.lineage.reason.shared", tone: "wot" },
+  subset: { key: "detail.lineage.reason.subset", tone: "info" },
+  family: { key: "detail.lineage.reason.family", tone: "model" },
 };
+
+function fill(template: string, slots: Record<string, ReactNode>): ReactNode {
+  return template.split(/(\{[a-zA-Z0-9_]+\})/g).map((part, i) => {
+    const slot = /^\{([a-zA-Z0-9_]+)\}$/.exec(part);
+    if (slot && Object.prototype.hasOwnProperty.call(slots, slot[1])) {
+      return <Fragment key={i}>{slots[slot[1]]}</Fragment>;
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
+}
 
 function LineageCard({
   node,
@@ -32,6 +43,7 @@ function LineageCard({
   node: LineageNode;
   healthIndex: HealthIndex;
 }) {
+  const t = useT();
   const m = node.model;
   const h = resolveHealth(m, healthIndex);
   const slash = m.modelId.indexOf("/");
@@ -55,7 +67,7 @@ function LineageCard({
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {node.isCurrent ? (
-            <Badge tone="verified">viewing</Badge>
+            <Badge tone="verified">{t("detail.lineage.viewing")}</Badge>
           ) : (
             <ArrowUpRight className="w-3.5 h-3.5 text-ink-faint group-hover:text-primary transition-colors" />
           )}
@@ -87,8 +99,8 @@ function LineageCard({
             const meta = REASON_LABELS[r];
             const text =
               r === "shared_weights" && node.sharedWeightFiles > 0
-                ? `${node.sharedWeightFiles} shared SHA-256`
-                : meta.label;
+                ? tCount("detail.lineage.sharedSha", node.sharedWeightFiles)
+                : t(meta.key);
             return (
               <Badge key={r} tone={meta.tone} className="text-[9px] px-1.5 py-0">
                 {r === "base_model" && <ShieldCheck className="w-2.5 h-2.5" aria-hidden="true" />}
@@ -139,6 +151,7 @@ export default function ModelLineageGraph({
   lineage,
   healthIndex,
 }: ModelLineageGraphProps) {
+  const t = useT();
   const [tree, setTree] = useState(false);
   const tiers: Array<{
     key: "base" | "derivatives" | "quants";
@@ -152,9 +165,9 @@ export default function ModelLineageGraph({
   if (lineage.base.length > 0 || lineage.externalBaseModel) {
     tiers.push({
       key: "base",
-      title: "Base Model",
-      subtitle: "Upstream foundation weights",
-      connectorLabel: "derived / quantized",
+      title: t("detail.lineage.baseTitle"),
+      subtitle: t("detail.lineage.baseSubtitle"),
+      connectorLabel: t("detail.lineage.baseConnector"),
       nodes: lineage.base,
       showExternalBase: Boolean(lineage.externalBaseModel),
     });
@@ -163,9 +176,9 @@ export default function ModelLineageGraph({
   if (lineage.derivatives.length > 0) {
     tiers.push({
       key: "derivatives",
-      title: "Derivatives & Fine-Tunes",
-      subtitle: "Uncensored, abliterated, instruct & merged checkpoints",
-      connectorLabel: "quantized / subsets",
+      title: t("detail.lineage.derivTitle"),
+      subtitle: t("detail.lineage.derivSubtitle"),
+      connectorLabel: t("detail.lineage.derivConnector"),
       nodes: lineage.derivatives,
     });
   }
@@ -173,8 +186,8 @@ export default function ModelLineageGraph({
   if (lineage.quants.length > 0) {
     tiers.push({
       key: "quants",
-      title: "Quants & Subsets",
-      subtitle: "GGUF, NVFP4, MLX, EXL2 & single-quant archives",
+      title: t("detail.lineage.quantTitle"),
+      subtitle: t("detail.lineage.quantSubtitle"),
       connectorLabel: "",
       nodes: lineage.quants,
     });
@@ -189,29 +202,33 @@ export default function ModelLineageGraph({
           <div className="flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-primary" aria-hidden="true" />
             <h2 className="font-mono text-xs font-semibold uppercase tracking-widest text-ink">
-              Model Lineage Graph
+              {t("detail.lineage.heading")}
             </h2>
             {lineage.familyStem && (
               <Chip className="text-[10px]">{lineage.familyStem}</Chip>
             )}
           </div>
           <p className="font-mono text-[11px] text-ink-dim">
-            Resolved from signed NIP-35 <code className="text-ink">base_model</code> tags, shared
-            weight SHA-256 hashes, and family stems across the Nostr catalog.
+            {fill(t("detail.lineage.blurb"), {
+              tag: <code className="text-ink">base_model</code>,
+            })}
           </p>
         </div>
         <div className="flex items-center gap-2 font-mono text-[11px] text-ink-faint">
           {hasRelatives && (
             <button type="button" aria-pressed={tree} onClick={() => setTree(!tree)}
               className="rounded border border-primary px-3 py-1 text-primary hover:bg-primary-tint">
-              {tree ? "Show cards" : "3D tree"}
+              {tree ? t("detail.lineage.showCards") : t("detail.lineage.tree3d")}
             </button>
           )}
           <Layers className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
           <span>
             {lineage.totalMatched > lineage.totalNodes
-              ? `Showing ${lineage.totalNodes} of ${lineage.totalMatched} related archives`
-              : `${lineage.totalNodes} archive${lineage.totalNodes === 1 ? "" : "s"} in family`}
+              ? t("detail.lineage.showing", {
+                  shown: lineage.totalNodes,
+                  total: lineage.totalMatched,
+                })
+              : tCount("detail.lineage.family", lineage.totalNodes)}
           </span>
         </div>
       </div>
@@ -219,19 +236,20 @@ export default function ModelLineageGraph({
       {!hasRelatives ? (
         <div className="rounded border border-edge bg-panel-subtle p-4 space-y-2 font-mono text-xs">
           <p className="text-ink-dim">
-            No sibling quantizations, uncensored derivatives, or parent base models are archived on
-            NostrFace for this family yet.
+            {t("detail.lineage.empty")}
           </p>
           <p className="text-[11px] text-ink-faint">
-            Archive a GGUF quant, NVFP4 conversion, or uncensored fine-tune via{" "}
-            <Link to="/archive" className="text-primary hover:underline">
-              /archive
-            </Link>{" "}
-            and it will appear here automatically.
+            {fill(t("detail.lineage.emptyHint"), {
+              link: (
+                <Link to="/archive" className="text-primary hover:underline">
+                  /archive
+                </Link>
+              ),
+            })}
           </p>
         </div>
       ) : tree ? (
-        <Suspense fallback={<p>Loading 3D tree…</p>}>
+        <Suspense fallback={<p>{t("detail.lineage.loading")}</p>}>
           <LineageTree lineage={lineage} />
         </Suspense>
       ) : (
@@ -239,7 +257,7 @@ export default function ModelLineageGraph({
           {tiers.map((tier, idx) => (
             <div key={tier.key} className="space-y-2.5">
               {idx > 0 && (
-                <TierConnector label={tiers[idx - 1].connectorLabel || "related"} />
+                <TierConnector label={tiers[idx - 1].connectorLabel || t("detail.lineage.related")} />
               )}
 
               <div className="rounded border border-edge bg-panel/60 p-3.5 space-y-3">
@@ -262,20 +280,20 @@ export default function ModelLineageGraph({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">
-                            Declared base_model (not yet archived)
+                            {t("detail.lineage.externalDeclared")}
                           </div>
                           <div className="font-mono text-xs font-semibold text-ink break-all">
                             {lineage.externalBaseModel}
                           </div>
                         </div>
-                        <Badge tone="info">unarchived</Badge>
+                        <Badge tone="info">{t("detail.lineage.unarchived")}</Badge>
                       </div>
                       <Link
                         to={`/archive?repo=${encodeURIComponent(lineage.externalBaseModel)}`}
                         className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-primary hover:border-primary transition-colors"
                       >
                         <Plus className="w-3 h-3" aria-hidden="true" />
-                        Archive Base Model
+                        {t("detail.lineage.archiveBase")}
                       </Link>
                     </div>
                   )}

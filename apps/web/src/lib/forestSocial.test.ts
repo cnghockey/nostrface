@@ -144,6 +144,19 @@ describe("relation filtering (§3.2)", () => {
     }
   });
 
+  it("spreads a full pollen budget across compatible families", () => {
+    const catalog = Array.from({ length: 392 }, (_, i) => ({
+      ...models[0],
+      modelId: `demo/family${i}x`,
+      infoHashHex: i.toString(16).padStart(40, "0"),
+      baseModel: undefined,
+      architecture: "qwen",
+    }));
+    const { pollen } = computeSocialGraph(catalog);
+    expect(pollen).toHaveLength(MAX_POLLEN_PAIRS);
+    expect(new Set(pollen.map(flow => flow.fromInfoHashHex)).size).toBe(MAX_POLLEN_PAIRS);
+  });
+
   it("creates pollen flows for compatible cross-family pairs within the particle budget", () => {
     expect(graph.pollen.length).toBeGreaterThan(0);
     expect(graph.pollen.length).toBeLessThanOrEqual(MAX_POLLEN_PAIRS);

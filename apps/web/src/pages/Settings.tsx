@@ -3,7 +3,7 @@
  * Sticky left section navigation + panels for Relays (with live latency probe),
  * Nostr Keys (NIP-07 / localStorage nsec), Nostr Social Graph & Web-of-Trust
  * (powered by `nostr-social-graph` v4.4.2), Mute list, Offline Cache,
- * Appearance (3-state System / Light / Dark), and Network/Privacy.
+ * Appearance (language plus System / Light / Dark), and Network/Privacy.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Link } from "react-router-dom";
@@ -17,6 +17,7 @@ import {
   EyeOff,
   HardDrive,
   KeyRound,
+  Languages,
   Monitor,
   Moon,
   Network,
@@ -67,21 +68,39 @@ import { useTheme, type ThemePref } from "../lib/theme";
 import { Badge, Button, MonoInput, Panel, StatusDot } from "../components/ui";
 import PublisherBadge from "../components/PublisherBadge";
 import { humanSize, relativeTime, toNpub, truncHex } from "../lib/format";
+import {
+  LOCALE_IDS,
+  LOCALE_META,
+  detectedLocale,
+  setLocalePreference,
+  tCount,
+  useLocalePreference,
+  usePageTitle,
+  useT,
+} from "../lib/i18n";
 
 interface RelayProbeState {
   status: "online" | "connecting" | "offline";
   ms: number | null;
 }
 
-function distanceBucketLabel(d: number, rootedAtViewer: boolean): string {
-  if (d === 0) return rootedAtViewer ? "0 · Root (You)" : "0 · Selected graph root";
-  if (d === 1) return "1 · Direct follows";
-  if (d === 2) return "2 · 2nd degree";
-  if (d === 3) return "3 · 3rd degree";
-  return `${d} · ${d}th degree`;
+function distanceBucketLabel(
+  d: number,
+  rootedAtViewer: boolean,
+  tr: (key: string, vars?: Record<string, string | number>) => string,
+): string {
+  if (d === 0) {
+    return tr(rootedAtViewer ? "account.settings.distance.rootYou" : "account.settings.distance.rootSelected");
+  }
+  if (d === 1) return tr("account.settings.distance.direct");
+  if (d === 2) return tr("account.settings.distance.second");
+  if (d === 3) return tr("account.settings.distance.third");
+  return tr("account.settings.distance.nth", { n: d });
 }
 
 export default function Settings() {
+  const t = useT();
+  usePageTitle(t("account.settings.title"));
   const sg = useSocialGraph();
   const { stats: graphStats, settings: graphSettings, localFollows: follows, localMutes: mutes } = sg;
   const onion = isOnionOrigin();
@@ -150,6 +169,7 @@ export default function Settings() {
   const [copied, setCopied] = useState<string | null>(null);
 
   const { pref: themePref, system: systemTheme, setPref: setThemePref } = useTheme();
+  const localePref = useLocalePreference();
 
   useEffect(() => {
     let cancelled = false;
@@ -225,11 +245,11 @@ export default function Settings() {
   const decodePubkey = (raw: string): string => {
     if (raw.startsWith("npub1")) {
       const decoded = nip19.decode(raw);
-      if (decoded.type !== "npub") throw new Error("not an npub");
+      if (decoded.type !== "npub") throw new Error(t("account.settings.err.notNpub"));
       return decoded.data as string;
     }
     if (/^[0-9a-f]{64}$/i.test(raw)) return raw.toLowerCase();
-    throw new Error("expected npub1… or 64-hex pubkey");
+    throw new Error(t("account.settings.err.expectedPubkey"));
   };
 
   const applyCustomRoot = () => {
@@ -239,13 +259,13 @@ export default function Settings() {
       const raw = customRootInput.trim();
       if (!raw) {
         setCustomSocialGraphRoot(null);
-        setGraphMsg("Switched back to automatic root detection");
+        setGraphMsg(t("account.settings.msg.rootAuto"));
         return;
       }
       const next = setCustomSocialGraphRoot(raw);
       if (next.customRoot) {
         setCustomRootInput(toNpub(next.customRoot));
-        setGraphMsg(`Graph root set to ${truncHex(toNpub(next.customRoot), 14, 6)} — fetching kind:3 lists…`);
+        setGraphMsg(t("account.settings.msg.rootSet", { npub: truncHex(toNpub(next.customRoot), 14, 6) }));
       }
     } catch (err) {
       setGraphErr(err instanceof Error ? err.message : String(err));
@@ -256,7 +276,7 @@ export default function Settings() {
     setGraphErr(null);
     setCustomSocialGraphRoot(null);
     setCustomRootInput("");
-    setGraphMsg("Using your connected account or local follows and mutes");
+    setGraphMsg(t("account.settings.msg.rootCleared"));
   };
 
   const onSyncGraph = async () => {
@@ -264,7 +284,7 @@ export default function Settings() {
     setGraphMsg(null);
     const res = await syncSocialGraphNow();
     if (res.error) setGraphErr(res.error);
-    else setGraphMsg(`Sync complete (${res.appliedEvents} list update${res.appliedEvents === 1 ? "" : "s"} applied)`);
+    else setGraphMsg(tCount("account.settings.syncComplete", res.appliedEvents));
   };
 
   const onRecalculateGraph = async () => {
@@ -273,7 +293,7 @@ export default function Settings() {
     setGraphMsg(null);
     try {
       await recalculateSocialGraph();
-      setGraphMsg("Follow distances recalculated");
+      setGraphMsg(t("account.settings.msg.recalculated"));
     } catch (err) {
       setGraphErr(err instanceof Error ? err.message : String(err));
     } finally {
@@ -296,7 +316,7 @@ export default function Settings() {
       a.download = "nostrface-social-graph.bin";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setGraphMsg(`Exported ${humanSize(bytes.byteLength)} binary v4 snapshot`);
+      setGraphMsg(t("account.settings.msg.exported", { size: humanSize(bytes.byteLength) }));
     } catch (err) {
       setGraphErr(err instanceof Error ? err.message : String(err));
     } finally {
@@ -315,7 +335,10 @@ export default function Settings() {
       const buf = new Uint8Array(await file.arrayBuffer());
       const next = await importSocialGraphBinary(buf);
       setGraphMsg(
-        `Imported ${next.users.toLocaleString()} profiles & ${next.follows.toLocaleString()} follows`,
+        t("account.settings.msg.imported", {
+          users: next.users.toLocaleString(),
+          follows: next.follows.toLocaleString(),
+        }),
       );
     } catch (err) {
       setGraphErr(err instanceof Error ? err.message : String(err));
@@ -331,7 +354,7 @@ export default function Settings() {
     try {
       const next = await resetSocialGraphToBundled();
       setGraphMsg(
-        `Reset to verified bundled snapshot (${next.users.toLocaleString()} profiles)`,
+        t("account.settings.msg.reset", { users: next.users.toLocaleString() }),
       );
     } catch (err) {
       setGraphErr(err instanceof Error ? err.message : String(err));
@@ -345,7 +368,7 @@ export default function Settings() {
     try {
       const pubkey = decodePubkey(newFollow.trim());
       if (follows.includes(pubkey)) {
-        setFollowError("already in local follow list");
+        setFollowError(t("account.settings.err.followDup"));
         return;
       }
       saveFollows([...follows, pubkey]);
@@ -363,7 +386,7 @@ export default function Settings() {
     try {
       const pubkey = decodePubkey(newMute.trim());
       if (mutes.includes(pubkey)) {
-        setMuteError("already in mute list");
+        setMuteError(t("account.settings.err.muteDup"));
         return;
       }
       saveMutes([...mutes, pubkey]);
@@ -385,7 +408,7 @@ export default function Settings() {
       setLocalPubkey(pubkey);
       if (!nip07Pubkey) setSocialGraphViewer(pubkey, "local");
       setImportText("");
-      setKeyMessage("key imported into localStorage — subscribing to your kind:3 follow list");
+      setKeyMessage(t("account.settings.msg.keyImported"));
     } catch (err) {
       setKeyMessage(err instanceof Error ? err.message : String(err));
     }
@@ -396,7 +419,7 @@ export default function Settings() {
     setLocalPubkey(null);
     if (!nip07Pubkey) setSocialGraphViewer(null);
     setKeyVisible(false);
-    setKeyMessage("local key deleted — a new one will be generated on next publish");
+    setKeyMessage(t("account.settings.msg.keyDeleted"));
   };
   const doRotate = () => {
     deleteLocalKey();
@@ -404,7 +427,7 @@ export default function Settings() {
     setLocalKeyHex(exportLocalKeyHex());
     setLocalPubkey(pubkey);
     if (!nip07Pubkey) setSocialGraphViewer(isImportedLocalKey() ? pubkey : null, "local");
-    setKeyMessage("new local key generated");
+    setKeyMessage(t("account.settings.msg.keyRotated"));
   };
 
   const copyText = async (id: string, v: string) => {
@@ -422,36 +445,51 @@ export default function Settings() {
   const maxDistanceCount = Math.max(1, ...graphStats.distances.map((d) => d.count));
 
   const sections = [
-    { id: "relays", label: "Relays", badge: String(relays.length).padStart(2, "0") },
-    { id: "keys", label: "Keys", badge: nip07 ? "NIP-07" : localKeyHex ? "LOCAL" : "NONE" },
+    { id: "relays", label: t("account.settings.nav.relays"), badge: String(relays.length).padStart(2, "0") },
+    {
+      id: "keys",
+      label: t("account.settings.nav.keys"),
+      badge: nip07 ? "NIP-07" : localKeyHex ? t("account.settings.badge.local") : t("account.settings.badge.none"),
+    },
     {
       id: "wot",
-      label: "Social Graph",
+      label: t("account.settings.nav.wot"),
       badge: graphStats.loaded ? `${(graphStats.users / 1000).toFixed(graphStats.users >= 1000 ? 1 : 0)}${graphStats.users >= 1000 ? "k" : ""}` : "…",
     },
-    { id: "mutes", label: "Mute list", badge: String(mutes.length).padStart(2, "0") },
-    { id: "cache", label: "Cache", badge: humanSize(cacheBytes) },
-    { id: "appearance", label: "Appearance", badge: themePref.toUpperCase() },
-    { id: "privacy", label: "Network / Privacy", badge: "LOCAL" },
+    { id: "mutes", label: t("account.settings.nav.mutes"), badge: String(mutes.length).padStart(2, "0") },
+    { id: "cache", label: t("account.settings.nav.cache"), badge: humanSize(cacheBytes) },
+    { id: "appearance", label: t("account.settings.nav.appearance"), badge: t(`account.settings.theme.short.${themePref}`) },
+    { id: "privacy", label: t("account.settings.nav.privacy"), badge: t("account.settings.badge.local") },
   ];
+
+  const relayStatus = (probe: RelayProbeState) =>
+    probe.status === "online"
+      ? probe.ms
+        ? t("account.settings.relay.connectedMs", { ms: probe.ms })
+        : t("account.settings.relay.connected")
+      : probe.status === "offline"
+        ? t("account.settings.relay.offline")
+        : t("account.settings.relay.connecting");
 
   const themeOptions: { value: ThemePref; label: string; desc: string; icon: typeof Sun }[] = [
     {
       value: "system",
-      label: `System (Currently ${systemTheme})`,
-      desc: "Follows your OS appearance automatically.",
+      label: t("account.settings.theme.system", {
+        theme: t(systemTheme === "dark" ? "account.settings.theme.word.dark" : "account.settings.theme.word.light"),
+      }),
+      desc: t("account.settings.theme.systemDesc"),
       icon: Monitor,
     },
     {
       value: "dark",
-      label: "Dark — Terminal",
-      desc: "Near-black #07090b canvas with neon green accents.",
+      label: t("account.settings.theme.dark"),
+      desc: t("account.settings.theme.darkDesc"),
       icon: Moon,
     },
     {
       value: "light",
-      label: "Light — Paper Archive",
-      desc: "Warm #f6f7f4 paper canvas with deep green accents.",
+      label: t("account.settings.theme.light"),
+      desc: t("account.settings.theme.lightDesc"),
       icon: Sun,
     },
   ];
@@ -462,26 +500,26 @@ export default function Settings() {
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div className="space-y-1 min-w-0">
           <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">
-            // NODE CONFIGURATION &amp; IDENTITY
+            {t("account.settings.kicker")}
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-            Settings
+            {t("account.settings.title")}
           </h1>
         </div>
         <div className="font-mono text-[11px] sm:text-xs text-ink-faint">
-          STORAGE: LOCAL-ONLY · NIP-07:{" "}
+          {t("account.settings.storage")}{" "}
           <span className={nip07 ? "text-ok font-semibold" : "text-ink-dim"}>
-            {nip07 ? "ACTIVE" : "INACTIVE"}
+            {nip07 ? t("account.settings.active") : t("account.settings.inactive")}
           </span>
         </div>
       </div>
 
       {/* 2-Col layout: compact horizontal pills on mobile, sticky left nav on desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-5 items-start">
-        <aside className="min-w-0 lg:sticky lg:top-20" aria-label="Settings sections">
+        <aside className="min-w-0 lg:sticky lg:top-20" aria-label={t("account.settings.sectionsAria")}>
           <Panel className="p-2">
             <div className="hidden lg:block px-2.5 py-2 font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint border-b border-edge mb-1">
-              Sections
+              {t("account.settings.sections")}
             </div>
             <nav className="flex lg:flex-col gap-1 lg:gap-0.5 overflow-x-auto lg:overflow-visible pb-0.5 lg:pb-0">
               {sections.map((sec) => (
@@ -506,14 +544,14 @@ export default function Settings() {
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                     <Radio className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                    Relays
+                    {t("account.settings.relaysTitle")}
                   </h2>
                   <p className="font-mono text-xs text-ink-dim mt-0.5">
-                    Nostr relay pool for kind-2003 artifacts, comments, and kind-2005 scrape telemetry.
+                    {t("account.settings.relaysHelp")}
                   </p>
                 </div>
                 <Badge tone={connectedCount > 0 ? "verified" : "danger"}>
-                  {connectedCount}/{relays.length} Connected
+                  {t("account.settings.connected", { online: connectedCount, total: relays.length })}
                 </Badge>
               </div>
 
@@ -536,18 +574,16 @@ export default function Settings() {
                                   : "text-warn"
                             }
                           >
-                            {probe.status === "online"
-                              ? `connected${probe.ms ? ` · ${probe.ms}ms` : ""}`
-                              : probe.status}
+                            {relayStatus(probe)}
                           </span>
                         </span>
                         <button
                           type="button"
                           onClick={() => removeRelay(r)}
                           className="font-mono text-[10px] uppercase tracking-wider text-ink-faint hover:text-danger cursor-pointer"
-                          aria-label={`Remove ${r}`}
+                          aria-label={t("account.settings.relay.removeAria", { url: r })}
                         >
-                          Remove
+                          {t("account.action.remove")}
                         </button>
                       </div>
                     </li>
@@ -556,13 +592,13 @@ export default function Settings() {
               </ul>
 
               {/* Desktop table layout (>= sm) */}
-              <div tabIndex={0} role="region" aria-label="Configured relays" className="hidden sm:block table-wrapper rounded border border-edge">
+              <div tabIndex={0} role="region" aria-label={t("account.settings.relay.tableAria")} className="hidden sm:block table-wrapper rounded border border-edge">
                 <table className="w-full text-left border-collapse font-mono text-xs">
                   <thead>
                     <tr className="border-b border-edge bg-panel-subtle text-[10px] uppercase tracking-widest text-ink-faint">
-                      <th scope="col" className="py-2 px-3">Relay URL</th>
-                      <th scope="col" className="py-2 px-3">Status</th>
-                      <th scope="col" className="py-2 px-3 text-right">Action</th>
+                      <th scope="col" className="py-2 px-3">{t("account.settings.relay.col.url")}</th>
+                      <th scope="col" className="py-2 px-3">{t("account.settings.relay.col.status")}</th>
+                      <th scope="col" className="py-2 px-3 text-right">{t("account.settings.relay.col.action")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-edge/70">
@@ -583,9 +619,7 @@ export default function Settings() {
                                       : "text-warn"
                                 }
                               >
-                                {probe.status === "online"
-                                  ? `connected${probe.ms ? ` · ${probe.ms}ms` : ""}`
-                                  : probe.status}
+                                {relayStatus(probe)}
                               </span>
                             </span>
                           </td>
@@ -594,9 +628,9 @@ export default function Settings() {
                               type="button"
                               onClick={() => removeRelay(r)}
                               className="font-mono text-[10px] uppercase tracking-wider text-ink-faint hover:text-danger cursor-pointer"
-                              aria-label={`Remove ${r}`}
+                              aria-label={t("account.settings.relay.removeAria", { url: r })}
                             >
-                              Remove
+                              {t("account.action.remove")}
                             </button>
                           </td>
                         </tr>
@@ -610,23 +644,23 @@ export default function Settings() {
                 <MonoInput
                   value={newRelay}
                   onChange={(e) => setNewRelay(e.target.value)}
-                  placeholder="wss://relay.example.com"
+                  placeholder={t("account.settings.relay.placeholder")}
                   onKeyDown={(e) => e.key === "Enter" && addRelay()}
-                  aria-label="New relay WebSocket URL"
+                  aria-label={t("account.settings.relay.addAria")}
                   className="min-w-0 flex-1"
                 />
                 <div className="flex gap-2 shrink-0">
                   <Button onClick={addRelay} disabled={!/^wss?:\/\/\S+$/i.test(newRelay.trim())} className="flex-1 sm:flex-none">
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    Add Relay
+                    {t("account.settings.relay.add")}
                   </Button>
                   <Button variant="secondary" onClick={resetRelays}>
-                    Reset
+                    {t("account.action.reset")}
                   </Button>
                 </div>
               </div>
               <p className="font-mono text-[11px] text-ink-faint break-all">
-                Default: {DEFAULT_RELAYS.join(", ")}. Stored in this browser only.
+                {t("account.settings.relay.default", { list: DEFAULT_RELAYS.join(", ") })}
               </p>
             </Panel>
           </section>
@@ -638,27 +672,27 @@ export default function Settings() {
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                     <KeyRound className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                    Keys
+                    {t("account.settings.keysTitle")}
                   </h2>
                   <p className="font-mono text-xs text-ink-dim mt-0.5">
-                    Cryptographic identity for signing kind-2003 publishes, comments, and reports.
+                    {t("account.settings.keysHelp")}
                   </p>
                 </div>
                 <Badge tone={nip07 ? "verified" : "info"}>
-                  {nip07 ? "NIP-07 Detected" : "NIP-07 Not Detected"}
+                  {nip07 ? t("account.settings.nip07Detected") : t("account.settings.nip07Missing")}
                 </Badge>
               </div>
 
               {activeNpub && (
                 <div className="space-y-1">
                   <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                    Active Public Key (npub)
+                    {t("account.settings.npubLabel")}
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <MonoInput readOnly value={activeNpub} className="min-w-0 flex-1 text-xs" aria-label="Active npub" />
+                    <MonoInput readOnly value={activeNpub} className="min-w-0 flex-1 text-xs" aria-label={t("account.settings.npubAria")} />
                     <Button variant="secondary" onClick={() => copyText("npub", activeNpub)} className="shrink-0">
                       {copied === "npub" ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copied === "npub" ? "Copied" : "Copy"}
+                      {copied === "npub" ? t("account.action.copied") : t("account.action.copy")}
                     </Button>
                   </div>
                 </div>
@@ -667,14 +701,14 @@ export default function Settings() {
               <div className="rounded border border-warn/40 bg-warn-tint px-3.5 py-2.5 flex items-start gap-2.5 font-mono text-[11px] text-warn">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                 <span className="min-w-0 break-words">
-                  Local nsec keys never leave your client, but sit in localStorage. Prefer a NIP-07 browser signer and back up your key.
+                  {t("account.settings.keyWarn")}
                 </span>
               </div>
 
               {localKeyHex ? (
                 <div className="space-y-2.5">
                   <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                    Local Secret Key (64-hex)
+                    {t("account.settings.nsecLabel")}
                   </div>
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <MonoInput
@@ -682,45 +716,45 @@ export default function Settings() {
                       type={keyVisible ? "text" : "password"}
                       value={localKeyHex}
                       className="min-w-0 flex-1 text-xs"
-                      aria-label="Local nsec hex"
+                      aria-label={t("account.settings.nsecAria")}
                     />
                     <div className="flex gap-2 shrink-0">
                       <Button variant="secondary" size="sm" onClick={() => setKeyVisible((v) => !v)} className="flex-1 sm:flex-none">
                         {keyVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        {keyVisible ? "Hide" : "Show"}
+                        {keyVisible ? t("account.settings.hide") : t("account.settings.show")}
                       </Button>
                       <Button variant="secondary" size="sm" onClick={() => copyText("nsec", localKeyHex)} className="flex-1 sm:flex-none">
                         {copied === "nsec" ? <Check className="w-3.5 h-3.5 text-ok" /> : <Copy className="w-3.5 h-3.5" />}
-                        {copied === "nsec" ? "Copied" : "Copy"}
+                        {copied === "nsec" ? t("account.action.copied") : t("account.action.copy")}
                       </Button>
                     </div>
                   </div>
                   <div className="flex gap-2 flex-wrap">
                     <Button variant="danger" size="sm" onClick={doDelete}>
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      Delete Key
+                      {t("account.settings.deleteKey")}
                     </Button>
                     <Button variant="secondary" size="sm" onClick={doRotate}>
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                      Rotate / Generate New
+                      {t("account.settings.rotate")}
                     </Button>
                   </div>
                 </div>
               ) : (
                 <p className="font-mono text-xs text-ink-faint">
-                  No local key stored yet — one is generated automatically if you publish without NIP-07.
+                  {t("account.settings.noLocalKey")}
                 </p>
               )}
 
               <div className="space-y-1.5 border-t border-edge pt-3.5">
                 <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                  Import Private Key (64-char hex)
+                  {t("account.settings.importLabel")}
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <MonoInput
                     value={importText}
                     onChange={(e) => setImportText(e.target.value)}
-                    placeholder="64 hex chars…"
+                    placeholder={t("account.settings.importPlaceholder")}
                     className="min-w-0 flex-1 text-xs"
                   />
                   <Button
@@ -729,7 +763,7 @@ export default function Settings() {
                     disabled={importText.trim().length === 0}
                     className="shrink-0"
                   >
-                    Import Key
+                    {t("account.settings.import")}
                   </Button>
                 </div>
                 {keyMessage && <p className="font-mono text-xs text-primary break-words">{keyMessage}</p>}
@@ -744,49 +778,52 @@ export default function Settings() {
                 <div>
                   <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                     <Network className="w-4 h-4 text-primary" aria-hidden="true" />
-                    Social Graph &amp; Web-of-Trust
+                    {t("account.settings.wotTitle")}
                   </h2>
                   <p className="font-mono text-xs text-ink-dim mt-0.5">
-                    Powered by <code className="text-ink">nostr-social-graph</code> (kind 3 follows, kind 10000 mutes, kind 1984 reports, and Personalized PageRank).
+                    {t("account.settings.wotHelpBefore")} <code className="text-ink">nostr-social-graph</code>{" "}
+                    {t("account.settings.wotHelpAfter")}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {graphStats.liveSubscribed && (
-                    <Badge tone="verified">Live kind:3</Badge>
+                    <Badge tone="verified">{t("account.settings.liveKind3")}</Badge>
                   )}
                   <Badge tone={graphStats.loaded ? "verified" : "info"}>
-                    {graphStats.loaded ? graphStats.source : "loading…"}
+                    {graphStats.loaded
+                      ? t(`account.settings.source.${graphStats.source}`)
+                      : t("account.settings.loading")}
                   </Badge>
-                  <Badge tone="wot">{sg.trustedAuthorities.size} Trusted</Badge>
+                  <Badge tone="wot">{t("account.settings.trustedCount", { count: sg.trustedAuthorities.size })}</Badge>
                 </div>
               </div>
 
               {/* Graph Statistics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
                 <div className="rounded border border-edge bg-panel-subtle p-3">
-                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">Profiles</div>
+                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">{t("account.settings.stat.profiles")}</div>
                   <div className="font-display text-xl font-bold text-ink mt-0.5 tabular-nums">
                     {graphStats.loaded ? graphStats.users.toLocaleString() : "—"}
                   </div>
                 </div>
                 <div className="rounded border border-edge bg-panel-subtle p-3">
-                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">Follows</div>
+                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">{t("account.settings.stat.follows")}</div>
                   <div className="font-display text-xl font-bold text-primary mt-0.5 tabular-nums">
                     {graphStats.loaded ? graphStats.follows.toLocaleString() : "—"}
                   </div>
                 </div>
                 <div className="rounded border border-edge bg-panel-subtle p-3">
-                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">Mutes</div>
+                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">{t("account.settings.stat.mutes")}</div>
                   <div className="font-display text-xl font-bold text-warn mt-0.5 tabular-nums">
                     {graphStats.loaded ? graphStats.mutes.toLocaleString() : "—"}
                   </div>
                 </div>
                 <div className="rounded border border-edge bg-panel-subtle p-3">
-                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">Last Sync</div>
+                  <div className="text-[10px] uppercase tracking-widest text-ink-faint">{t("account.settings.stat.lastSync")}</div>
                   <div className="font-mono text-xs font-semibold text-ink mt-1.5">
                     {graphStats.lastSyncedAt
                       ? relativeTime(Math.floor(graphStats.lastSyncedAt / 1000))
-                      : "Bundled"}
+                      : t("account.settings.bundled")}
                   </div>
                 </div>
               </div>
@@ -796,7 +833,7 @@ export default function Settings() {
                 <div className="rounded border border-edge bg-panel-subtle p-3.5 space-y-2.5 font-mono text-xs">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                      Follow Distances
+                      {t("account.settings.distances")}
                     </span>
                     <a
                       href="https://graph.iris.to"
@@ -804,7 +841,7 @@ export default function Settings() {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
                     >
-                      Explore on graph.iris.to
+                      {t("account.settings.exploreIris")}
                       <ExternalLink className="w-3 h-3" aria-hidden="true" />
                     </a>
                   </div>
@@ -815,7 +852,7 @@ export default function Settings() {
                         <div key={row.distance} className="space-y-0.5">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="text-ink-dim">
-                              {distanceBucketLabel(row.distance, graphStats.root === graphStats.viewerPubkey)}
+                              {distanceBucketLabel(row.distance, graphStats.root === graphStats.viewerPubkey, t)}
                             </span>
                             <span className="text-ink font-semibold tabular-nums">
                               {row.count.toLocaleString()}
@@ -832,7 +869,7 @@ export default function Settings() {
                     })}
                     {graphStats.unreachable > 0 && (
                       <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-edge/60 text-ink-faint">
-                        <span>No follow path</span>
+                        <span>{t("account.settings.noPath")}</span>
                         <span className="tabular-nums">{graphStats.unreachable.toLocaleString()}</span>
                       </div>
                     )}
@@ -844,39 +881,39 @@ export default function Settings() {
               <div className="space-y-2 border-t border-edge pt-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                    Graph Perspective (Root Pubkey)
+                    {t("account.settings.perspective")}
                   </div>
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink-dim">
-                    <span>Active:</span>
+                    <span>{t("account.settings.activeRoot")}</span>
                     {graphStats.root ? <PublisherBadge
                       pubkey={graphStats.root}
                       relation={getSocialRelation(graphStats.root)}
                       compact
-                    /> : "Local follows and mutes only"}
+                    /> : t("account.settings.localOnly")}
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <MonoInput
                     value={customRootInput}
                     onChange={(e) => setCustomRootInput(e.target.value)}
-                    placeholder="npub1… or 64-hex (optional)"
+                    placeholder={t("account.settings.rootPlaceholder")}
                     onKeyDown={(e) => e.key === "Enter" && applyCustomRoot()}
-                    aria-label="Custom social graph root pubkey"
+                    aria-label={t("account.settings.rootAria")}
                     className="min-w-0 flex-1"
                   />
                   <div className="flex gap-2 shrink-0">
                     <Button size="sm" onClick={applyCustomRoot}>
-                      Set Root
+                      {t("account.settings.setRoot")}
                     </Button>
                     {graphSettings.customRoot && (
                       <Button variant="secondary" size="sm" onClick={clearCustomRoot}>
-                        Auto
+                        {t("account.settings.auto")}
                       </Button>
                     )}
                   </div>
                 </div>
                 <p className="font-mono text-[11px] text-ink-faint">
-                  By default, only your local follows and mutes apply. Connect an account to use its Nostr lists, or enter a public key to use that account’s network and trust its direct follows.
+                  {t("account.settings.perspectiveHelp")}
                 </p>
               </div>
 
@@ -884,9 +921,9 @@ export default function Settings() {
               <div className="space-y-2 border-t border-edge pt-4 font-mono text-xs">
                 <label className="flex items-start justify-between gap-4 rounded border border-edge bg-panel-subtle px-3.5 py-2.5 cursor-pointer">
                   <div className="min-w-0">
-                    <div className="text-ink font-semibold">Hide overmuted publishers</div>
+                    <div className="text-ink font-semibold">{t("account.settings.hideOvermuted")}</div>
                     <div className="text-[11px] text-ink-faint break-words">
-                      Filter unfollowed accounts with more mutes/reports than follows in your network (direct follows are never hidden).
+                      {t("account.settings.hideOvermutedHelp")}
                     </div>
                   </div>
                   <input
@@ -899,11 +936,9 @@ export default function Settings() {
 
                 <label className={`flex items-start justify-between gap-4 rounded border border-edge bg-panel-subtle px-3.5 py-2.5 ${onion ? "opacity-60" : "cursor-pointer"}`}>
                   <div className="min-w-0">
-                    <div className="text-ink font-semibold">Update social graph from public relays (NIP-77)</div>
+                    <div className="text-ink font-semibold">{t("account.settings.relaySync")}</div>
                     <div className="text-[11px] text-ink-faint break-words">
-                      {onion
-                        ? "Disabled on .onion to preserve Tor isolation (uses bundled offline snapshot + configured .onion relays)."
-                        : "Runs bounded Negentropy catch-up on kind 3 & kind 10000 lists without replacing your local graph."}
+                      {onion ? t("account.settings.relaySyncOnion") : t("account.settings.relaySyncHelp")}
                     </div>
                   </div>
                   <input
@@ -917,11 +952,9 @@ export default function Settings() {
 
                 <label className={`flex items-start justify-between gap-4 rounded border border-edge bg-panel-subtle px-3.5 py-2.5 ${onion ? "opacity-60" : "cursor-pointer"}`}>
                   <div className="min-w-0">
-                    <div className="text-ink font-semibold">Fetch latest signed Hashtree snapshot</div>
+                    <div className="text-ink font-semibold">{t("account.settings.snapshot")}</div>
                     <div className="text-[11px] text-ink-faint break-words">
-                      {onion
-                        ? "Disabled on .onion; uses the verified bundled snapshot offline."
-                        : "Upgrades cold starts using the signed public social-graph directory while preserving local crawls."}
+                      {onion ? t("account.settings.snapshotOnion") : t("account.settings.snapshotHelp")}
                     </div>
                   </div>
                   <input
@@ -943,7 +976,7 @@ export default function Settings() {
                   onClick={() => void onSyncGraph()}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${graphStats.syncing ? "animate-spin" : ""}`} aria-hidden="true" />
-                  {graphStats.syncing ? "Syncing…" : "Sync Now"}
+                  {graphStats.syncing ? t("account.settings.syncing") : t("account.settings.syncNow")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -951,7 +984,7 @@ export default function Settings() {
                   disabled={graphBusy}
                   onClick={() => void onRecalculateGraph()}
                 >
-                  Recalculate
+                  {t("account.settings.recalculate")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -960,7 +993,7 @@ export default function Settings() {
                   onClick={() => void onExportGraph()}
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  Export .bin
+                  {t("account.settings.exportBin")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -969,7 +1002,7 @@ export default function Settings() {
                   onClick={() => importGraphInputRef.current?.click()}
                 >
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                  Import .bin
+                  {t("account.settings.importBin")}
                 </Button>
                 <input
                   ref={importGraphInputRef}
@@ -985,7 +1018,7 @@ export default function Settings() {
                   onClick={() => void onResetGraph()}
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Reset Snapshot
+                  {t("account.settings.resetSnapshot")}
                 </Button>
               </div>
 
@@ -999,17 +1032,17 @@ export default function Settings() {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
                     <div className="font-mono text-xs font-semibold text-ink">
-                      Local Pinned Follows ({follows.length})
+                      {t("account.settings.pinned", { count: follows.length })}
                     </div>
                     <p className="font-mono text-[11px] text-ink-faint">
-                      Always treated as distance 1 (Following) and granted Trusted swarm-health authority alongside your Nostr kind:3 follows.
+                      {t("account.settings.pinnedHelp")}
                     </p>
                   </div>
                 </div>
 
                 {follows.length === 0 ? (
                   <p className="font-mono text-xs text-ink-faint">
-                    No local pinned pubkeys — add a trusted publisher or swarm scraper npub below.
+                    {t("account.settings.pinnedEmpty")}
                   </p>
                 ) : (
                   <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5 font-mono text-xs">
@@ -1026,7 +1059,7 @@ export default function Settings() {
                           onClick={() => removeFollow(f)}
                           className="text-[10px] uppercase tracking-wider text-ink-faint hover:text-danger shrink-0 cursor-pointer"
                         >
-                          Unfollow
+                          {t("account.action.unfollow")}
                         </button>
                       </li>
                     ))}
@@ -1037,11 +1070,11 @@ export default function Settings() {
                   <MonoInput
                     value={newFollow}
                     onChange={(e) => setNewFollow(e.target.value)}
-                    placeholder="npub1… or 64-hex pubkey"
+                    placeholder={t("account.settings.followPlaceholder")}
                     onKeyDown={(e) => e.key === "Enter" && addFollow()}
                   />
                   <Button onClick={addFollow} disabled={!newFollow.trim()}>
-                    Follow
+                    {t("account.action.follow")}
                   </Button>
                 </div>
                 {followError && <p className="font-mono text-xs text-danger">{followError}</p>}
@@ -1056,17 +1089,17 @@ export default function Settings() {
                 <div>
                   <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                     <VolumeX className="w-4 h-4 text-danger" aria-hidden="true" />
-                    Mute list
+                    {t("account.settings.mutesTitle")}
                   </h2>
                   <p className="font-mono text-xs text-ink-dim mt-0.5">
-                    Pubkeys hidden locally from Discover, Search, Swarm, and Comments (combined with your kind-10000 graph mutes).
+                    {t("account.settings.mutesHelp")}
                   </p>
                 </div>
-                <Badge tone="info">{mutes.length} Muted</Badge>
+                <Badge tone="info">{t("account.settings.mutedCount", { count: mutes.length })}</Badge>
               </div>
 
               {mutes.length === 0 ? (
-                <p className="font-mono text-xs text-ink-faint">No muted pubkeys.</p>
+                <p className="font-mono text-xs text-ink-faint">{t("account.settings.mutesEmpty")}</p>
               ) : (
                 <ul className="divide-y divide-edge/70 rounded border border-edge bg-panel-subtle px-3.5 font-mono text-xs">
                   {mutes.map((m) => (
@@ -1082,7 +1115,7 @@ export default function Settings() {
                         onClick={() => removeMute(m)}
                         className="text-[10px] uppercase tracking-wider text-ink-faint hover:text-primary shrink-0 cursor-pointer"
                       >
-                        Unmute
+                        {t("account.action.unmute")}
                       </button>
                     </li>
                   ))}
@@ -1093,12 +1126,12 @@ export default function Settings() {
                 <MonoInput
                   value={newMute}
                   onChange={(e) => setNewMute(e.target.value)}
-                  placeholder="npub1… or 64-hex pubkey"
+                  placeholder={t("account.settings.mutePlaceholder")}
                   onKeyDown={(e) => e.key === "Enter" && addMute()}
                   className="min-w-0 flex-1"
                 />
                 <Button variant="secondary" onClick={addMute} disabled={!newMute.trim()} className="shrink-0">
-                  Mute
+                  {t("account.action.mute")}
                 </Button>
               </div>
               {muteError && <p className="font-mono text-xs text-danger">{muteError}</p>}
@@ -1111,17 +1144,17 @@ export default function Settings() {
               <div>
                 <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                   <HardDrive className="w-4 h-4 text-primary" aria-hidden="true" />
-                  Cache
+                  {t("account.settings.cacheTitle")}
                 </h2>
                 <p className="font-mono text-xs text-ink-dim mt-0.5">
-                  Local offline-first event cache in localStorage (TTL 30m, stale-while-revalidate, signatures re-verified on read).
+                  {t("account.settings.cacheHelp")}
                 </p>
               </div>
               <div className="flex items-center justify-between gap-4 flex-wrap">
                 <div className="flex items-center gap-6">
                   <div>
                     <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                      Size Used
+                      {t("account.settings.sizeUsed")}
                     </div>
                     <div className="font-display text-2xl font-bold text-primary mt-0.5">
                       {humanSize(cacheBytes)}
@@ -1129,7 +1162,7 @@ export default function Settings() {
                   </div>
                   <div>
                     <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-                      Cached Buckets
+                      {t("account.settings.buckets")}
                     </div>
                     <div className="font-display text-2xl font-bold text-ink mt-0.5">
                       {cacheCount}
@@ -1138,7 +1171,7 @@ export default function Settings() {
                 </div>
                 <div className="flex gap-2">
                   <Button variant="secondary" size="sm" onClick={refreshCacheStats}>
-                    Refresh
+                    {t("account.settings.refresh")}
                   </Button>
                   <Button
                     variant="danger"
@@ -1148,26 +1181,103 @@ export default function Settings() {
                       refreshCacheStats();
                     }}
                   >
-                    Clear Cache
+                    {t("account.settings.clearCache")}
                   </Button>
                 </div>
               </div>
             </Panel>
           </section>
 
-          {/* Appearance (3-state: System / Dark / Light) */}
+          {/* Appearance: language, then color scheme */}
           <section id="appearance" className="scroll-mt-20 min-w-0">
             <Panel className="p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                   <Sun className="w-4 h-4 text-primary" aria-hidden="true" />
-                  Appearance
+                  {t("account.settings.appearanceTitle")}
                 </h2>
-                <p className="font-mono text-xs text-ink-dim mt-0.5">
-                  Choose a persistent color scheme or follow your operating system preference.
+              </div>
+              <div className="space-y-2">
+                <h3 className="font-mono text-xs font-semibold text-ink flex items-center gap-2">
+                  <Languages className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  {t("account.settings.languageTitle")}
+                </h3>
+                <p className="font-mono text-[11px] text-ink-faint">
+                  {t("account.settings.languageHelp")}
+                </p>
+                <div
+                  className="grid grid-cols-2 lg:grid-cols-5 gap-2"
+                  role="radiogroup"
+                  aria-label={t("account.settings.language.aria")}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={localePref === "auto"}
+                    data-testid="settings-locale-auto"
+                    onClick={() => setLocalePreference("auto")}
+                    className={`text-left rounded border p-3 space-y-1 transition-colors cursor-pointer ${
+                      localePref === "auto"
+                        ? "border-primary bg-primary-tint"
+                        : "border-edge bg-panel-subtle hover:border-edge-strong"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Languages
+                        className={`w-4 h-4 ${localePref === "auto" ? "text-primary" : "text-ink-dim"}`}
+                        aria-hidden="true"
+                      />
+                      {localePref === "auto" && (
+                        <Badge tone="verified">{t("account.settings.theme.active")}</Badge>
+                      )}
+                    </div>
+                    <div className="font-mono text-xs font-semibold text-ink">
+                      {t("account.settings.language.auto", {
+                        language: LOCALE_META[detectedLocale()].endonym,
+                      })}
+                    </div>
+                    <div className="font-mono text-[11px] text-ink-faint">
+                      {t("account.settings.language.autoDesc")}
+                    </div>
+                  </button>
+                  {LOCALE_IDS.map((id) => {
+                    const active = localePref === id;
+                    const meta = LOCALE_META[id];
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        data-testid={`settings-locale-${id}`}
+                        onClick={() => setLocalePreference(id)}
+                        className={`text-left rounded border p-3 space-y-1 transition-colors cursor-pointer ${
+                          active
+                            ? "border-primary bg-primary-tint"
+                            : "border-edge bg-panel-subtle hover:border-edge-strong"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-mono text-[11px] ${active ? "text-primary" : "text-ink-dim"}`}
+                          >
+                            {meta.short}
+                          </span>
+                          {active && <Badge tone="verified">{t("account.settings.theme.active")}</Badge>}
+                        </div>
+                        <div className="font-mono text-xs font-semibold text-ink">{meta.endonym}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="space-y-2 border-t border-edge pt-4">
+                <h3 className="font-mono text-xs font-semibold text-ink">{t("account.settings.theme.aria")}</h3>
+                <p className="font-mono text-[11px] text-ink-faint">
+                  {t("account.settings.appearanceHelp")}
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3" role="radiogroup" aria-label="Color scheme">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3" role="radiogroup" aria-label={t("account.settings.theme.aria")}>
                 {themeOptions.map((opt) => {
                   const Icon = opt.icon;
                   const active = themePref === opt.value;
@@ -1189,7 +1299,7 @@ export default function Settings() {
                           className={`w-4 h-4 ${active ? "text-primary" : "text-ink-dim"}`}
                           aria-hidden="true"
                         />
-                        {active && <Badge tone="verified">Active</Badge>}
+                        {active && <Badge tone="verified">{t("account.settings.theme.active")}</Badge>}
                       </div>
                       <div className="font-mono text-xs font-semibold text-ink">{opt.label}</div>
                       <div className="font-mono text-[11px] text-ink-faint">{opt.desc}</div>
@@ -1206,30 +1316,31 @@ export default function Settings() {
               <div>
                 <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
                   <Shield className="w-4 h-4 text-ok shrink-0" aria-hidden="true" />
-                  Network / Privacy
+                  {t("account.settings.privacyTitle")}
                 </h2>
                 <p className="font-mono text-xs text-ink-dim mt-0.5">
-                  Self-hosted assets, zero external CDNs, zero telemetry.
+                  {t("account.settings.privacyHelp")}
                 </p>
               </div>
               <div className="space-y-2 font-mono text-xs">
                 <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2.5 rounded border border-edge bg-panel-subtle px-3.5 py-2.5">
                   <div className="min-w-0">
-                    <div className="text-ink font-semibold">Zero Telemetry &amp; Self-Hosted Fonts</div>
+                    <div className="text-ink font-semibold">{t("account.settings.telemetryTitle")}</div>
                     <div className="text-[11px] text-ink-faint break-words">
-                      The web client talks only to your configured Nostr relays — no analytics, no Google Fonts CDN.
+                      {t("account.settings.telemetryHelp")}
                     </div>
                   </div>
-                  <Badge tone="verified" className="shrink-0">ENFORCED</Badge>
+                  <Badge tone="verified" className="shrink-0">{t("account.settings.enforced")}</Badge>
                 </div>
                 <div className="flex flex-wrap sm:flex-nowrap items-start sm:items-center justify-between gap-2.5 rounded border border-edge bg-panel-subtle px-3.5 py-2.5">
                   <div className="min-w-0">
-                    <div className="text-ink font-semibold">Tor / .onion Relay Support</div>
+                    <div className="text-ink font-semibold">{t("account.settings.torTitle")}</div>
                     <div className="text-[11px] text-ink-faint break-words">
-                      Add <code className="text-ink">ws://….onion</code> relays in Tor Browser or via a local SOCKS5 proxy. Clearnet social-graph sync stays disabled on .onion.
+                      {t("account.settings.torBefore")} <code className="text-ink">ws://….onion</code>{" "}
+                      {t("account.settings.torAfter")}
                     </div>
                   </div>
-                  <Badge tone="info" className="shrink-0">SOCKS5</Badge>
+                  <Badge tone="info" className="shrink-0">{t("account.settings.socks")}</Badge>
                 </div>
               </div>
             </Panel>

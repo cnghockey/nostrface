@@ -23,6 +23,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import * as THREE from "three";
+import { galaxyNavigation } from "../lib/galaxyNavigation";
+import { galaxyScenery } from "../lib/galaxyScenery";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -49,7 +51,7 @@ import {
 import { HEALTH_THRESHOLDS, type ParsedModelEvent } from "@nostrface/core";
 import { useModelFeed, useSwarmHealth } from "../lib/feed";
 import { resolveHealth, type ModelHealth } from "../lib/health";
-import { isLineageRelated } from "../lib/lineage";
+import { isLineageRelated, normalizeModelRef } from "../lib/lineage";
 import { shouldHideAuthor, useSocialGraph } from "../lib/socialGraph";
 import { downloadCommandFor, humanSize, runCommandFor } from "../lib/format";
 import {
@@ -74,7 +76,7 @@ import {
   type SceneAudioHandle,
 } from "../lib/sceneAudio";
 import { SoundHudToggle } from "../components/SoundHudToggle";
-import { LocaleToggle } from "../components/LocaleToggle";
+import { t, tCount, useLocale, usePageTitle } from "../lib/i18n";
 import { Badge, Chip, LoadingLine } from "../components/ui";
 import { TypeBadge } from "../components/HealthBadge";
 /* §3.4 weather/season engine + FX renderer (galaxy sky/fog/aurora/流萤) */
@@ -131,13 +133,6 @@ interface SwarmNode {
 }
 
 /** Scene palette comes from the resolved §3.6 galaxy skin (see skinPalette). */
-
-const BUCKET_LABEL: Record<Exclude<HealthFilter, "all">, string> = {
-  immortal: "Immortal",
-  vulnerable: "Vulnerable",
-  endangered: "Endangered",
-  webseed: "WebSeed",
-};
 
 const MAX_INTERACTIVE_NODES = 140;
 const TOP_3D_LABELS = 14;
@@ -584,6 +579,8 @@ interface FocusFly {
 }
 
 export default function Swarm3D() {
+  useLocale();
+  usePageTitle(t("scene.pageTitle.galaxy"));
   const { models, status } = useModelFeed();
   const { index } = useSwarmHealth();
   const sg = useSocialGraph();
@@ -613,9 +610,12 @@ export default function Swarm3D() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  // Data refreshes replace the renderer, but the view belongs to this route.
+  const orbitView = useRef<{ position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const flyTargetRef = useRef<THREE.Vector3 | null>(null);
   const flyCamPosRef = useRef<THREE.Vector3 | null>(null);
   const nodePositionsRef = useRef<Map<string, THREE.Vector3>>(new Map());
+  const orbitSeconds = useRef(0);
   const autoOrbitRef = useRef(autoOrbit);
   autoOrbitRef.current = autoOrbit;
   const selectedHashRef = useRef(selectedHash);
@@ -700,12 +700,8 @@ export default function Swarm3D() {
  // §3.12 skin hot-swap applier — skin changes recolor the live
  // scene (materials/uniforms/instance colors) in place; the WebGL effect
  // must NOT rebuild (no renderer.dispose / forceContextLoss on skin change)
-  const galaxySkinApplyRef =
-    useRef<
-      ((palette: GalaxySkinDef["palette"], sizeDriver: "totalSize" | "params") => void) | null
-    >(null);
+  const galaxySkinApplyRef = useRef<((skin: GalaxySkinDef) => void) | null>(null);
 
- // Avatar steering: held WASD/QE keys, applied per-frame in animate
   const steerKeysRef = useRef<Set<string>>(new Set());
 
   const applyReplayFrame = useCallback(
@@ -962,12 +958,13 @@ export default function Swarm3D() {
   useEffect(() => {
     const h = historyRef.current;
     if (!h || allRows.length === 0) return;
-    const rows = allRows.map((r) => ({
+    const rows = allRows.filter(r => r.health.source !== "none").map((r) => ({
       infoHash: r.m.infoHashHex.toLowerCase(),
       seeders: r.health.seeders,
       leechers: r.health.leechers,
       size: r.m.totalSize,
     }));
+    if (!rows.length) return;
     h.recorder
       .onDataUpdate(rows)
       .then((snap) => {
@@ -1062,7 +1059,8 @@ export default function Swarm3D() {
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+          (ev.target as HTMLElement | null)?.isContentEditable || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === " " || ev.code === "Space") {
         ev.preventDefault();
         setAutoOrbit((v) => !v);
@@ -1092,8 +1090,12 @@ export default function Swarm3D() {
     ]);
     const onDown = (ev: KeyboardEvent) => {
       const tag = (ev.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      steerKeysRef.current.add(ev.key.toLowerCase());
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+          (ev.target as HTMLElement | null)?.isContentEditable || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const key = ev.key.toLowerCase();
+      if (!STEER_KEYS.has(key)) return;
+      ev.preventDefault();
+      steerKeysRef.current.add(key);
     };
     const onUp = (ev: KeyboardEvent) => {
       steerKeysRef.current.delete(ev.key.toLowerCase());
@@ -1124,7 +1126,8 @@ export default function Swarm3D() {
     scene.fog = new THREE.FogExp2(skinPalette.fog.color, skinPalette.fog.density);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 360);
-    camera.position.copy(DEFAULT_CAM_POS);
+    const view = orbitView.current;
+    camera.position.copy(view?.position ?? DEFAULT_CAM_POS);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -1157,17 +1160,30 @@ export default function Swarm3D() {
     controls.dampingFactor = 0.055;
     controls.minDistance = 5;
     controls.maxDistance = 125;
+    if (view) {
+      controls.target.copy(view.target);
+      controls.update();
+    }
     controls.autoRotate = autoOrbitRef.current;
     controls.autoRotateSpeed = 0.4;
     controlsRef.current = controls;
 
        // Cancel camera fly-to if user manually grabs the scene
     const onControlStart = () => {
+      if (autoOrbitRef.current) {
+        autoOrbitRef.current = false;
+        setAutoOrbit(false);
+      }
+      controls.autoRotate = false;
+      setTourActive(false);
+      hoveredHashRef.current = null;
+      setHovered(null);
       flyCamPosRef.current = null;
       flyTargetRef.current = null;
       focusFlyRef.current = null;
     };
     controls.addEventListener("start", onControlStart);
+    const navigation = galaxyNavigation(renderer.domElement, camera, controls.target, onControlStart);
 
     // Lights (colors/intensities from the resolved §3.6 galaxy skin palette)
     // (ambientLight is kept for the §3.12 skin hot-swap applier below)
@@ -1303,6 +1319,8 @@ export default function Swarm3D() {
 
        // Interactive archive nodes + satellites + 3D floating labels
     const sphereGeo = new THREE.SphereGeometry(1, 22, 22);
+    const scenery = galaxyScenery(scene, glowTexture, sphereGeo);
+    disposables.push(scenery);
     const satGeo = new THREE.SphereGeometry(0.11, 8, 8);
     const satMat = new THREE.MeshBasicMaterial({ color: 0xbbf7d0 });
     disposables.push(sphereGeo, satGeo, satMat);
@@ -1316,6 +1334,8 @@ export default function Swarm3D() {
       label?: THREE.Sprite;
       tierSpec: GlowTierSpec;
       breathPhase: number;
+      seedCount: number;
+      quantCount: number;
       satellites: { mesh: THREE.Mesh; radius: number; speed: number; phase: number }[];
       filamentIdx: number;
     }
@@ -1343,6 +1363,13 @@ export default function Swarm3D() {
     const filamentColors = new Float32Array(sceneNodes.length * 6);
     let filamentCount = 0;
 
+    const quants = new Map<string, Set<string>>();
+    for (const { m } of sceneAllRows) {
+      const base = normalizeModelRef(m.baseModel);
+      if (!base || !m.quantization) continue;
+      if (!quants.has(base)) quants.set(base, new Set());
+      quants.get(base)!.add(m.quantization.toLowerCase());
+    }
     sceneNodes.forEach((node, idx) => {
       const hex = skinPalette.nodes[node.bucket];
            // §3.1 brightness tier from swarm health — breathing base/amplitude/speed
@@ -1389,10 +1416,13 @@ export default function Swarm3D() {
         labelMeta.push({ sprite: built.sprite, node, badge, texture: built.texture });
       }
 
-      // Orbiting seeder satellites around Immortal swarms
+      // Allocate once for the larger of the two satellite populations.
       const satellites: MeshEntry["satellites"] = [];
-      if (node.bucket === "immortal") {
-        const satCount = Math.min(5, Math.max(2, Math.floor(Math.log2(node.health.seeders))));
+      const seedCount = node.bucket === "immortal"
+        ? Math.min(5, Math.max(2, Math.floor(Math.log2(node.health.seeders)))) : 0;
+      const quantCount = Math.min(5, quants.get(normalizeModelRef(node.m.modelId))?.size ?? 0);
+      const satCount = Math.max(seedCount, quantCount);
+      if (satCount) {
         for (let s = 0; s < satCount; s++) {
           const sm = new THREE.Mesh(satGeo, satMat);
           group.add(sm);
@@ -1450,7 +1480,7 @@ export default function Swarm3D() {
         label,
         tierSpec,
         breathPhase: seededUnit(node.m.infoHashHex, 7) * Math.PI * 2,
-        satellites,
+        satellites, seedCount, quantCount,
         filamentIdx,
       });
     });
@@ -1605,18 +1635,23 @@ export default function Swarm3D() {
       createLabel: createLabelSprite,
       hexCss,
     });
-    galaxySkinApplyRef.current = applyGalaxySkin;
-    //  §3.12: every scene build applies the active skin palette AND
-    // nodeSizeDriver immediately — the hot-swap effect's deps
-    // ([skinPalette, skinDef.nodeSizeDriver]) do NOT change when the scene
-    // is rebuilt (first feed data arrival, filter/search change, feed
-    // refresh re-run this effect via `nodes`/`allRows`), so without this
-    // call a rebuild under the params-driven default dark skin (Nebula)
-    // would leave nodes on the totalSize baseline. Applying the creation
-    // palette here is label-safe: palette === initialPalette → no texture
-    // regeneration (/ stay intact), and the scene effect itself
-    // is not re-run (no renderer.dispose/forceContextLoss,  holds).
-    applyGalaxySkin(skinPalette, skinDef.nodeSizeDriver);
+    galaxySkinApplyRef.current = (skin) => {
+      applyGalaxySkin(skin.palette, skin.nodeSizeDriver);
+      const geometry = scenery.apply(skin);
+      for (const entry of entries) {
+        entry.mesh.geometry = geometry;
+        const count = skin.satelliteAttachment === "quant-satellites" ? entry.quantCount : entry.seedCount;
+        entry.satellites.forEach((sat, i) => {
+          sat.mesh.visible = i < count;
+          if (i < count) sat.phase = i / count * Math.PI * 2;
+        });
+      }
+      polarGrid.visible = skin.id === "orbital-dark";
+      for (const { mat } of ringMats) mat.visible = skin.nodeShape === "glow-sphere";
+      satMat.color.setHex(skin.palette.core.inner);
+      gimbal1.visible = gimbal2.visible = skin.nodeShape === "glow-sphere";
+    };
+    galaxySkinApplyRef.current(skinDef);
 
     // Dynamic Org-Family Constellation Lines (illuminates sibling models from the same org)
     const MAX_CONSTELLATION_SEGS = 48;
@@ -1667,6 +1702,7 @@ export default function Swarm3D() {
     };
 
     const onPointerMove = (ev: PointerEvent) => {
+      if (ev.buttons) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(pickableMeshes, false);
@@ -1687,6 +1723,7 @@ export default function Swarm3D() {
     };
 
     const onPointerUp = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
       const dx = ev.clientX - downPos.x;
       const dy = ev.clientY - downPos.y;
       if (dx * dx + dy * dy > 36) return;
@@ -1728,6 +1765,9 @@ export default function Swarm3D() {
       const t = clock.getElapsedTime();
       const dtSec = Math.min(0.1, Math.max(0, t - lastFrameT));
       lastFrameT = t;
+      navigation.steer(steerKeysRef.current, dtSec);
+      if (autoOrbitRef.current) orbitSeconds.current += dtSec;
+      scenery.update(orbitSeconds.current);
 
            // Central dual-gimbal relay core animation
       coreMesh.rotation.y = t * 0.24;
@@ -1751,7 +1791,7 @@ export default function Swarm3D() {
       const mineSet = mineHashesRef.current;
 
       for (const e of entries) {
-        const a = e.node.angle + (autoOrbitRef.current ? t * e.node.orbitSpeed : 0);
+        const a = e.node.angle + orbitSeconds.current * e.node.orbitSpeed;
         const x = Math.cos(a) * e.node.orbitRadius;
         const y = e.node.yOffset + Math.sin(t * 0.75 + e.node.angle) * 0.2;
         const z = Math.sin(a) * e.node.orbitRadius;
@@ -1781,6 +1821,7 @@ export default function Swarm3D() {
         }
 
         for (const sat of e.satellites) {
+          if (!sat.mesh.visible) continue;
           const sa = t * sat.speed + sat.phase;
           sat.mesh.position.set(
             Math.cos(sa) * sat.radius,
@@ -1889,6 +1930,7 @@ export default function Swarm3D() {
 
       controls.autoRotate = autoOrbitRef.current && !flyCamPosRef.current;
       controls.update();
+      navigation.look(dtSec);
 
       // §3.7 sound field: focus node (hover → selection → nearest active)
       // drives ambient drone loudness via camera distance × health, and the
@@ -1945,7 +1987,9 @@ export default function Swarm3D() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      orbitView.current = { position: camera.position.clone(), target: controls.target.clone() };
       ro.disconnect();
+      navigation.dispose();
       controls.removeEventListener("start", onControlStart);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
@@ -1977,14 +2021,9 @@ export default function Swarm3D() {
        // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglOk, sceneNodes, sceneAllRows, flyToNode]);
 
-  // §3.12 fix /: skin hot-swap effect — recolor the live scene in
-  // place (materials/uniforms/label textures) AND rescale nodes per the
-  // skin's nodeSizeDriver when the resolved skin changes. The scene build
-  // effect never re-runs and the renderer is never disposed for a skin
-  // change (: nodeSizeDriver is not a dependency of `nodes` either).
   useEffect(() => {
-    galaxySkinApplyRef.current?.(skinPalette, skinDef.nodeSizeDriver);
-  }, [skinPalette, skinDef.nodeSizeDriver]);
+    galaxySkinApplyRef.current?.(skinDef);
+  }, [skinDef]);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -2003,15 +2042,14 @@ export default function Swarm3D() {
       <main className="mx-auto max-w-[760px] px-4 py-16 space-y-4">
         <div className="rounded border border-edge bg-panel p-6 space-y-3 font-mono text-xs">
           <div className="text-primary font-semibold uppercase tracking-widest">
-            WEBGL UNAVAILABLE
+            {t("scene.webgl.title")}
           </div>
           <p className="text-ink-dim leading-relaxed">
-            Your browser has WebGL disabled (standard in Tor Browser Safest mode). Use the full
-            text/CSS Swarm dashboard instead — zero WebGL required.
+            {t("scene.webgl.galaxy")}
           </p>
           <Link to="/swarm" className="inline-flex items-center gap-1.5 text-primary hover:underline">
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Back to Swarm Dashboard
+            {t("scene.webgl.back")}
           </Link>
         </div>
       </main>
@@ -2029,22 +2067,11 @@ export default function Swarm3D() {
       {/* §3.7 sound opt-in toggle: default muted, gesture-enabled, persisted
           under openweights:audio and restored across scenes/reloads */}
       <SoundHudToggle
+        className="absolute right-3 bottom-28 sm:bottom-3 z-30"
         onToggle={(enabled) => {
           if (enabled) sceneAudioRef.current?.playInteraction("tap");
         }}
       />
-
-      {/* i18n locale switcher: English default, Chinese optional, persisted under openweights:locale */}
-      <LocaleToggle className="absolute top-3 right-3 z-30" />
-
-      {/* §3.6 skin switcher: 8-skin catalogue, galaxy palettes hot-swap the scene */}
-      {!zenMode && (
-        <SkinHudSelect
-          scene="galaxy"
-          daylight={false}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30"
-        />
-      )}
 
       {/* §3.3/§3.10 identity HUD: mine/total, contribution list, territory */}
       {!zenMode && (
@@ -2093,7 +2120,7 @@ export default function Swarm3D() {
       )}
 
       {/* §3.13 co-explore HUD (zero relay traffic until the user opts in) */}
-      {!zenMode && coop && <CoopHud client={coop} onRally={rallyTo} focusedHash={selectedHash} />}
+      {!zenMode && !catalogOpen && coop && <CoopHud className="absolute bottom-40 sm:bottom-16 right-3 z-30" client={coop} onRally={rallyTo} focusedHash={selectedHash} />}
 
       {/* §3.11 timeline HUD: mounted once ≥2 snapshots exist in IndexedDB */}
       {!zenMode && snapshots.length >= 2 && (
@@ -2106,10 +2133,10 @@ export default function Swarm3D() {
           type="button"
           onClick={() => setZenMode(false)}
           className="absolute top-4 right-4 z-30 inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel/75 backdrop-blur-md px-3 py-1.5 font-mono text-xs text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
-          title="Exit Zen Mode (H)"
+          title={t("scene.exitZen")}
         >
           <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-          Show HUD (H)
+          {t("scene.showHud")}
         </button>
       )}
 
@@ -2124,11 +2151,11 @@ export default function Swarm3D() {
                 className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel/80 backdrop-blur-md px-2.5 py-1.5 font-mono text-xs text-ink-dim hover:border-primary hover:text-primary transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                Swarm
+                {t("scene.backSwarm")}
               </Link>
               <div className="inline-flex items-center gap-2.5 rounded border border-edge bg-panel/80 backdrop-blur-md px-3 py-1.5 font-mono text-[11px] tabular-nums">
                 <span className="font-display font-bold text-xs text-primary tracking-wide">
-                  3D GALAXY
+                  {t("scene.galaxyBrand")}
                 </span>
                 <span className="text-edge-strong">|</span>
                 <span className="text-ink font-semibold">{allRows.length.toLocaleString()}</span>
@@ -2150,7 +2177,7 @@ export default function Swarm3D() {
                 }`}
               >
                 <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-                Filter{activeFiltersCount > 0 ? ` (${activeFiltersCount})` : ""}
+                {t("scene.filter")}{activeFiltersCount > 0 ? ` (${activeFiltersCount})` : ""}
               </button>
 
               <button
@@ -2161,10 +2188,10 @@ export default function Swarm3D() {
                     ? "border-primary bg-primary text-on-primary font-semibold ow-glow"
                     : "border-edge bg-panel/80 text-ink-dim hover:border-primary hover:text-primary"
                 }`}
-                title="Cinematic auto-tour of top swarms (T)"
+                title={t("scene.tourCinematic")}
               >
                 <Compass className={`w-3 h-3 ${tourActive ? "animate-spin" : ""}`} aria-hidden="true" />
-                {tourActive ? "Touring" : "Tour"}
+                {tourActive ? t("scene.touring") : t("scene.tour.start")}
               </button>
 
               <button
@@ -2175,20 +2202,20 @@ export default function Swarm3D() {
                     ? "border-primary/50 bg-primary/10 text-primary"
                     : "border-edge bg-panel/80 text-ink-dim hover:text-ink"
                 }`}
-                title="Toggle orbital motion (Space)"
+                title={t("scene.orbitTitle")}
               >
                 {autoOrbit ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                <span className="hidden sm:inline">Orbit</span>
+                <span className="hidden sm:inline">{t("scene.orbit")}</span>
               </button>
 
               <button
                 type="button"
                 onClick={resetCamera}
                 className="inline-flex items-center gap-1 rounded border border-edge bg-panel/80 backdrop-blur-md px-2.5 py-1.5 text-ink-dim hover:border-edge-strong hover:text-ink transition-colors cursor-pointer"
-                title="Reset camera (R)"
+                title={t("scene.resetTitle")}
               >
                 <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                <span className="hidden md:inline">Reset</span>
+                <span className="hidden md:inline">{t("scene.reset")}</span>
               </button>
 
               <button
@@ -2201,15 +2228,17 @@ export default function Swarm3D() {
                 }`}
               >
                 <List className="w-3 h-3" aria-hidden="true" />
-                Nodes ({filteredRows.length})
+                {t("scene.nodes", { count: filteredRows.length })}
               </button>
+
+              <SkinHudSelect scene="galaxy" daylight={false} tone="panel" className="" />
 
               <button
                 type="button"
                 onClick={() => setZenMode(true)}
                 className="inline-flex items-center gap-1 rounded border border-edge bg-panel/80 backdrop-blur-md px-2 py-1.5 text-ink-dim hover:border-edge-strong hover:text-ink transition-colors cursor-pointer"
-                title="Hide HUD for clean screenshots/recording (H)"
-                aria-label="Hide HUD (Zen Mode)"
+                title={t("scene.hideHudTitle")}
+                aria-label={t("scene.hideHudAria")}
               >
                 <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -2226,9 +2255,9 @@ export default function Swarm3D() {
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search model, org (e.g. Qwen, deepseek-ai), quant, or hash…"
+                    placeholder={t("scene.searchPlaceholder")}
                     className="w-full bg-transparent font-mono text-xs text-ink placeholder:text-ink-faint focus:outline-none"
-                    aria-label="Filter 3D swarm nodes"
+                    aria-label={t("scene.searchAria")}
                   />
                 </label>
                 {activeFiltersCount > 0 && (
@@ -2241,7 +2270,7 @@ export default function Swarm3D() {
                     }}
                     className="rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:text-primary hover:border-primary cursor-pointer"
                   >
-                    Clear
+                    {t("scene.clear")}
                   </button>
                 )}
               </div>
@@ -2249,11 +2278,11 @@ export default function Swarm3D() {
               <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
                 {(
                   [
-                    { id: "all", label: `All ${allRows.length}`, cls: "text-ink" },
-                    { id: "immortal", label: `Immortal ${counts.immortal}`, cls: "text-ok" },
-                    { id: "vulnerable", label: `Vulnerable ${counts.vulnerable}`, cls: "text-warn" },
-                    { id: "endangered", label: `Endangered ${counts.endangered}`, cls: "text-danger" },
-                    { id: "webseed", label: `WebSeed ${counts.webseed}`, cls: "text-info" },
+                    { id: "all", label: t("scene.allCount", { count: allRows.length }), cls: "text-ink" },
+                    { id: "immortal", label: `${t("scene.bucket.immortal")} ${counts.immortal}`, cls: "text-ok" },
+                    { id: "vulnerable", label: `${t("scene.bucket.vulnerable")} ${counts.vulnerable}`, cls: "text-warn" },
+                    { id: "endangered", label: `${t("scene.bucket.endangered")} ${counts.endangered}`, cls: "text-danger" },
+                    { id: "webseed", label: `${t("scene.bucket.webseed")} ${counts.webseed}`, cls: "text-info" },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -2281,7 +2310,7 @@ export default function Swarm3D() {
                         : "border-edge bg-panel-subtle text-ink-dim hover:text-ink"
                     }`}
                   >
-                    {fmt === "all" ? "Any format" : fmt}
+                    {fmt === "all" ? t("scene.anyFormat") : fmt}
                   </button>
                 ))}
               </div>
@@ -2294,7 +2323,7 @@ export default function Swarm3D() {
       {status === "connecting" && allRows.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
           <div className="rounded border border-edge bg-panel/90 px-4 py-3 backdrop-blur-md">
-            <LoadingLine text="Mapping live NostrFace swarm topology…" />
+            <LoadingLine text={t("scene.loading")} />
           </div>
         </div>
       )}
@@ -2314,7 +2343,7 @@ export default function Swarm3D() {
               style={{ backgroundColor: bucketHex[hovered.node.bucket] }}
             />
             <span className="uppercase tracking-wider text-ink-faint">
-              {BUCKET_LABEL[hovered.node.bucket]}
+              {t(`scene.bucket.${hovered.node.bucket}`)}
             </span>
             <span className="text-ink-faint">·</span>
             <span className="text-ok font-semibold">{hovered.node.health.seeders} S</span>
@@ -2332,7 +2361,7 @@ export default function Swarm3D() {
 
       {/* Selected Archive Inspector Card (Bottom Left) */}
       {selectedNode && !zenMode && (
-        <aside className="absolute left-3 right-3 sm:right-auto bottom-3 sm:left-4 sm:bottom-4 z-20 sm:w-[400px] rounded border border-primary/55 bg-panel/92 p-4 shadow-2xl backdrop-blur-md space-y-3 select-text">
+        <aside className="absolute left-3 right-3 sm:right-auto bottom-28 sm:left-4 xl:bottom-16 z-20 sm:w-[400px] max-h-[60dvh] overflow-y-auto rounded border border-primary/55 bg-panel/92 p-4 shadow-2xl backdrop-blur-md space-y-3 select-text">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap mb-1">
@@ -2348,21 +2377,21 @@ export default function Swarm3D() {
                           : "info"
                   }
                 >
-                  {BUCKET_LABEL[selectedNode.bucket]}
+                  {t(`scene.bucket.${selectedNode.bucket}`)}
                 </Badge>
                 {selectedLineageRelatives > 0 && (
                   <Link
                     to={`/model/${selectedNode.m.infoHashHex}#lineage`}
                     className="inline-flex items-center gap-1 font-mono text-[10px] text-primary hover:underline"
-                    title="Open Model Lineage Graph"
+                    title={t("scene.lineageTitle")}
                   >
                     <GitBranch className="w-2.5 h-2.5" aria-hidden="true" />
-                    {selectedLineageRelatives} lineage {selectedLineageRelatives === 1 ? "relative" : "relatives"}
+                    {tCount("scene.lineage", selectedLineageRelatives)}
                   </Link>
                 )}
                 {selectedOrgSiblings > 1 && (
                   <span className="font-mono text-[10px] text-ink-faint">
-                    {selectedOrgSiblings} in {selectedNode.org}
+                    {t("scene.inOrg", { count: selectedOrgSiblings, org: selectedNode.org })}
                   </span>
                 )}
               </div>
@@ -2380,7 +2409,7 @@ export default function Swarm3D() {
                 setSelectedHash(null);
               }}
               className="rounded border border-edge bg-panel-subtle p-1 text-ink-dim hover:text-ink cursor-pointer"
-              aria-label="Close inspector"
+              aria-label={t("scene.closeInspector")}
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2388,8 +2417,8 @@ export default function Swarm3D() {
 
           <div className="flex flex-wrap gap-1.5">
             <Chip>{humanSize(selectedNode.m.totalSize)}</Chip>
-            <Chip tone="primary">{selectedNode.health.seeders} seeders</Chip>
-            <Chip tone="warn">{selectedNode.health.leechers} leechers</Chip>
+            <Chip tone="primary">{t("scene.seeders", { count: selectedNode.health.seeders })}</Chip>
+            <Chip tone="warn">{t("scene.leechers", { count: selectedNode.health.leechers })}</Chip>
             {selectedNode.m.quantization && (
               <Chip tone="primary">{selectedNode.m.quantization}</Chip>
             )}
@@ -2403,7 +2432,7 @@ export default function Swarm3D() {
               type="button"
               onClick={() => copyText("pull", downloadCommandFor(selectedNode.m, true))}
               className="w-full flex items-center justify-between gap-2 rounded border border-edge-strong bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink hover:border-primary transition-colors cursor-pointer text-left"
-              title="Copy nf pull --seed command"
+              title={t("scene.copyPull")}
             >
               <span className="truncate">
                 <span className="text-primary mr-1.5">$</span>
@@ -2421,7 +2450,7 @@ export default function Swarm3D() {
                 type="button"
                 onClick={() => copyText("run", runCommandFor(selectedNode.m))}
                 className="w-full flex items-center justify-between gap-2 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-primary hover:text-ink transition-colors cursor-pointer text-left"
-                title="Copy nf run command"
+                title={t("scene.copyRun")}
               >
                 <span className="truncate inline-flex items-center gap-1.5">
                   <Terminal className="w-3 h-3 text-primary shrink-0" />
@@ -2442,16 +2471,16 @@ export default function Swarm3D() {
                 to={`/model/${selectedNode.m.infoHashHex}`}
                 className="ow-btn-primary inline-flex items-center gap-1.5 rounded bg-primary px-3.5 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
               >
-                Open Model Page
+                {t("scene.openModel")}
                 <ExternalLink className="w-3 h-3" aria-hidden="true" />
               </Link>
               <Link
                 to={`/discover/3d?focus=${selectedNode.m.infoHashHex}`}
                 className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3 py-1.5 font-mono text-xs text-ink-dim hover:border-primary hover:text-ink transition-colors"
-                title="View this model in the forest (/discover/3d?focus=…)"
+                title={t("scene.viewForestTitle")}
               >
                 <Compass className="w-3 h-3" aria-hidden="true" />
-                View in Forest
+                {t("scene.viewForest")}
               </Link>
             </div>
             <span className="font-mono text-[10px] text-ink-faint">
@@ -2463,21 +2492,21 @@ export default function Swarm3D() {
 
       {/* Collapsible Catalog Sidebar (Bottom Right) */}
       {catalogOpen && !zenMode && (
-        <aside className="absolute right-3 bottom-3 sm:right-4 sm:bottom-4 z-20 flex w-[min(calc(100%-1.5rem),21rem)] max-h-[55dvh] lg:max-h-[calc(100dvh-10rem)] flex-col overflow-hidden rounded border border-edge bg-panel/90 shadow-2xl backdrop-blur-md">
+        <aside className="absolute right-3 bottom-32 sm:right-4 z-30 flex w-[min(calc(100%-1.5rem),21rem)] max-h-[50dvh] lg:max-h-[calc(100dvh-16rem)] flex-col overflow-hidden rounded border border-edge bg-panel/90 shadow-2xl backdrop-blur-md">
           <div className="flex items-center justify-between gap-2 border-b border-edge px-3.5 py-2.5">
             <div>
               <div className="font-display text-xs font-bold text-ink">
-                Swarm Nodes ({nodes.length} active)
+                {t("scene.nodesActive", { count: nodes.length })}
               </div>
               <div className="font-mono text-[10px] text-ink-faint">
-                Top {MAX_INTERACTIVE_NODES} drawn · {allRows.length} in galaxy halo
+                {t("scene.nodesHint", { drawn: MAX_INTERACTIVE_NODES, total: allRows.length })}
               </div>
             </div>
             <button
               type="button"
               onClick={() => setCatalogOpen(false)}
               className="rounded border border-edge bg-panel-subtle p-1 text-ink-dim hover:text-ink cursor-pointer"
-              aria-label="Hide catalog sidebar"
+              aria-label={t("scene.hideSidebar")}
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2486,7 +2515,7 @@ export default function Swarm3D() {
           <ul className="min-h-0 flex-1 overflow-y-auto divide-y divide-edge/60">
             {nodes.length === 0 ? (
               <li className="px-3.5 py-6 font-mono text-xs text-ink-faint text-center">
-                No archives match that filter.
+                {t("scene.noMatch")}
               </li>
             ) : (
               nodes.map((node) => {
@@ -2536,21 +2565,22 @@ export default function Swarm3D() {
 
       {/* Minimal Bottom Legend & Shortcuts */}
       {!selectedNode && !zenMode && (
-        <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden sm:flex items-center gap-3 rounded border border-edge/80 bg-panel/70 backdrop-blur-md px-3 py-1.5 font-mono text-[10px] text-ink-faint">
+        <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden lg:flex flex-col items-start gap-1 rounded border border-edge/80 bg-panel/70 backdrop-blur-md px-3 py-1.5 font-mono text-[10px] text-ink-faint">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-ok" /> Immortal
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bucketHex.immortal }} /> {t("scene.bucket.immortal")}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-warn" /> Vulnerable
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bucketHex.vulnerable }} /> {t("scene.bucket.vulnerable")}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-danger" /> Endangered
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bucketHex.endangered }} /> {t("scene.bucket.endangered")}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-info" /> WebSeed
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: bucketHex.webseed }} /> {t("scene.bucket.webseed")}
           </span>
-          <span className="text-edge-strong">|</span>
-          <span>Click node · T Tour · Space Orbit · H Zen</span>
+          <span>{t("scene.legend.drag")}</span>
+          <span>{t("scene.legend.fly")}</span>
+          <span>{t("scene.legend.keys")}</span>
         </div>
       )}
     </main>

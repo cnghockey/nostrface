@@ -17,6 +17,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { nip19, type Event } from "nostr-tools";
+import { getLocale, t, tCount } from "./i18n";
 import type {
   SocialGraph,
   NostrEvent as SocialGraphEvent,
@@ -232,32 +233,30 @@ export function describeSocialRelation(params: {
   isGraphFollow: boolean;
   rootedAtViewer: boolean;
 }): string {
-  if (params.muted) return "Muted";
+  if (params.muted) return t("social.muted");
   if (params.distance === 0) {
-    return params.isViewer ? "You" : "Selected graph root";
+    return params.isViewer ? t("social.you") : t("social.selectedRoot");
   }
   if (params.distance === 1) {
-    if (params.isGraphFollow && params.isLocalFollow) return "Following";
-    if (params.isGraphFollow) return "Following (Nostr)";
-    if (params.isLocalFollow) return "Following (local WoT)";
-    return "Direct follow";
+    if (params.isGraphFollow && params.isLocalFollow) return t("social.following");
+    if (params.isGraphFollow) return t("social.followingNostr");
+    if (params.isLocalFollow) return t("social.followingLocal");
+    return t("social.direct");
   }
-  if (params.overmuted) {
-    return "More mutes than follows in network";
-  }
+  if (params.overmuted) return t("social.overmuted");
   if (params.distance === 2) {
     if (params.followedByFriendsCount > 0) {
-      const noun = params.followedByFriendsCount === 1 ? "friend" : "friends";
       return params.rootedAtViewer
-        ? `Followed by ${params.followedByFriendsCount} ${noun}`
-        : `Followed by ${params.followedByFriendsCount} known ${params.followedByFriendsCount === 1 ? "account" : "accounts"}`;
+        ? tCount("social.followedBy", params.followedByFriendsCount)
+        : tCount("social.followedByKnown", params.followedByFriendsCount);
     }
-    return "2nd degree in social graph";
+    return t("social.second");
   }
   if (params.distance !== null && params.distance > 2) {
-    return `${ordinal(params.distance)} degree in social graph`;
+    if (getLocale() === "en") return `${ordinal(params.distance)} degree in social graph`;
+    return t("social.degree", { n: params.distance });
   }
-  return "Outside loaded social graph";
+  return t("social.outside");
 }
 
 // ---------------------------------------------------------------------------

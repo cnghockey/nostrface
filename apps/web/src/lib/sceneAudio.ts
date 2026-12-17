@@ -81,6 +81,7 @@ export function distanceAttenuation(distance: number): number {
 /* ------------------------------------------------------------------ */
 
 export interface SceneAudioFrame {
+  cyber?: boolean;
   /** World position of the sound source relative to the camera listener. */
   sourcePosition: Vec3 | null;
   /** Camera-to-source distance in scene world units. */
@@ -131,7 +132,7 @@ export function attachSceneAudio(): SceneAudioHandle {
       if (disposed) return;
       const loudness = loudnessFromSeeders(frame.seeders) * distanceAttenuation(frame.distance);
       updateSpatialLoudness(frame.sourcePosition, loudness);
-      setAmbienceActivity(activityFromTotalSeeders(frame.totalSeeders));
+      setAmbienceActivity(activityFromTotalSeeders(frame.totalSeeders), frame.cyber);
     },
     playInteraction(kind: InteractionSfxKind = "tap"): void {
       if (disposed) return;

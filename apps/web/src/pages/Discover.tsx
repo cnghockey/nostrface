@@ -32,6 +32,7 @@ import {
   humanSize,
   relativeTime,
 } from "../lib/format";
+import { tCount, usePageTitle, useT } from "../lib/i18n";
 import {
   Button,
   LoadingLine,
@@ -50,12 +51,12 @@ type ViewMode = "cards" | "table" | "tree";
 const CatalogTree = lazy(() => import("../components/CatalogTree"));
 
 const DISCOVER_SORTS: { value: SortKey; label: string }[] = [
-  { value: "newest", label: "Newest" },
-  { value: "trust", label: "Social Graph (WoT)" },
-  { value: "seeded", label: "Most Seeded" },
-  { value: "largest", label: "Largest" },
-  { value: "smallest", label: "Smallest" },
-  { value: "name", label: "Name A–Z" },
+  { value: "newest", label: "browse.sort.newest" },
+  { value: "trust", label: "browse.sort.trust" },
+  { value: "seeded", label: "browse.sort.seededCap" },
+  { value: "largest", label: "browse.sort.largest" },
+  { value: "smallest", label: "browse.sort.smallest" },
+  { value: "name", label: "browse.sort.name" },
 ];
 
 export default function Discover({
@@ -65,6 +66,7 @@ export default function Discover({
   forceTree?: boolean;
   defaultType?: ModelType;
 } = {}) {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const { pathname } = useLocation();
   const previewPublicCatalog =
@@ -106,12 +108,19 @@ export default function Discover({
       : params.get("view") === "table"
         ? "table"
         : "cards";
+  usePageTitle(
+    view === "tree"
+      ? type === "model"
+        ? t("browse.discover.modelForest")
+        : t("browse.discover.datasetForest")
+      : t("browse.discover.title"),
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const setNav = (t: ModelType, p: number, s: SortKey = sort, v: ViewMode = view) => {
+  const setNav = (nextType: ModelType, p: number, s: SortKey = sort, v: ViewMode = view) => {
     const next = new URLSearchParams();
     if (v === "tree") {
-      if (t !== "model") next.set("type", t);
+      if (nextType !== "model") next.set("type", nextType);
       if (params.get("q")) next.set("q", params.get("q")!);
       if (params.get("catalog")) next.set("catalog", params.get("catalog")!);
       if (params.get("mode")) next.set("mode", params.get("mode")!);
@@ -123,7 +132,7 @@ export default function Discover({
     if (p > 1) next.set("page", String(p));
     if (s !== "newest") next.set("sort", s);
     const qs = next.toString();
-    const targetPath = t === "dataset" ? "/datasets" : pathname === "/discover" ? "/discover" : "/models";
+    const targetPath = nextType === "dataset" ? "/datasets" : pathname === "/discover" ? "/discover" : "/models";
     if (forceTree || pathname !== targetPath) {
       navigate(`${targetPath}${qs ? `?${qs}` : ""}`);
     } else {
@@ -276,26 +285,35 @@ export default function Discover({
       <main className="flex h-[calc(100dvh-56px)] min-h-[500px] flex-col bg-[#05131b] font-mono text-xs text-slate-200">
         <div className="flex items-center gap-4 flex-wrap border-b border-white/10 px-4 py-3">
           <button className="text-emerald-300 hover:underline" onClick={() => setNav(type, pageParam, sort, "cards")}>
-            ← Discover
+            {t("browse.discover.back")}
           </button>
-          <h1 className="font-semibold tracking-widest uppercase">{type === "model" ? "Model forest" : "Dataset forest"}</h1>
-          <span className="text-slate-400">{sortedOfType.length} archives · {previewPublicCatalog ? "Public preview" : scope === "all" ? "All relays" : scope}</span>
+          <h1 className="font-semibold tracking-widest uppercase">{type === "model" ? t("browse.discover.modelForest") : t("browse.discover.datasetForest")}</h1>
+          <span className="text-slate-400">{t("browse.discover.treeMeta", {
+            count: sortedOfType.length,
+            scope: previewPublicCatalog
+              ? t("browse.discover.publicPreview")
+              : scope === "all"
+                ? t("browse.wot.all")
+                : scope === "network"
+                  ? t("browse.discover.scopeNetwork")
+                  : t("browse.discover.scopeFollows"),
+          })}</span>
           {import.meta.env.DEV && <button className="underline" onClick={() => {
             const next = new URLSearchParams(params);
             if (previewPublicCatalog) next.delete("catalog");
             else next.set("catalog", "public");
             setParams(next);
-          }}>{previewPublicCatalog ? "Use configured relays" : "Preview public catalog"}</button>}
+          }}>{previewPublicCatalog ? t("browse.discover.useConfiguredRelays") : t("browse.discover.previewPublicCatalog")}</button>}
           {feed.hasMore && <button className="ml-auto underline" disabled={feed.loadingOlder} onClick={() => void feed.loadOlder()}>
-            {feed.loadingOlder ? "Loading…" : "Load older archives"}
+            {feed.loadingOlder ? t("browse.discover.loading") : t("browse.discover.loadOlder")}
           </button>}
         </div>
         {sortedOfType.length ? (
-          <Suspense fallback={<LoadingLine text="Loading 3D forest…" />}>
+          <Suspense fallback={<LoadingLine text={t("browse.discover.loadingForest")} />}>
             <CatalogTree rows={sortedOfType} />
           </Suspense>
         ) : (
-          <div className="m-auto">{error || (status === "connecting" ? "Loading archives…" : "No matching archives")}</div>
+          <div className="m-auto">{error || (status === "connecting" ? t("browse.discover.loadingArchives") : t("browse.discover.noMatchingArchives"))}</div>
         )}
       </main>
     );
@@ -308,13 +326,13 @@ export default function Discover({
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="space-y-1.5">
             <div className="font-mono text-[11px] font-semibold uppercase tracking-widest text-primary">
-              CATALOG // ALL INDEXED MODELS &amp; DATASETS
+              {t("browse.discover.kicker")}
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Discover Archives
+              {t("browse.discover.title")}
             </h1>
             <p className="font-mono text-xs text-ink-dim">
-              Browse, sort, and filter every signed kind-2003 model and dataset with client-side Nostr Social Graph trust.
+              {t("browse.discover.subtitle")}
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -322,12 +340,15 @@ export default function Discover({
               <Link
                 to="/settings#wot"
                 className="inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-primary hover:text-primary transition-colors"
-                title={`Social graph (${sg.stats.users.toLocaleString()} profiles, ${sg.stats.follows.toLocaleString()} follows)`}
+                title={t("browse.discover.socialTitle", {
+                  profiles: sg.stats.users.toLocaleString(),
+                  follows: sg.stats.follows.toLocaleString(),
+                })}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-info" aria-hidden="true" />
                 <span>
-                  {sg.stats.rootMode === "none" ? "Known profiles" : "Social graph"} ·{" "}
-                  {sg.stats.users.toLocaleString()} users
+                  {sg.stats.rootMode === "none" ? t("browse.discover.knownProfiles") : t("browse.discover.socialGraph")} ·{" "}
+                  {t("browse.discover.users", { count: sg.stats.users.toLocaleString() })}
                 </span>
               </Link>
             )}
@@ -335,12 +356,12 @@ export default function Discover({
               <StatusDot state={dot} />
               <span>
                 {status === "open"
-                  ? `${connectedRelays} relay${connectedRelays === 1 ? "" : "s"} live`
+                  ? tCount("browse.discover.relaysLive", connectedRelays)
                   : status === "connecting"
-                    ? "querying relays…"
+                    ? t("browse.discover.queryingRelays")
                     : status === "degraded"
-                      ? "cached snapshot"
-                      : "offline"}
+                      ? t("browse.discover.cachedSnapshot")
+                      : t("browse.discover.offline")}
               </span>
             </div>
           </div>
@@ -354,8 +375,8 @@ export default function Discover({
               ref={searchInputRef}
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
-              placeholder="search models, datasets, infohashes, licenses, architectures..."
-              aria-label="Search open-weight models and datasets"
+              placeholder={t("browse.discover.searchPlaceholder")}
+              aria-label={t("browse.discover.searchAria")}
               className="flex-1 min-w-0 bg-transparent py-2.5 font-mono text-xs sm:text-sm text-ink placeholder:text-ink-faint focus:outline-none"
             />
             <kbd className="hidden sm:inline-flex items-center justify-center rounded border border-edge-strong bg-panel px-1.5 py-0.5 font-mono text-[10px] text-ink-faint">
@@ -364,14 +385,14 @@ export default function Discover({
           </div>
           <Button type="submit" variant="primary" className="px-4 sm:px-5">
             <SearchIcon className="w-3.5 h-3.5" aria-hidden="true" />
-            Query
+            {t("browse.discover.query")}
           </Button>
         </form>
 
         {/* Quick filter chips */}
         <div className="flex items-center gap-2 flex-wrap font-mono text-[11px]">
           <span className="text-ink-faint uppercase tracking-wider text-[10px]">
-            Quick filters:
+            {t("browse.discover.quickFilters")}
           </span>
           <Link
             to="/search?format=gguf"
@@ -389,13 +410,13 @@ export default function Discover({
             to="/search?type=dataset"
             className="rounded border border-edge-strong bg-panel-subtle px-2.5 py-1 text-ink-dim hover:border-info hover:text-info transition-colors"
           >
-            Datasets
+            {t("browse.discover.datasets")}
           </Link>
           <Link
             to="/search?health=endangered"
             className="rounded border border-danger/50 bg-danger-tint px-2.5 py-1 text-danger hover:bg-danger hover:text-on-primary transition-colors"
           >
-            Endangered
+            {t("browse.discover.endangered")}
           </Link>
         </div>
       </Panel>
@@ -407,35 +428,41 @@ export default function Discover({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
           <Segmented<ModelType>
-            ariaLabel="Artifact type"
+            ariaLabel={t("browse.discover.artifactType")}
             value={type}
-            onChange={(t) => setNav(t, 1)}
+            onChange={(nextType) => setNav(nextType, 1)}
             options={[
               {
                 value: "model",
-                label: `Models (${typeCounts.model}${feed.hasMore ? "+" : ""})`,
+                label: t("browse.count.models", {
+                  count: typeCounts.model,
+                  more: feed.hasMore ? "+" : "",
+                }),
               },
               {
                 value: "dataset",
-                label: `Datasets (${typeCounts.dataset}${feed.hasMore ? "+" : ""})`,
+                label: t("browse.count.datasets", {
+                  count: typeCounts.dataset,
+                  more: feed.hasMore ? "+" : "",
+                }),
               },
             ]}
           />
           <Segmented<WotScope>
-            ariaLabel="Social Graph scope"
+            ariaLabel={t("browse.discover.socialScope")}
             value={scope}
             onChange={setScope}
             options={[
-              { value: "all", label: "All Relays" },
-              { value: "network", label: `Network ≤2 (${scopeCounts.network})` },
-              { value: "follows", label: `Following (${scopeCounts.follows})` },
+              { value: "all", label: t("browse.discover.allRelays") },
+              { value: "network", label: t("browse.discover.networkCount", { count: scopeCounts.network }) },
+              { value: "follows", label: t("browse.discover.followingCount", { count: scopeCounts.follows }) },
             ]}
           />
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <Segmented<ViewMode>
-            ariaLabel="View mode"
+            ariaLabel={t("browse.discover.viewMode")}
             value={view}
             onChange={v => setNav(type, pageParam, sort, v)}
             options={[
@@ -444,7 +471,7 @@ export default function Discover({
                 label: (
                   <>
                     <LayoutGrid className="w-3 h-3" aria-hidden="true" />
-                    Cards
+                    {t("browse.view.cards")}
                   </>
                 ),
               },
@@ -453,27 +480,27 @@ export default function Discover({
                 label: (
                   <>
                     <Table2 className="w-3 h-3" aria-hidden="true" />
-                    Table
+                    {t("browse.view.table")}
                   </>
                 ),
               },
               {
                 value: "tree",
-                label: <><Network className="w-3 h-3" aria-hidden="true" />3D Tree</>,
+                label: <><Network className="w-3 h-3" aria-hidden="true" />{t("browse.discover.tree")}</>,
               },
             ]}
           />
           <label className="inline-flex items-center gap-2 font-mono text-[11px] text-ink-dim">
-            <span className="uppercase tracking-wider text-[10px] text-ink-faint">Sort:</span>
+            <span className="uppercase tracking-wider text-[10px] text-ink-faint">{t("browse.sort.label")}</span>
             <select
               value={sort}
               onChange={(e) => setNav(type, 1, e.target.value as SortKey)}
               className="rounded border border-edge-strong bg-panel px-2.5 py-1.5 font-mono text-[11px] text-ink focus:outline-none focus:border-primary"
-              aria-label="Sort results"
+              aria-label={t("browse.sort.aria")}
             >
               {DISCOVER_SORTS.map((o) => (
                 <option key={o.value} value={o.value}>
-                  {o.label}
+                  {t(o.label)}
                 </option>
               ))}
             </select>
@@ -485,17 +512,17 @@ export default function Discover({
       {scope === "follows" && sg.trustedAuthorities.size === 0 && (
         <Panel className="p-4 border-warn/50 bg-warn-tint font-mono text-xs text-warn flex items-center justify-between gap-3 flex-wrap">
           <span>
-            No followed pubkeys yet — connect NIP-07, set your social graph root, or pin trusted publisher npubs in Settings.
+            {t("browse.discover.noFollows")}
           </span>
           <Link to="/settings#wot" className="underline font-semibold">
-            Open Social Graph Settings →
+            {t("browse.discover.openSocialSettings")}
           </Link>
         </Panel>
       )}
 
       {(status === "connecting" || status === "degraded") && models.length === 0 && (
         <Panel className="p-5">
-          <LoadingLine text="querying configured Nostr relays for kind-2003 events..." />
+          <LoadingLine text={t("browse.discover.loadingEvents")} />
         </Panel>
       )}
 
@@ -511,23 +538,23 @@ export default function Discover({
           {status !== "error" && status !== "connecting" && models.length === 0 && !error && (
             <Panel className="p-10 text-center space-y-3">
               <p className="font-display text-base font-semibold text-ink">
-                No kind-2003 artifacts indexed yet
+                {t("browse.discover.emptyTitle")}
               </p>
               <p className="font-mono text-xs text-ink-dim max-w-md mx-auto">
-                Publish a model or dataset from the web wizard or CLI, or add additional Nostr relays in Settings.
+                {t("browse.discover.emptyBody")}
               </p>
               <div className="flex items-center justify-center gap-2 pt-2">
                 <Link
                   to="/publish"
                   className="ow-btn-primary inline-flex items-center rounded bg-primary px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-on-primary hover:bg-primary-hover"
                 >
-                  Publish Artifact
+                  {t("browse.discover.publish")}
                 </Link>
                 <Link
                   to="/settings#relays"
                   className="inline-flex items-center rounded border border-edge-strong px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-ink hover:border-primary hover:text-primary"
                 >
-                  Configure Relays
+                  {t("browse.discover.configureRelays")}
                 </Link>
               </div>
             </Panel>
@@ -536,18 +563,17 @@ export default function Discover({
           {scope !== "all" && unhiddenRows.length > 0 && rows.length === 0 && (
             <Panel className="p-8 text-center font-mono text-xs text-ink-dim space-y-2">
               <p>
-                No archives from publishers within{" "}
-                {scope === "follows" ? "your direct follows (distance ≤1)" : "your social network (distance ≤2)"}.
+                {scope === "follows" ? t("browse.discover.noScopeFollows") : t("browse.discover.noScopeNetwork")}
               </p>
               <Link to="/settings#wot" className="text-primary hover:underline inline-block">
-                Configure Social Graph root &amp; follows →
+                {t("browse.discover.configureSocial")}
               </Link>
             </Panel>
           )}
 
           {rows.length > 0 && sortedOfType.length === 0 && (
             <Panel className="p-8 text-center font-mono text-xs text-ink-dim">
-              No {type === "dataset" ? "datasets" : "models"} on the configured relays yet.
+              {type === "dataset" ? t("browse.discover.noDatasets") : t("browse.discover.noModels")}
             </Panel>
           )}
 
@@ -567,7 +593,7 @@ export default function Discover({
             ) : (
               <ArchiveTable
                 rows={slice}
-                label={`${type === "dataset" ? "Datasets" : "Models"} table`}
+                label={type === "dataset" ? t("browse.discover.datasetsTable") : t("browse.discover.modelsTable")}
               />
             ))}
 
@@ -588,21 +614,21 @@ export default function Discover({
         </div>
 
         {/* Right Rail: Endangered + Recently Published */}
-        <aside className="space-y-4 min-w-0" aria-label="Swarm alerts and recent activity">
+        <aside className="space-y-4 min-w-0" aria-label={t("browse.discover.railAria")}>
           {/* Endangered panel */}
           <Panel className="p-4 border-danger/35 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-danger">
                 <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                Endangered — needs seeders
+                {t("browse.discover.endangeredNeeds")}
               </div>
               <span className="font-mono text-[10px] text-ink-faint">
-                {kpi.endangeredP2p} low-seeder
+                {t("browse.discover.lowSeeder", { count: kpi.endangeredP2p })}
               </span>
             </div>
             {endangeredRail.length === 0 ? (
               <p className="font-mono text-[11px] text-ink-faint py-2">
-                No endangered swarms reported right now.
+                {t("browse.discover.noEndangered")}
               </p>
             ) : (
               <div className="space-y-2">
@@ -621,7 +647,7 @@ export default function Discover({
                       </Link>
                       <div className="font-mono text-[10px] text-ink-faint mt-0.5 tabular-nums">
                         <span className="text-danger font-semibold">
-                          {health.seeders} seeder{health.seeders === 1 ? "" : "s"}
+                          {tCount("browse.seeders", health.seeders)}
                         </span>{" "}
                         · {humanSize(m.totalSize)}
                       </div>
@@ -630,14 +656,14 @@ export default function Discover({
                       type="button"
                       onClick={() => copySeedCmd(m.infoHashHex, m)}
                       className="inline-flex items-center gap-1 rounded border border-danger/50 bg-danger-tint px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger hover:bg-danger hover:text-on-primary transition-colors shrink-0 cursor-pointer"
-                      title={`Copy: ${downloadCommandFor(m, true)}`}
+                      title={t("browse.discover.copySeed", { command: downloadCommandFor(m, true) })}
                     >
                       {copiedId === m.infoHashHex ? (
                         <Check className="w-3 h-3" aria-hidden="true" />
                       ) : (
                         <Copy className="w-3 h-3" aria-hidden="true" />
                       )}
-                      {copiedId === m.infoHashHex ? "Copied" : "Seed"}
+                      {copiedId === m.infoHashHex ? t("browse.discover.copied") : t("browse.discover.seed")}
                     </button>
                   </div>
                 ))}
@@ -647,7 +673,7 @@ export default function Discover({
               to="/swarm"
               className="block font-mono text-[11px] text-primary hover:underline pt-1"
             >
-              Open Swarm Telemetry &amp; Pledge Calculator →
+              {t("browse.discover.openSwarm")}
             </Link>
           </Panel>
 
@@ -656,15 +682,15 @@ export default function Discover({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-ink">
                 <Radio className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                Recently published
+                {t("browse.discover.recent")}
               </div>
               <span className="font-mono text-[10px] text-primary">
-                {recentRail.isNetworkOnly ? "Social graph ≤2" : "Relay stream"}
+                {recentRail.isNetworkOnly ? t("browse.discover.socialLe2") : t("browse.discover.relayStream")}
               </span>
             </div>
             {recentRail.items.length === 0 ? (
               <p className="font-mono text-[11px] text-ink-faint py-2">
-                Waiting for kind-2003 events…
+                {t("browse.discover.waiting")}
               </p>
             ) : (
               <ul className="divide-y divide-edge/70">
@@ -704,19 +730,19 @@ export default function Discover({
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-primary" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold text-ink">Archive Index</h2>
+              <h2 className="font-display text-base font-bold text-ink">{t("browse.discover.archiveIndex")}</h2>
             </div>
             <div className="flex items-center gap-3 font-mono text-[11px] text-ink-faint">
               <span>
-                SHOWING {slice.length} OF {sortedOfType.length}
-                {feed.hasMore ? "+" : ""} {type === "dataset" ? "DATASETS" : "MODELS"}
+                {t("browse.discover.showingPrefix")} {slice.length} {t("browse.discover.showingOf")} {sortedOfType.length}
+                {feed.hasMore ? "+" : ""} {type === "dataset" ? t("browse.discover.kindDatasets") : t("browse.discover.kindModels")}
               </span>
               <Link to="/search" className="text-primary hover:underline">
-                Full Faceted Search →
+                {t("browse.discover.fullSearch")}
               </Link>
             </div>
           </div>
-          <ArchiveTable rows={slice} label="Archive Index" />
+          <ArchiveTable rows={slice} label={t("browse.discover.archiveIndex")} />
         </section>
       )}
     </main>

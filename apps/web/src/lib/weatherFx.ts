@@ -110,6 +110,7 @@ export interface WeatherFxDebugState {
 }
 
 export interface WeatherFx {
+  setVisible(visible: boolean): void;
   /** Per-frame visual update; `frame` comes from weather.ts engine.advance(). */
   update(nowSec: number, frame: WeatherFrame): void;
   /** Remove every FX object from the scene and free GPU resources. Idempotent. */
@@ -472,5 +473,7 @@ export function createWeatherFx(refs: WeatherFxRefs): WeatherFx {
     };
   }
 
-  return { update, dispose, isDisposed: () => disposed, debugState };
+  return { update, dispose, isDisposed: () => disposed, debugState,
+    setVisible(visible) { fxRoot.visible = visible; },
+  };
 }

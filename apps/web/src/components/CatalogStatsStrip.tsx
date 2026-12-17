@@ -14,6 +14,7 @@ import {
 import type { ParsedModelEvent } from "@nostrface/core";
 import { healthBucket, type ModelHealth } from "../lib/health";
 import { humanSize } from "../lib/format";
+import { useT } from "../lib/i18n";
 import { Panel, StatTile } from "./ui";
 
 export interface CatalogKpiRow {
@@ -131,59 +132,60 @@ export function computeCatalogKpi(rows: CatalogKpiRow[]): CatalogKpi {
 }
 
 export default function CatalogStatsStrip({ kpi }: { kpi: CatalogKpi }) {
+  const t = useT();
   const ratioLabel =
     kpi.leechers > 0 ? `${(kpi.seeders / kpi.leechers).toFixed(1)}:1` : kpi.seeders > 0 ? "∞" : "—";
 
   return (
     <section
-      aria-label="Catalog statistics"
+      aria-label={t("shell.stats.aria")}
       className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"
     >
       <StatTile
-        label="Models"
+        label={t("shell.stats.models")}
         value={kpi.modelsCount.toLocaleString()}
         icon={<Box className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
         bars={kpi.modelBars}
         barTone="bg-primary"
-        sub={kpi.model7d > 0 ? `+${kpi.model7d} / 7d` : "kind:2003"}
+        sub={kpi.model7d > 0 ? t("shell.stats.week", { count: kpi.model7d }) : "kind:2003"}
       />
       <StatTile
-        label="Datasets"
+        label={t("shell.stats.datasets")}
         value={kpi.datasetsCount.toLocaleString()}
         icon={<Database className="w-3.5 h-3.5 text-info" aria-hidden="true" />}
         bars={kpi.datasetBars}
         barTone="bg-info"
-        sub={kpi.dataset7d > 0 ? `+${kpi.dataset7d} / 7d` : "parquet / data"}
+        sub={kpi.dataset7d > 0 ? t("shell.stats.week", { count: kpi.dataset7d }) : t("shell.stats.parquet")}
       />
       <StatTile
-        label="Indexed"
+        label={t("shell.stats.indexed")}
         value={humanSize(kpi.bytes)}
         icon={<HardDrive className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
-        sub={`${kpi.verifiedCount}/${kpi.total} SHA-256`}
+        sub={t("shell.stats.verified", { verified: kpi.verifiedCount, total: kpi.total })}
       />
       <StatTile
-        label="Live Seeders"
+        label={t("shell.stats.liveSeeders")}
         value={kpi.seeders.toLocaleString()}
         tone="text-ok"
         icon={<Activity className="w-3.5 h-3.5 text-ok" aria-hidden="true" />}
-        sub={`${kpi.trustedHealth} trusted`}
+        sub={t("shell.stats.trusted", { count: kpi.trustedHealth })}
       />
       <StatTile
-        label="Leechers"
+        label={t("shell.stats.leechers")}
         value={kpi.leechers.toLocaleString()}
         tone="text-warn"
         icon={<ArrowDownToLine className="w-3.5 h-3.5 text-warn" aria-hidden="true" />}
-        sub={`S:L ${ratioLabel}`}
+        sub={t("shell.stats.ratio", { ratio: ratioLabel })}
       />
       <Panel className="p-3.5 flex flex-col justify-between gap-2 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-ink-faint truncate">
-            Swarm Availability
+            {t("shell.stats.availability")}
           </span>
           <Link
             to="/swarm"
             className="text-primary hover:underline font-mono text-[10px]"
-            aria-label="Open Swarm health and seeding pledge simulator"
+            aria-label={t("shell.stats.openAria")}
           >
             <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
@@ -191,8 +193,21 @@ export default function CatalogStatsStrip({ kpi }: { kpi: CatalogKpi }) {
         <div
           className="h-2.5 w-full rounded-full overflow-hidden flex border border-edge bg-panel-subtle"
           role="img"
-          title={`${kpi.p2pLive} live P2P swarms (${kpi.survival.immortal} immortal · ${kpi.survival.vulnerable} vulnerable) · ${kpi.webseedReady} verified HTTPS WebSeeds ready for nf pull --seed`}
-          aria-label={`${kpi.p2pPct}% P2P live, ${kpi.webseedPct}% WebSeed ready${kpi.offline > 0 ? `, ${kpi.offlinePct}% offline` : ""}`}
+          title={t("shell.stats.barTitle", {
+            live: kpi.p2pLive,
+            immortal: kpi.survival.immortal,
+            vulnerable: kpi.survival.vulnerable,
+            webseeds: kpi.webseedReady,
+          })}
+          aria-label={
+            kpi.offline > 0
+              ? t("shell.stats.barAriaOffline", {
+                  p2p: kpi.p2pPct,
+                  webseed: kpi.webseedPct,
+                  offline: kpi.offlinePct,
+                })
+              : t("shell.stats.barAria", { p2p: kpi.p2pPct, webseed: kpi.webseedPct })
+          }
         >
           {kpi.total > 0 && kpi.p2pLive > 0 && (
             <div
@@ -214,10 +229,10 @@ export default function CatalogStatsStrip({ kpi }: { kpi: CatalogKpi }) {
           )}
         </div>
         <div className="flex items-center justify-between gap-1.5 font-mono text-[10px] tabular-nums whitespace-nowrap">
-          <span className="text-ok">{kpi.p2pPct}% P2P</span>
-          <span className="text-info">{kpi.webseedPct}% WEBSEED</span>
+          <span className="text-ok">{t("shell.stats.p2p", { pct: kpi.p2pPct })}</span>
+          <span className="text-info">{t("shell.stats.webseed", { pct: kpi.webseedPct })}</span>
           {kpi.offline > 0 && (
-            <span className="text-danger">{kpi.offlinePct}% OFF</span>
+            <span className="text-danger">{t("shell.stats.off", { pct: kpi.offlinePct })}</span>
           )}
         </div>
       </Panel>

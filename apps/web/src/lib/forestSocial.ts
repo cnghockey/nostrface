@@ -27,7 +27,7 @@
  * same as `openweights:quests` / `openweights:audio`).
  */
 import type { ParsedModelEvent } from "@nostrface/core";
-import { extractFamilyStem, isLineageRelated } from "./lineage";
+import { extractFamilyStem, lineageKey, relatedKeys } from "./lineage";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                             */
@@ -183,21 +183,10 @@ function realWeightHashes(m: ParsedModelEvent): Set<string> {
   return out;
 }
 
-function sharedWeightCount(a: ParsedModelEvent, b: ParsedModelEvent): number {
-  if (!a.files?.length || !b.files?.length) return 0;
-  const bHashes = realWeightHashes(b);
-  let shared = 0;
-  for (const f of a.files) {
-    if (
-      f.size >= WEIGHT_MIN_BYTES &&
-      f.sha256 &&
-      HEX64_RE.test(f.sha256) &&
-      bHashes.has(f.sha256.toLowerCase())
-    ) {
-      shared += 1;
-    }
-  }
-  return shared;
+function shareWeight(a: Set<string>, b: Set<string>): boolean {
+  if (a.size > b.size) return shareWeight(b, a);
+  for (const hash of a) if (b.has(hash)) return true;
+  return false;
 }
 
 function normArch(m: ParsedModelEvent): string {
@@ -226,45 +215,36 @@ function uniqueModels(models: ParsedModelEvent[]): ParsedModelEvent[] {
  *    capped at MAX_POLLEN_PAIRS with a fair share of the POLLEN_PARTICLE_BUDGET.
  */
 export function computeSocialGraph(models: ParsedModelEvent[]): SocialGraph {
-  const uniq = uniqueModels(models);
+  const keys = uniqueModels(models).map(m => ({
+    ...lineageKey(m), arch: normArch(m), weights: realWeightHashes(m),
+  }));
   const bridges: RootBridge[] = [];
-  const pollenCandidates: PollenFlow[] = [];
-
-  for (let i = 0; i < uniq.length; i++) {
-    for (let j = i + 1; j < uniq.length; j++) {
-      const a = uniq[i];
-      const b = uniq[j];
-      const aHash = a.infoHashHex.toLowerCase();
-      const bHash = b.infoHashHex.toLowerCase();
-      if (isLineageRelated(a, b)) {
+  const capped: PollenFlow[] = [];
+  // Visit neighboring pairs first so a popular model cannot take every flow slot.
+  for (let gap = 1; gap < keys.length; gap++) {
+    for (let i = 0; i + gap < keys.length; i++) {
+      const a = keys[i], b = keys[i + gap];
+      if (relatedKeys(a, b)) {
         bridges.push({
-          aInfoHashHex: aHash,
-          bInfoHashHex: bHash,
-          seed: hash32(`${aHash}+${bHash}`),
+          aInfoHashHex: a.hash,
+          bInfoHashHex: b.hash,
+          seed: hash32(`${a.hash}+${b.hash}`),
         });
         continue;
       }
-      // Compatibility across distinct families → pollen.
-      const shared = sharedWeightCount(a, b);
-      if (shared > 0) {
-        pollenCandidates.push({
-          fromInfoHashHex: aHash,
-          toInfoHashHex: bHash,
-          reason: "shared_weights",
-          particleCount: 0,
-        });
-      } else if (normArch(a) && normArch(a) === normArch(b)) {
-        pollenCandidates.push({
-          fromInfoHashHex: aHash,
-          toInfoHashHex: bHash,
-          reason: "architecture",
+      if (capped.length >= MAX_POLLEN_PAIRS) continue;
+      const shared = shareWeight(a.weights, b.weights);
+      if (shared || (a.arch && a.arch === b.arch)) {
+        capped.push({
+          fromInfoHashHex: a.hash,
+          toInfoHashHex: b.hash,
+          reason: shared ? "shared_weights" : "architecture",
           particleCount: 0,
         });
       }
     }
   }
 
-  const capped = pollenCandidates.slice(0, MAX_POLLEN_PAIRS);
   const perFlow = capped.length
     ? Math.max(1, Math.floor(POLLEN_PARTICLE_BUDGET / capped.length))
     : 0;

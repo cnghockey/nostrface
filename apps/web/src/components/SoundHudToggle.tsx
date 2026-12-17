@@ -77,10 +77,13 @@ export function clickSoundToggle(): boolean {
 export function SoundHudToggle({
   className = "absolute bottom-3 right-3 z-30",
   daylight = false,
+  compact = false,
   onToggle,
 }: {
   className?: string;
   daylight?: boolean;
+  /** Icon only. The accessible name stays on the button. */
+  compact?: boolean;
   /** Optional hook for scenes that also start/stop their soundtrack loop. */
   onToggle?: (enabled: boolean) => void;
 }) {
@@ -110,10 +113,12 @@ export function SoundHudToggle({
       aria-pressed={enabled}
       aria-label={enabled ? t("sound.off") : t("sound.on")}
       title={enabled ? t("sound.offTitle") : t("sound.onTitle")}
-      className={`inline-flex items-center gap-1.5 rounded border backdrop-blur-md px-3 py-1.5 font-mono text-xs hover:border-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer ${hudBg} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 rounded font-mono text-xs hover:text-emerald-300 transition-colors cursor-pointer ${
+        compact ? "px-1.5 py-1" : `border backdrop-blur-md px-3 py-1.5 hover:border-emerald-400 ${hudBg}`
+      } ${className}`}
     >
       <span aria-hidden="true">{enabled ? "🔊" : "🔇"}</span>
-      {enabled ? t("sound.off") : t("sound.on")}
+      {!compact && (enabled ? t("sound.off") : t("sound.on"))}
     </button>
   );
 }

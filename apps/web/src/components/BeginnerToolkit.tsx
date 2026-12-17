@@ -14,183 +14,192 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Badge, Panel } from "./ui";
+import { useT } from "../lib/i18n";
 
 interface StarterModel {
-  ramTier: string;
+  ramTierKey: string;
   ramTone: "verified" | "info" | "wot";
-  name: string;
+  name?: string;
+  nameKey?: string;
   repoId: string;
   fileToPick: string;
+  fileToPickKey?: string;
   downloadSize: string;
-  summary: string;
-  bestFor: string;
+  summaryKey: string;
+  bestForKey: string;
 }
 
 const STARTER_PACK: StarterModel[] = [
   {
-    ramTier: "4 GB RAM · Any Old Laptop",
+    ramTierKey: "shell.beginner.ram.tiny",
     ramTone: "verified",
-    name: "Qwen3 0.6B (Tiny)",
+    nameKey: "shell.beginner.name.tiny",
     repoId: "Qwen/Qwen3-0.6B-GGUF",
     fileToPick: "Qwen3-0.6B-Q8_0.gguf",
     downloadSize: "0.6 GB",
-    summary: "One tiny file. Downloads in seconds and runs offline on almost any laptop or older PC without a dedicated GPU.",
-    bestFor: "First 2-minute test",
+    summaryKey: "shell.beginner.summary.tiny",
+    bestForKey: "shell.beginner.best.tiny",
   },
   {
-    ramTier: "4–8 GB RAM · Basic Laptop",
+    ramTierKey: "shell.beginner.ram.basic",
     ramTone: "verified",
     name: "Qwen3 1.7B",
     repoId: "Qwen/Qwen3-1.7B-GGUF",
     fileToPick: "Qwen3-1.7B-Q8_0.gguf",
     downloadSize: "1.8 GB",
-    summary: "Single-file repo — no confusing choices. Fast everyday Q&A, summaries, and drafting completely offline.",
-    bestFor: "Zero-confusion daily chat",
+    summaryKey: "shell.beginner.summary.basic",
+    bestForKey: "shell.beginner.best.basic",
   },
   {
-    ramTier: "8 GB RAM · Sweet Spot",
+    ramTierKey: "shell.beginner.ram.sweet",
     ramTone: "info",
     name: "Qwen3 4B",
     repoId: "ISTA-DASLab/Qwen3-4B-GGUF-GSQ",
     fileToPick: "qwen3-4b-Q3_K_M.gguf",
     downloadSize: "2.1 GB",
-    summary: "Noticeably smarter reasoning and coding while still leaving plenty of memory free on an 8 GB laptop.",
-    bestFor: "Writing & coding on 8 GB",
+    summaryKey: "shell.beginner.summary.sweet",
+    bestForKey: "shell.beginner.best.sweet",
   },
   {
-    ramTier: "8–16 GB RAM · Recommended",
+    ramTierKey: "shell.beginner.ram.recommended",
     ramTone: "info",
     name: "Gemma 4 E4B (Google)",
     repoId: "unsloth/gemma-4-E4B-it-qat-GGUF",
     fileToPick: "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
     downloadSize: "4.2 GB",
-    summary: "Strong all-around assistant built for laptops. Open the Files tab and grab just that one 4.2 GB file.",
-    bestFor: "Best overall 8–16 GB pick",
+    summaryKey: "shell.beginner.summary.recommended",
+    bestForKey: "shell.beginner.best.recommended",
   },
   {
-    ramTier: "8–16 GB RAM · Chat + Vision",
+    ramTierKey: "shell.beginner.ram.vision",
     ramTone: "info",
-    name: "Qwen3-VL 4B (Sees Images)",
+    nameKey: "shell.beginner.name.vision",
     repoId: "Qwen/Qwen3-VL-4B-Instruct-GGUF",
     fileToPick: "Pick one *Q4_K_M.gguf file",
+    fileToPickKey: "shell.beginner.pick.vision",
     downloadSize: "~2.8 GB",
-    summary: "Drop in a screenshot or photo and ask questions about it completely offline (supported in KoboldCpp & llama.cpp).",
-    bestFor: "Offline image + text chat",
+    summaryKey: "shell.beginner.summary.vision",
+    bestForKey: "shell.beginner.best.vision",
   },
   {
-    ramTier: "16–32 GB RAM · Power Laptop",
+    ramTierKey: "shell.beginner.ram.power",
     ramTone: "wot",
-    name: "Gemma 4 26B-A4B (Fast MoE)",
+    nameKey: "shell.beginner.name.moe",
     repoId: "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
     fileToPick: "Pick one *Q4_K*.gguf file",
+    fileToPickKey: "shell.beginner.pick.power",
     downloadSize: "~15 GB",
-    summary: "Big-model smarts at small-model speed — only 4B parameters activate per word, great on 16–32 GB Macs & PCs.",
-    bestFor: "Heavy local reasoning",
+    summaryKey: "shell.beginner.summary.power",
+    bestForKey: "shell.beginner.best.power",
   },
 ];
 
 interface ClientEntry {
-  name: string;
-  license: string;
+  id: string;
+  name?: string;
+  nameKey?: string;
+  license?: string;
+  licenseKey?: string;
   os: string;
-  noTerminal: boolean;
-  summary: string;
+  terminalKey: string;
+  summaryKey: string;
   url: string;
-  badge?: string;
+  badgeKey?: string;
 }
 
 const RUN_CLIENTS: ClientEntry[] = [
   {
+    id: "kobold",
     name: "KoboldCpp",
     license: "AGPL-3.0",
     os: "Windows · macOS · Linux",
-    noTerminal: true,
-    badge: "Easiest (No Install)",
-    summary:
-      "Single standalone file. Double-click it, pick your downloaded .gguf file, and a private chat UI opens straight in your browser.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    badgeKey: "shell.beginner.badge.easiest",
+    summaryKey: "shell.beginner.client.kobold",
     url: "https://github.com/LostRuins/koboldcpp/releases",
   },
   {
+    id: "jan",
     name: "Jan",
     license: "AGPL-3.0",
     os: "Windows · macOS · Linux",
-    noTerminal: true,
-    badge: "Best Desktop UI",
-    summary:
-      "Polished ChatGPT-style desktop app that works 100% offline with zero accounts. Import any local .gguf file via Settings → Local Models.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    badgeKey: "shell.beginner.badge.desktop",
+    summaryKey: "shell.beginner.client.jan",
     url: "https://jan.ai/",
   },
   {
+    id: "gpt4all",
     name: "GPT4All",
     license: "MIT",
     os: "Windows · macOS · Linux",
-    noTerminal: true,
-    summary:
-      "Beginner-friendly offline desktop app with built-in LocalDocs so you can chat with your own PDFs and notes privately.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    summaryKey: "shell.beginner.client.gpt4all",
     url: "https://github.com/nomic-ai/gpt4all/releases",
   },
   {
+    id: "ollama",
     name: "Ollama + Open WebUI",
     license: "MIT",
     os: "Windows · macOS · Linux",
-    noTerminal: false,
-    summary:
-      "Local background engine paired with a full-featured browser interface. Ideal once you keep several models on disk.",
+    terminalKey: "shell.beginner.optionalTerminal",
+    summaryKey: "shell.beginner.client.ollama",
     url: "https://github.com/open-webui/open-webui",
   },
   {
+    id: "llama",
     name: "llama-server (llama.cpp)",
     license: "MIT",
     os: "Windows · macOS · Linux",
-    noTerminal: false,
-    summary:
-      "Ultra-fast reference engine with a built-in clean web chat at http://localhost:8080 (also launched automatically by nf run).",
+    terminalKey: "shell.beginner.optionalTerminal",
+    summaryKey: "shell.beginner.client.llama",
     url: "https://github.com/ggml-org/llama.cpp/releases",
   },
 ];
 
 const DOWNLOAD_CLIENTS: ClientEntry[] = [
   {
-    name: "Your Web Browser (Direct)",
-    license: "Built-in",
+    id: "browser",
+    nameKey: "shell.beginner.dl.browserName",
+    licenseKey: "shell.beginner.builtIn",
     os: "Windows · macOS · Linux",
-    noTerminal: true,
-    badge: "Zero Extra Apps",
-    summary:
-      "Open any model on NostrFace → click the Files tab → click Download on a single .gguf file. Works just like any normal download.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    badgeKey: "shell.beginner.badge.zeroApps",
+    summaryKey: "shell.beginner.dl.browser",
     url: "/discover?format=gguf",
   },
   {
+    id: "qbit",
     name: "qBittorrent",
     license: "GPL-2.0",
     os: "Windows · macOS · Linux",
-    noTerminal: true,
-    badge: "Best for Large Files",
-    summary:
-      "Free, ad-free open-source BitTorrent app. Click BitTorrent → Magnet on a model page, then uncheck everything except the one .gguf file you want.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    badgeKey: "shell.beginner.badge.largeFiles",
+    summaryKey: "shell.beginner.dl.qbit",
     url: "https://www.qbittorrent.org/download",
   },
   {
+    id: "transmission",
     name: "Transmission",
     license: "GPL-2.0",
     os: "macOS · Linux · Windows",
-    noTerminal: true,
-    summary:
-      "Minimal, lightweight open-source torrent app that handles BitTorrent downloads cleanly with selective file picking.",
+    terminalKey: "shell.beginner.zeroTerminal",
+    summaryKey: "shell.beginner.dl.transmission",
     url: "https://transmissionbt.com/download",
   },
   {
+    id: "nf",
     name: "NostrFace nf (nf-rs / nf-go)",
     license: "MIT",
     os: "Windows .exe · macOS · Linux",
-    noTerminal: false,
-    summary:
-      "Our optional standalone tool (pre-built binaries for Win/Mac/Linux). Downloads, verifies SHA-256 checksums, and opens a browser chat at localhost:8080.",
+    terminalKey: "shell.beginner.standaloneBinary",
+    summaryKey: "shell.beginner.dl.nf",
     url: "/cli",
   },
 ];
 
 export default function BeginnerToolkit() {
+  const t = useT();
   return (
     <div className="space-y-6">
       {/* Section 1 — Curated Beginner Starter Pack */}
@@ -199,21 +208,24 @@ export default function BeginnerToolkit() {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
               <Laptop className="w-3.5 h-3.5" aria-hidden="true" />
-              STARTER PACK // PICK BY YOUR COMPUTER&apos;S RAM
+              {t("shell.beginner.eyebrow")}
             </div>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
-              6 Offline-Ready Starter Models (Real .gguf Files)
+              {t("shell.beginner.title")}
             </h2>
             <p className="text-sm text-ink-dim leading-relaxed max-w-2xl">
-              Don&apos;t start with 400 GB server models. Pick one small <strong className="text-ink">.gguf</strong> file below that fits your laptop&apos;s memory — every link opens the model&apos;s{" "}
-              <strong className="text-ink">Files</strong> tab so you can grab just that single file.
+              {t("shell.beginner.leadBefore")}
+              <strong className="text-ink">.gguf</strong>
+              {t("shell.beginner.leadMid")}
+              <strong className="text-ink">{t("shell.beginner.files")}</strong>
+              {t("shell.beginner.leadAfter")}
             </p>
           </div>
           <Link
             to="/discover?format=gguf"
             className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] font-semibold text-primary hover:border-primary transition-colors"
           >
-            Browse all GGUF models
+            {t("shell.beginner.browse")}
             <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
@@ -228,30 +240,30 @@ export default function BeginnerToolkit() {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <Badge tone={item.ramTone}>
                     <Cpu className="w-2.5 h-2.5" aria-hidden="true" />
-                    {item.ramTier}
+                    {t(item.ramTierKey)}
                   </Badge>
                   <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
                     {item.downloadSize}
                   </span>
                 </div>
                 <div>
-                  <h3 className="font-display text-base font-bold text-ink">{item.name}</h3>
-                  <div className="font-mono text-[10px] text-ink-faint">{item.bestFor}</div>
+                  <h3 className="font-display text-base font-bold text-ink">{item.nameKey ? t(item.nameKey) : item.name}</h3>
+                  <div className="font-mono text-[10px] text-ink-faint">{t(item.bestForKey)}</div>
                 </div>
-                <p className="text-xs text-ink-dim leading-relaxed">{item.summary}</p>
+                <p className="text-xs text-ink-dim leading-relaxed">{t(item.summaryKey)}</p>
               </div>
 
               <div className="space-y-2 pt-2 border-t border-edge/70">
                 <div className="rounded border border-edge bg-panel px-2.5 py-1.5 font-mono text-[10px] text-ink-dim">
-                  <span className="text-ink-faint">File to pick: </span>
-                  <span className="text-ink break-all">{item.fileToPick}</span>
+                  <span className="text-ink-faint">{t("shell.beginner.fileToPick")}</span>
+                  <span className="text-ink break-all">{item.fileToPickKey ? t(item.fileToPickKey) : item.fileToPick}</span>
                 </div>
                 <Link
                   to={`/${item.repoId}#files`}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-primary/50 bg-primary-tint/50 px-3 py-1.5 font-mono text-[11px] font-semibold text-primary hover:bg-primary hover:text-on-primary transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  Open Files &amp; Download →
+                  {t("shell.beginner.openFiles")}
                 </Link>
               </div>
             </div>
@@ -264,20 +276,24 @@ export default function BeginnerToolkit() {
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-primary">
             <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-            STEP A // OPEN-SOURCE OFFLINE APPS TO RUN YOUR MODEL
+            {t("shell.beginner.runEyebrow")}
           </div>
           <h2 className="font-display text-xl font-bold text-ink">
-            Fully Offline, Open-Source Chat Clients (Windows · macOS · Linux)
+            {t("shell.beginner.runTitle")}
           </h2>
           <p className="text-sm text-ink-dim leading-relaxed max-w-2xl">
-            Downloading a <code className="text-ink">.gguf</code> file is like downloading a movie file — you just need a player to open it. Pick any open-source app below, point it at your <code className="text-ink">.gguf</code> file, and chat with your Wi-Fi completely turned off.
+            {t("shell.beginner.runBefore")}
+            <code className="text-ink">.gguf</code>
+            {t("shell.beginner.runMid")}
+            <code className="text-ink">.gguf</code>
+            {t("shell.beginner.runAfter")}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {RUN_CLIENTS.map((c) => (
             <a
-              key={c.name}
+              key={c.id}
               href={c.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -287,23 +303,23 @@ export default function BeginnerToolkit() {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-display text-base font-bold text-ink group-hover:text-primary transition-colors">
-                      {c.name}
+                      {c.nameKey ? t(c.nameKey) : c.name}
                     </span>
                     <span className="rounded border border-edge-strong bg-panel px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
-                      {c.license}
+                      {c.licenseKey ? t(c.licenseKey) : c.license}
                     </span>
-                    {c.badge && <Badge tone="verified">{c.badge}</Badge>}
+                    {c.badgeKey && <Badge tone="verified">{t(c.badgeKey)}</Badge>}
                   </div>
                   <ExternalLink className="w-3.5 h-3.5 text-ink-faint group-hover:text-primary shrink-0" aria-hidden="true" />
                 </div>
                 <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-ink-faint">
                   <span>{c.os}</span>
                   <span>·</span>
-                  <span className={c.noTerminal ? "text-ok font-semibold" : "text-info"}>
-                    {c.noTerminal ? "Zero Terminal" : "Optional Terminal"}
+                  <span className={c.terminalKey === "shell.beginner.zeroTerminal" ? "text-ok font-semibold" : "text-info"}>
+                    {t(c.terminalKey)}
                   </span>
                 </div>
-                <p className="text-xs text-ink-dim leading-relaxed">{c.summary}</p>
+                <p className="text-xs text-ink-dim leading-relaxed">{t(c.summaryKey)}</p>
               </div>
             </a>
           ))}
@@ -312,7 +328,8 @@ export default function BeginnerToolkit() {
         <div className="rounded border border-edge bg-panel-subtle px-3.5 py-2.5 flex items-start gap-2.5 font-mono text-[11px] text-ink-dim">
           <ShieldCheck className="w-4 h-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            <strong className="text-ink">100% Open Source &amp; Offline:</strong> Every client above is open-source and runs completely offline with zero accounts. (LM Studio is also popular for beginners, but it is closed-source, so we list open-source apps first.)
+            <strong className="text-ink">{t("shell.beginner.noteLead")}</strong>
+            {t("shell.beginner.noteBody")}
           </span>
         </div>
       </Panel>
@@ -322,30 +339,33 @@ export default function BeginnerToolkit() {
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-info">
             <HardDrive className="w-3.5 h-3.5" aria-hidden="true" />
-            STEP B // DOWNLOAD CLIENTS (BROWSER, TORRENT, OR OPTIONAL NF)
+            {t("shell.beginner.dlEyebrow")}
           </div>
           <h2 className="font-display text-xl font-bold text-ink">
-            How to Download Models Without Using a Terminal
+            {t("shell.beginner.dlTitle")}
           </h2>
           <p className="text-sm text-ink-dim leading-relaxed max-w-2xl">
-            For small starter files (0.6–5 GB), your regular web browser is all you need. For larger files or resumable peer-to-peer downloads, use any open-source torrent app or our standalone <code className="text-ink">nf</code> binary.
+            {t("shell.beginner.dlBefore")}
+            <code className="text-ink">nf</code>
+            {t("shell.beginner.dlAfter")}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {DOWNLOAD_CLIENTS.map((c) => {
             const isInternal = c.url.startsWith("/");
+            const clientName = c.nameKey ? t(c.nameKey) : c.name;
             const cardInner = (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-display text-base font-bold text-ink group-hover:text-primary transition-colors">
-                      {c.name}
+                      {clientName}
                     </span>
                     <span className="rounded border border-edge-strong bg-panel px-1.5 py-0.5 font-mono text-[10px] text-ink-dim">
-                      {c.license}
+                      {c.licenseKey ? t(c.licenseKey) : c.license}
                     </span>
-                    {c.badge && <Badge tone="info">{c.badge}</Badge>}
+                    {c.badgeKey && <Badge tone="info">{t(c.badgeKey)}</Badge>}
                   </div>
                   {isInternal ? (
                     <ArrowUpRight className="w-3.5 h-3.5 text-ink-faint group-hover:text-primary shrink-0" aria-hidden="true" />
@@ -356,16 +376,16 @@ export default function BeginnerToolkit() {
                 <div className="flex items-center gap-2 flex-wrap font-mono text-[10px] text-ink-faint">
                   <span>{c.os}</span>
                   <span>·</span>
-                  <span className={c.noTerminal ? "text-ok font-semibold" : "text-info"}>
-                    {c.noTerminal ? "Zero Terminal" : "Standalone Win / Mac / Linux Binary"}
+                  <span className={c.terminalKey === "shell.beginner.zeroTerminal" ? "text-ok font-semibold" : "text-info"}>
+                    {t(c.terminalKey)}
                   </span>
                 </div>
-                <p className="text-xs text-ink-dim leading-relaxed">{c.summary}</p>
+                <p className="text-xs text-ink-dim leading-relaxed">{t(c.summaryKey)}</p>
               </div>
             );
             return isInternal ? (
               <Link
-                key={c.name}
+                key={c.id}
                 to={c.url}
                 className="group rounded-lg border border-edge bg-panel-subtle p-4 hover:border-primary transition-colors"
               >
@@ -373,7 +393,7 @@ export default function BeginnerToolkit() {
               </Link>
             ) : (
               <a
-                key={c.name}
+                key={c.id}
                 href={c.url}
                 target="_blank"
                 rel="noopener noreferrer"

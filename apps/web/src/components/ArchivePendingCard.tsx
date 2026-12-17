@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Panel } from "./ui";
 import { humanSize } from "../lib/format";
+import { useT } from "../lib/i18n";
 
 interface QueueJob {
   id: string;
@@ -56,6 +57,7 @@ export default function ArchivePendingCard({
   modelId: string;
   routeType?: "model" | "dataset";
 }) {
+  const t = useT();
   const effectiveType: "model" | "dataset" = routeType === "dataset" ? "dataset" : "model";
   const [job, setJob] = useState<QueueJob | null>(null);
   const [queuePos, setQueuePos] = useState<number | null>(null);
@@ -121,7 +123,7 @@ export default function ArchivePendingCard({
 
   const handleEnqueue = async () => {
     setEnqueuing(true);
-    setStatusMsg({ tone: "info", text: `Checking Hugging Face metadata for ${modelId}…` });
+    setStatusMsg({ tone: "info", text: t("browse.pending.checkingMeta", { modelId }) });
     try {
       const res = await fetch("/api/archive/enqueue", {
         method: "POST",
@@ -130,23 +132,27 @@ export default function ArchivePendingCard({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setStatusMsg({ tone: "danger", text: data?.error || `Submission failed (HTTP ${res.status})` });
+        setStatusMsg({ tone: "danger", text: data?.error || t("browse.job.submitFailed", { status: res.status }) });
         return;
       }
       if (data.status === "already_archived") {
-        setStatusMsg({ tone: "ok", text: "Archive already published — reloading page…" });
+        setStatusMsg({ tone: "ok", text: t("browse.pending.already") });
         window.location.reload();
         return;
       }
       setStatusMsg({
         tone: "ok",
-        text: `Enqueued ${modelId} (${humanSize(data.job?.bytesTotal || 0)}, ${data.job?.filesTotal || 0} files).`,
+        text: t("browse.job.enqueued", {
+          name: modelId,
+          size: humanSize(data.job?.bytesTotal || 0),
+          files: data.job?.filesTotal || 0,
+        }),
       });
       void pollQueue();
     } catch (err) {
       setStatusMsg({
         tone: "danger",
-        text: err instanceof Error ? err.message : "Network error",
+        text: err instanceof Error ? err.message : t("browse.pending.networkError"),
       });
     } finally {
       setEnqueuing(false);
@@ -165,16 +171,18 @@ export default function ArchivePendingCard({
           <Badge tone={job?.status === "running" ? "verified" : job?.status === "queued" ? "claimed" : "info"}>
             <HardDrive className="w-3 h-3" aria-hidden="true" />
             {job?.status === "running"
-              ? "Archiving Live"
+              ? t("browse.pending.archiving")
               : job?.status === "queued"
-                ? `In Archival Queue${queuePos ? ` · #${queuePos}` : ""}`
+                ? queuePos
+                  ? t("browse.pending.inQueuePos", { position: queuePos })
+                  : t("browse.pending.inQueue")
                 : job?.status === "completed"
-                  ? "Archive Published"
-                  : "Not Yet Archived"}
+                  ? t("browse.pending.published")
+                  : t("browse.pending.notYet")}
           </Badge>
           {job?.lane && (
             <Badge tone={job.lane === "fast" ? "info" : "claimed"}>
-              {job.lane === "fast" ? "fast lane" : "heavy lane"}
+              {job.lane === "fast" ? t("browse.lane.fast") : t("browse.lane.heavy")}
             </Badge>
           )}
         </div>
@@ -186,17 +194,17 @@ export default function ArchivePendingCard({
       {checkingQueue ? (
         <div className="flex items-center gap-2 font-mono text-xs text-ink-dim">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" aria-hidden="true" />
-          Checking live archival queue…
+          {t("browse.pending.checkingQueue")}
         </div>
       ) : job?.status === "running" ? (
         <div className="space-y-3 rounded border border-primary/40 bg-panel-subtle p-4">
           <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-xs">
             <span className="inline-flex items-center gap-2 text-ink font-semibold">
               <Activity className="w-4 h-4 text-primary animate-pulse" aria-hidden="true" />
-              Zero-disk RAM stream-hashing in progress
+              {t("browse.pending.streaming")}
             </span>
             <span className="text-primary tabular-nums">
-              {job.mbPerSec > 0 ? `${job.mbPerSec.toFixed(1)} MiB/s` : "connecting…"}
+              {job.mbPerSec > 0 ? `${job.mbPerSec.toFixed(1)} MiB/s` : t("browse.job.connecting")}
             </span>
           </div>
           {(() => {
@@ -212,8 +220,8 @@ export default function ArchivePendingCard({
                 <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-dim">
                   <span className="tabular-nums">
                     {humanSize(job.bytesDone)} / {humanSize(job.bytesTotal)} ({pct.toFixed(1)}%) ·{" "}
-                    {job.filesDone}/{job.filesTotal} files
-                    {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
+                    {job.filesDone}/{job.filesTotal} {t("browse.unit.files")}
+                    {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} ${t("browse.unit.reused")}`}
                   </span>
                   {job.currentFile && (
                     <span className="text-ink-faint break-all">{job.currentFile}</span>
@@ -223,32 +231,39 @@ export default function ArchivePendingCard({
             );
           })()}
           <p className="font-mono text-[11px] text-ink-faint">
-            Verifying upstream SHA-256 digests and computing BEP-52 hybrid v1+v2 Merkle roots. This page updates automatically.
+            {t("browse.pending.verify")}
           </p>
         </div>
       ) : job?.status === "queued" ? (
         <div className="space-y-2.5 rounded border border-edge-strong bg-panel-subtle p-4 font-mono text-xs">
           <div className="flex items-center gap-2 text-ink font-semibold">
             <Clock className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
-            Queued for zero-disk archival{queuePos ? ` (position #${queuePos})` : ""}
+            {queuePos
+              ? t("browse.pending.queuedPos", { position: queuePos })
+              : t("browse.pending.queued")}
           </div>
           <div className="text-ink-dim">
-            {job.type} @ {job.commitSha.slice(0, 12)} · {job.filesTotal} files ·{" "}
-            {humanSize(job.bytesTotal)}
+            {t("browse.job.meta", {
+              type: t(job.type === "dataset" ? "browse.type.datasetLower" : "browse.type.modelLower"),
+              revision: job.commitSha.slice(0, 12),
+              files: job.filesTotal,
+              size: humanSize(job.bytesTotal),
+            })}
           </div>
           <p className="text-[11px] text-ink-faint">
-            Our worker is hashing upstream jobs right now and will automatically sign and publish the Nostr{" "}
-            <code className="text-ink-dim">kind:2003</code> event when this finishes.
+            {t("browse.pending.workerBefore")}{" "}
+            <code className="text-ink-dim">kind:2003</code>{" "}
+            {t("browse.pending.workerAfter")}
           </p>
         </div>
       ) : job?.status === "completed" ? (
         <div className="space-y-3 rounded border border-ok/40 bg-ok-tint p-4 font-mono text-xs text-ok">
           <div className="flex items-center gap-2 font-semibold">
             <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            Archival complete — signed event published to Nostr relays!
+            {t("browse.pending.complete")}
           </div>
           <Button variant="primary" size="sm" onClick={() => window.location.reload()}>
-            Load Archive Page
+            {t("browse.pending.loadPage")}
           </Button>
         </div>
       ) : (
@@ -256,13 +271,15 @@ export default function ArchivePendingCard({
           {job?.status === "failed" && job.error && (
             <div className="flex items-start gap-2 rounded border border-danger/40 bg-danger-tint p-3 font-mono text-xs text-danger">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Previous attempt failed: {job.error}</span>
+              <span>{t("browse.pending.failedPrefix", { error: job.error })}</span>
             </div>
           )}
           <p className="font-mono text-xs text-ink-dim leading-relaxed">
-            No signed Nostr <code className="text-ink">kind:2003</code> event exists for{" "}
-            <code className="text-ink">{modelId}</code> yet. Enqueue it to stream-hash every file in
-            RAM (zero disk), verify SHA-256 digests, and publish a permanent BEP-52 archive.
+            {t("browse.pending.explainBefore")}{" "}
+            <code className="text-ink">kind:2003</code>{" "}
+            {t("browse.pending.explainMid")}{" "}
+            <code className="text-ink">{modelId}</code>
+            {t("browse.pending.explainAfter")}
           </p>
           {!onion && (
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -270,12 +287,12 @@ export default function ArchivePendingCard({
                 {enqueuing ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                    Checking…
+                    {t("browse.job.checking")}
                   </>
                 ) : (
                   <>
                     <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    Archive {modelId} Now
+                    {t("browse.pending.archiveNow", { modelId })}
                   </>
                 )}
               </Button>
@@ -285,7 +302,7 @@ export default function ArchivePendingCard({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded border border-edge-strong bg-panel-subtle px-3 py-2 font-mono text-xs font-semibold text-ink-dim hover:border-primary hover:text-primary transition-colors"
               >
-                View on Hugging Face
+                {t("browse.pending.viewHf")}
                 <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
             </div>
@@ -309,11 +326,11 @@ export default function ArchivePendingCard({
 
       <div className="flex items-center justify-between gap-3 flex-wrap pt-3 border-t border-edge font-mono text-xs">
         <Link to="/archive" className="inline-flex items-center gap-1 text-primary font-semibold hover:underline">
-          View live archival queue
+          {t("browse.pending.viewQueue")}
           <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
         </Link>
         <Link to="/discover" className="text-ink-dim hover:text-primary transition-colors">
-          ← Browse catalog
+          {t("browse.pending.browse")}
         </Link>
       </div>
     </Panel>

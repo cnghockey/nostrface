@@ -2,7 +2,16 @@
 import { ShieldCheck, ShieldAlert, Network, HelpCircle } from "lucide-react";
 import type { ModelType } from "@nostrface/core";
 import type { ModelHealth } from "../lib/health";
+import { useT } from "../lib/i18n";
 import type { SocialRelation } from "../lib/socialGraph";
+import { localizedRelationDescription } from "./SocialDistanceBadge";
+
+function healthLabel(t: (key: string) => string, health: string): string {
+  if (health === "immortal" || health === "vulnerable" || health === "endangered") {
+    return t(`shell.health.${health}`);
+  }
+  return health;
+}
 
 const CLASS_STYLES: Record<string, { solid: string; outline: string; dot: string }> = {
   immortal: {
@@ -23,26 +32,28 @@ const CLASS_STYLES: Record<string, { solid: string; outline: string; dot: string
 };
 
 export function HealthBadge({ h, compact = false }: { h: ModelHealth; compact?: boolean }) {
+  const t = useT();
   if (h.source === "none" || !h.health) {
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel-elevated px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-faint whitespace-nowrap"
-        title="No tracker-scrape report seen on the configured relays"
+        title={t("shell.health.noReport")}
       >
         <HelpCircle className="w-3 h-3" aria-hidden="true" />
-        {compact ? "unknown" : "no swarm data"}
+        {compact ? t("shell.health.unknown") : t("shell.health.noData")}
       </span>
     );
   }
   const s = CLASS_STYLES[h.health];
+  const label = healthLabel(t, h.health);
   if (h.source === "trusted") {
     return (
       <span
         className={`inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${s.solid}`}
-        title={`Trusted tracker scrape (followed reporter): ${h.seeders} seeders / ${h.leechers} leechers`}
+        title={t("shell.health.trustedTitle", { seeders: h.seeders, leechers: h.leechers })}
       >
         <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
-        {h.health}
+        {label}
         {!compact && <span className="opacity-80">· {h.seeders}</span>}
       </span>
     );
@@ -50,24 +61,25 @@ export function HealthBadge({ h, compact = false }: { h: ModelHealth; compact?: 
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded border border-dashed px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${s.outline}`}
-      title="Claimed: reported by an unfollowed pubkey or self-reported by the publisher. Follow a scraper in Settings to mark reports as trusted."
+      title={t("shell.health.claimedTitle")}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} aria-hidden="true" />
-      {h.health}
+      {label}
       {!compact && <span className="opacity-80">· {h.seeders}</span>}
-      <span className="text-[9px] text-ink-faint">claimed</span>
+      <span className="text-[9px] text-ink-faint">{t("shell.health.claimed")}</span>
     </span>
   );
 }
 
 export function TypeBadge({ type }: { type: ModelType }) {
+  const t = useT();
   return type === "dataset" ? (
     <span className="inline-flex items-center rounded border border-info/50 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap">
-      dataset
+      {t("shell.type.dataset")}
     </span>
   ) : (
     <span className="inline-flex items-center rounded border border-edge-strong bg-panel-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim whitespace-nowrap">
-      model
+      {t("shell.type.model")}
     </span>
   );
 }
@@ -83,6 +95,8 @@ export function TrustBadge({
   relation?: SocialRelation | null;
   publisherName?: string | null;
 }) {
+  const t = useT();
+  const relationLabel = relation ? localizedRelationDescription(relation) : null;
   const isOvermuted = Boolean(relation?.isOvermuted);
   const isDirect = Boolean(
     followed || relation?.isFollowed || (relation?.distance !== null && relation?.distance !== undefined && relation.distance <= 1),
@@ -93,10 +107,10 @@ export function TrustBadge({
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-danger/50 bg-danger-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger whitespace-nowrap"
-        title={relation?.description ?? "Publisher has more mutes than follows in the social graph"}
+        title={relationLabel ?? t("shell.trust.overmutedFallback")}
       >
         <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-        overmuted
+        {t("shell.trust.overmuted")}
       </span>
     );
   }
@@ -106,10 +120,12 @@ export function TrustBadge({
         className={`inline-flex items-center gap-1 rounded border border-ok/50 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok whitespace-nowrap ${
           publisherName ? "" : "uppercase tracking-wider"
         }`}
-        title={`${relation?.description ?? "Followed publisher"} · SHA-256 hashes published for every file`}
+        title={t("shell.trust.followedHashes", {
+          description: relationLabel ?? t("shell.trust.followedPublisher"),
+        })}
       >
         <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
-        {publisherName || "following"}
+        {publisherName || t("shell.trust.following")}
       </span>
     );
   }
@@ -117,10 +133,10 @@ export function TrustBadge({
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-info/50 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap"
-        title={relation?.description ?? "Publisher is in your Web-of-Trust follow list"}
+        title={relationLabel ?? t("shell.trust.wotTitle")}
       >
         <Network className="w-3 h-3" aria-hidden="true" />
-        web-of-trust
+        {t("shell.trust.wot")}
       </span>
     );
   }
@@ -128,10 +144,12 @@ export function TrustBadge({
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-ok/45 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
-        title={`${relation?.description ?? "2nd degree in social graph"} · SHA-256 hashes published`}
+        title={t("shell.trust.secondHashes", {
+          description: relationLabel ?? t("shell.social.secondDegree"),
+        })}
       >
         <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-        wot · 2nd
+        {t("shell.trust.wot2nd")}
       </span>
     );
   }
@@ -139,20 +157,22 @@ export function TrustBadge({
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-info/45 bg-info-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-info whitespace-nowrap"
-        title={relation?.description ?? "2nd degree in social graph"}
+        title={relationLabel ?? t("shell.social.secondDegree")}
       >
         <Network className="w-3 h-3" aria-hidden="true" />
-        2nd deg
+        {t("shell.social.tagSecond")}
       </span>
     );
   }
   if (hashesPublished) {
-    const graphNote =
-      relation && relation.distance !== null ? ` · ${relation.description}` : " (publisher not yet followed)";
+    const title =
+      relation && relation.distance !== null
+        ? t("shell.trust.hashesWithGraph", { description: localizedRelationDescription(relation) })
+        : t("shell.trust.hashesUnfollowed");
     return (
       <span
         className="inline-flex items-center gap-1 rounded border border-ok/40 bg-ok-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok whitespace-nowrap"
-        title={`SHA-256 hashes published for every file${graphNote}`}
+        title={title}
       >
         <ShieldCheck className="w-3 h-3" aria-hidden="true" />
         sha-256
@@ -162,10 +182,10 @@ export function TrustBadge({
   return (
     <span
       className="inline-flex items-center gap-1 rounded border border-warn/50 bg-warn-tint px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-warn whitespace-nowrap"
-      title="Missing per-file SHA-256 hashes"
+      title={t("shell.trust.missing")}
     >
       <ShieldAlert className="w-3 h-3" aria-hidden="true" />
-      unverified
+      {t("shell.trust.unverified")}
     </span>
   );
 }

@@ -4,6 +4,7 @@
  */
 import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { PAGE_SIZES } from "../lib/facets";
+import { useT } from "../lib/i18n";
 
 export default function Pager({
   page,
@@ -26,6 +27,7 @@ export default function Pager({
   onPer?: (n: number) => void;
   onLoadOlder: () => void;
 }) {
+  const t = useT();
   const last = page >= pages;
   const from = total === 0 ? 0 : (page - 1) * per + 1;
   const to = Math.min(total, page * per);
@@ -42,13 +44,13 @@ export default function Pager({
   return (
     <nav
       className="flex items-center justify-between gap-3 flex-wrap rounded border border-edge bg-panel px-3.5 py-2.5"
-      aria-label="Pagination"
+      aria-label={t("shell.pager.aria")}
     >
       {/* Left: Per page selector + range */}
       <div className="flex items-center gap-3 flex-wrap">
         {onPer && (
           <div className="flex items-center gap-1 font-mono text-[11px]">
-            <span className="text-ink-faint uppercase tracking-wider mr-1">Per page:</span>
+            <span className="text-ink-faint uppercase tracking-wider mr-1">{t("shell.pager.perPage")}</span>
             {PAGE_SIZES.map((n) => (
               <button
                 key={n}
@@ -67,7 +69,7 @@ export default function Pager({
           </div>
         )}
         <span className="font-mono text-[11px] text-ink-faint tabular-nums">
-          {from}–{to} of {total}
+          {t("shell.pager.range", { from, to, total })}
           {hasMore ? "+" : ""}
         </span>
       </div>
@@ -79,7 +81,7 @@ export default function Pager({
           className={btn}
           disabled={page <= 1}
           onClick={() => onPage(page - 1)}
-          aria-label="Previous page"
+          aria-label={t("shell.pager.prev")}
         >
           <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
@@ -103,7 +105,7 @@ export default function Pager({
           className={btn}
           disabled={last}
           onClick={() => onPage(page + 1)}
-          aria-label="Next page"
+          aria-label={t("shell.pager.next")}
         >
           <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
@@ -122,11 +124,11 @@ export default function Pager({
               className={`w-3.5 h-3.5 ${loadingOlder ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
-            {loadingOlder ? "Fetching older…" : "Load older from relays"}
+            {loadingOlder ? t("shell.pager.fetching") : t("shell.pager.loadOlder")}
           </button>
         ) : (
           <span className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">
-            end of relay feed
+            {t("shell.pager.end")}
           </span>
         )}
       </div>

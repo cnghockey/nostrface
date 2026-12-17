@@ -135,12 +135,18 @@ const SUNLIT_FOREST: ForestSkinDef = {
     metalness: 0.0,
     roughness: 0.9,
   },
-  fog: { color: 0xcce3ef, density: 0.0042 },
-  sky: { top: 0x5c9fd1, bottom: 0xddeeff },
-  ground: 0x6f9458,
+  fog: { color: 0x89adb0, density: 0.003 },
+  sky: { top: 0x548bb4, bottom: 0xa2bfca },
+  ground: 0x49683e,
   rolePalette: { base: 0x34d399, derivative: 0x38bdf8, quant: 0xc084fc, external: 0xfbbf24 },
-  bloom: { strength: 0.18, radius: 0.3, threshold: 0.72 },
+  bloom: { strength: 0, radius: 0.3, threshold: 0.95 },
 };
+
+/** Keep at least 69% of tree contrast at 100 units even in heavy daylight rain. */
+export function forestFogDensity(skin: ForestSkinDef, weatherDensity: number): number {
+  if (skin.id !== "sunlit-forest") return weatherDensity;
+  return Math.min(0.006, skin.fog.density + Math.max(0, weatherDensity - 0.0072) * 0.25);
+}
 
 /** Forest "Pandora Night" — mirrors CatalogTree night/pandora palette (existing). */
 const PANDORA_NIGHT: ForestSkinDef = {
@@ -169,16 +175,16 @@ const CYBER_MECH_FOREST: ForestSkinDef = {
   label: "Cyber Mech Forest",
   texture: {
     kind: "circuit-leaf",
-    leafColors: [0x0ff5c8, 0x0b5f52, 0x04211d],
+    leafColors: [0xff933b, 0x764325, 0x1c2430],
     barkColors: [0x2b3440, 0x0d1117],
-    emissive: { color: 0x00e5ff, strength: 0.85 },
+    emissive: { color: 0xff671c, strength: 0.95 },
     metalness: 0.9,
     roughness: 0.28,
   },
-  fog: { color: 0x02060c, density: 0.0075 },
-  sky: { top: 0x010409, bottom: 0x061a24 },
-  ground: 0x0a1016,
-  rolePalette: { base: 0x00e5ff, derivative: 0x0ff5c8, quant: 0xff2ea6, external: 0xffc400 },
+  fog: { color: 0x211828, density: 0.0075 },
+  sky: { top: 0x040816, bottom: 0x97432a },
+  ground: 0x151c28,
+  rolePalette: { base: 0xff7626, derivative: 0x00dfff, quant: 0xff2ea6, external: 0xffc400 },
   bloom: { strength: 0.52, radius: 0.42, threshold: 0.38 },
 };
 
@@ -195,9 +201,9 @@ const ABYSS_CORAL_FOREST: ForestSkinDef = {
     metalness: 0.02,
     roughness: 0.6,
   },
-  fog: { color: 0x02131f, density: 0.0105 },
-  sky: { top: 0x010a14, bottom: 0x04121f },
-  ground: 0x081420,
+  fog: { color: 0x064458, density: 0.0105 },
+  sky: { top: 0x188aab, bottom: 0x064458 },
+  ground: 0x103c46,
   rolePalette: { base: 0xff7e6b, derivative: 0x4dd0e1, quant: 0xba68c8, external: 0xffd54f },
   bloom: { strength: 0.36, radius: 0.5, threshold: 0.5 },
 };

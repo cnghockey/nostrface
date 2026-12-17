@@ -1,6 +1,7 @@
 /** Formatting helpers: human file sizes, hash/metadata truncation, relative time, CLI snippets. */
 import { nip19 } from "nostr-tools";
 import type { ParsedModelEvent } from "@nostrface/core";
+import { getLocale, t } from "./i18n";
 
 export function humanSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
@@ -40,6 +41,14 @@ export function truncPubkey(pubkey: string): string {
 
 export function relativeTime(unixSeconds: number, nowMs = Date.now()): string {
   const diff = Math.max(0, Math.floor(nowMs / 1000) - unixSeconds);
+  if (getLocale() !== "en") {
+    if (diff < 45) return t("time.justNow");
+    if (diff < 3600) return t("time.minutes", { count: Math.max(1, Math.floor(diff / 60)) });
+    if (diff < 86400) return t("time.hours", { count: Math.max(1, Math.floor(diff / 3600)) });
+    if (diff < 86400 * 30) return t("time.days", { count: Math.max(1, Math.floor(diff / 86400)) });
+    if (diff < 86400 * 365) return t("time.months", { count: Math.max(1, Math.floor(diff / (86400 * 30))) });
+    return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
+  }
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;

@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Orbit, Sparkles } from "lucide-react";
 import { humanSize } from "../lib/format";
+import { tCount, useT } from "../lib/i18n";
 
 interface Swarm3DPreviewCardProps {
   total: number;
@@ -53,6 +54,7 @@ export default function Swarm3DPreviewCard({
   leechers,
   p2pLive,
 }: Swarm3DPreviewCardProps) {
+  const t = useT();
   const hostRef = useRef<HTMLAnchorElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef({ tx: 0, ty: 0, x: 0, y: 0 });
@@ -346,8 +348,8 @@ export default function Swarm3DPreviewCard({
         pointerRef.current.tx = 0;
         pointerRef.current.ty = 0;
       }}
-      className="group relative block overflow-hidden rounded border border-primary/35 hover:border-primary bg-[#060a09] shadow-sm transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-      aria-label="Launch interactive 3D Swarm Galaxy"
+      className="group relative block h-full min-h-[320px] overflow-hidden rounded border border-primary/35 hover:border-primary bg-[#060a09] shadow-sm transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      aria-label={t("home.galaxy.aria")}
     >
       {/* Live animated 3D perspective canvas */}
       <canvas
@@ -376,49 +378,59 @@ export default function Swarm3DPreviewCard({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 p-5 sm:p-7 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+      <div className="relative z-10 flex h-full min-h-[320px] flex-col justify-between gap-5 p-5 sm:p-6">
         <div className="space-y-3 max-w-xl">
           <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-[#0a1410]/90 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-widest text-[#39ff88]">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#39ff88] opacity-75" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-[#39ff88]" />
             </span>
-            Interactive WebGL 3D Topology
+            {t("home.galaxy.badge")}
           </div>
 
           <div className="space-y-1.5">
             <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#e6ede8] flex items-center gap-2.5">
               <Orbit className="w-5 h-5 text-[#39ff88] shrink-0" aria-hidden="true" />
-              <span>Explore the Live Swarm Galaxy</span>
+              <span>{t("home.galaxy.title")}</span>
             </h2>
             <p className="text-xs sm:text-sm text-[#9db1a4] leading-relaxed">
-              Fly through every indexed open-weight constellation in real time — inspect peer flows, filter endangered swarms, and copy verified <code className="text-[#39ff88] font-mono text-[11px]">nf pull</code> / <code className="text-[#39ff88] font-mono text-[11px]">nf run</code> commands directly in 3D.
+              {t("home.galaxy.bodyBefore")}{" "}
+              <code className="text-[#39ff88] font-mono text-[11px]">nf pull</code>
+              {" / "}
+              <code className="text-[#39ff88] font-mono text-[11px]">nf run</code>{" "}
+              {t("home.galaxy.bodyAfter")}
             </p>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap font-mono text-[11px] text-[#9db1a4] tabular-nums">
             <span className="text-[#e6ede8] font-semibold">
-              {total > 0 ? total.toLocaleString() : "—"} nodes
+              {total > 0
+                ? tCount("home.galaxy.nodes", total, { n: total.toLocaleString() })
+                : t("home.galaxy.nodesEmpty")}
             </span>
             <span className="opacity-40">·</span>
             <span>{bytes > 0 ? humanSize(bytes) : "—"}</span>
             <span className="opacity-40">·</span>
-            <span className="text-[#39ff88]">{seeders.toLocaleString()} seeders</span>
+            <span className="text-[#39ff88]">
+              {tCount("home.galaxy.seeders", seeders, { n: seeders.toLocaleString() })}
+            </span>
             <span className="opacity-40">·</span>
-            <span className="text-[#ffb000]">{leechers.toLocaleString()} leechers</span>
+            <span className="text-[#ffb000]">
+              {tCount("home.galaxy.leechers", leechers, { n: leechers.toLocaleString() })}
+            </span>
             {p2pLive > 0 && (
               <>
                 <span className="opacity-40 hidden sm:inline">·</span>
-                <span className="text-[#4dd8ff] hidden sm:inline">{p2pLive} live P2P swarms</span>
+                <span className="text-[#4dd8ff] hidden sm:inline">{tCount("home.galaxy.p2p", p2pLive)}</span>
               </>
             )}
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end gap-3 shrink-0">
+        <div className="flex flex-col items-start gap-3">
           <span className="inline-flex items-center gap-2 rounded bg-[#39ff88] px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-[#04190c] shadow-[0_0_24px_rgba(57,255,136,0.28)] group-hover:bg-[#63ffa0] group-hover:shadow-[0_0_32px_rgba(57,255,136,0.45)] transition-all">
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            Launch 3D Swarm
+            {t("home.galaxy.launch")}
             <ArrowRight
               className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1"
               aria-hidden="true"
@@ -428,19 +440,19 @@ export default function Swarm3DPreviewCard({
           <div className="flex items-center gap-2.5 font-mono text-[10px] text-[#9db1a4]">
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-[#39ff88]" />
-              Immortal
+              {t("home.galaxy.immortal")}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ffb000]" />
-              Vulnerable
+              {t("home.galaxy.vulnerable")}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ff5566]" />
-              Endangered
+              {t("home.galaxy.endangered")}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-[#4dd8ff]" />
-              WebSeed
+              {t("home.galaxy.webseed")}
             </span>
           </div>
         </div>

@@ -9,6 +9,7 @@ import {
   __setSkinStorageForTest,
   effectiveSkinId,
   forestSkinValid,
+  forestFogDensity,
   galaxyPaletteValid,
   hexCss,
   isSkinId,
@@ -299,3 +300,12 @@ it("hexCss formats 0xRRGGBB for canvas painting", () => {
 
 /* Reference imported lazily to keep the identity check honest. */
 import { DEFAULT_SWARM3D_PALETTE as DEFAULT_SWARM3D_PALETTE_REFERENCE } from "./swarm3d";
+it("keeps distant trees visible in Sunlit rain without changing night fog", () => {
+  const day = resolveSkin("sunlit-forest", "forest") as ForestSkinDef;
+  const night = resolveSkin("pandora-night", "forest") as ForestSkinDef;
+  const rain = forestFogDensity(day, 0.02);
+  expect(rain).toBeGreaterThan(forestFogDensity(day, 0.0072));
+  expect(Math.exp(-((100 * rain) ** 2))).toBeGreaterThan(0.69);
+  expect(day.bloom.strength).toBe(0);
+  expect(forestFogDensity(night, 0.02)).toBe(0.02);
+});

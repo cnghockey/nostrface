@@ -101,16 +101,53 @@
   </head>
   <body>
     <main class="card">
-      <span class="code">HTTP 404 // NOT FOUND</span>
-      <h1>Route not in swarm.</h1>
-      <p>
+      <span class="code" id="nf-code">HTTP 404 // NOT FOUND</span>
+      <h1 id="nf-title">Route not in swarm.</h1>
+      <p id="nf-body">
         This path does not exist on NostrFace. Browse indexed open-weight models and datasets on the decentralized catalog or return home.
       </p>
       <div class="actions">
-        <a class="btn" href="/">Home</a>
-        <a class="btn2" href="/discover">Discover Catalog</a>
-        <a class="btn2" href="/cli">CLI &amp; Node</a>
+        <a class="btn" id="nf-home" href="/">Home</a>
+        <a class="btn2" id="nf-discover" href="/discover">Discover Catalog</a>
+        <a class="btn2" id="nf-cli" href="/cli">CLI &amp; Node</a>
       </div>
     </main>
+    <script>
+      (function () {
+        var copy = {
+          fr: ["HTTP 404 // INTROUVABLE", "Route absente de l'essaim.", "Ce chemin n'existe pas sur NostrFace. Parcourez le catalogue décentralisé ou rentrez à l'accueil.", "Accueil", "Catalogue", "CLI et nœud"],
+          de: ["HTTP 404 // NICHT GEFUNDEN", "Route nicht im Schwarm.", "Dieser Pfad existiert auf NostrFace nicht. Durchsuchen Sie den dezentralen Katalog oder kehren Sie zur Startseite zurück.", "Start", "Katalog", "CLI und Node"],
+          zh: ["HTTP 404 // 未找到", "蜂群中没有这条路径。", "NostrFace 上不存在此路径。浏览去中心化目录，或返回首页。", "首页", "目录", "CLI 与节点"]
+        };
+        var supported = { en: 1, fr: 1, de: 1, zh: 1 };
+        var stored = null;
+        try { stored = localStorage.getItem("openweights:locale"); } catch (e) {}
+        var lang = supported[stored] ? stored : "";
+        if (!lang) {
+          var tags = [];
+          if (navigator.languages && navigator.languages.length) {
+            for (var n = 0; n < navigator.languages.length; n++) tags.push(navigator.languages[n]);
+          } else if (navigator.language) {
+            tags.push(navigator.language);
+          }
+          var ua = navigator.userAgent || "";
+          var uaLang = ua.match(/\b(?:lang|locale|language)[/:=]([a-z]{2})(?:[-_][a-z]{2,4})?\b/i);
+          if (uaLang) tags.push(uaLang[1]);
+          for (var t = 0; t < tags.length && !lang; t++) {
+            var base = String(tags[t] || "").toLowerCase().split("-")[0].split("_")[0];
+            if (supported[base]) lang = base;
+          }
+        }
+        if (!lang) lang = "en";
+        var row = copy[lang];
+        if (!row) return;
+        document.documentElement.lang = lang === "zh" ? "zh-Hans" : lang;
+        var ids = ["nf-code", "nf-title", "nf-body", "nf-home", "nf-discover", "nf-cli"];
+        for (var i = 0; i < ids.length; i++) {
+          var el = document.getElementById(ids[i]);
+          if (el) el.textContent = row[i];
+        }
+      })();
+    </script>
   </body>
 </html>

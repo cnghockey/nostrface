@@ -18,18 +18,21 @@ import NostrFaceLogo from "./NostrFaceLogo";
 import UserAvatar from "./UserAvatar";
 import SocialDistanceBadge from "./SocialDistanceBadge";
 import { openCommandPalette } from "./CommandPalette";
+import { LocaleToggle } from "./LocaleToggle";
+import { useT } from "../lib/i18n";
 
 const NAV_ITEMS = [
-  { to: "/models", label: "Models", end: false },
-  { to: "/datasets", label: "Datasets", end: false },
-  { to: "/swarm", label: "Swarm", end: false },
-  { to: "/archive", label: "Archive", end: false },
-  { to: "/publish", label: "Publish", end: false },
-  { to: "/cli", label: "CLI", end: false },
-  { to: "/guides", label: "Guides", end: false },
+  { to: "/models", labelKey: "shell.nav.models", end: false },
+  { to: "/datasets", labelKey: "shell.nav.datasets", end: false },
+  { to: "/swarm", labelKey: "shell.nav.swarm", end: false },
+  { to: "/archive", labelKey: "shell.nav.archive", end: false },
+  { to: "/publish", labelKey: "shell.nav.publish", end: false },
+  { to: "/cli", labelKey: "shell.nav.cli", end: false },
+  { to: "/guides", labelKey: "shell.nav.guides", end: false },
 ];
 
 export default function TopNavBar() {
+  const t = useT();
   const [identity, setIdentity] = useState<string | null>(null);
   const [nip07, setNip07] = useState(false);
   const [relayStats, setRelayStats] = useState<{ online: number; total: number; checking: boolean }>({
@@ -137,6 +140,13 @@ export default function TopNavBar() {
     return routerActive;
   };
   const isSettingsActive = location.pathname.startsWith("/settings");
+  const identityLabel = identity
+    ? t("shell.nav.identityTitle", {
+        name: myLabel,
+        source: nip07 ? "NIP-07" : t("shell.nav.localKey"),
+        npub: myNpub,
+      })
+    : "";
 
   const linkCls = (to: string) => ({ isActive }: { isActive: boolean }) =>
     `ow-nav-link inline-flex items-center h-14 px-2.5 font-mono text-xs font-medium tracking-wide whitespace-nowrap transition-colors ${
@@ -147,7 +157,7 @@ export default function TopNavBar() {
     <header className="sticky top-0 z-30 border-b border-edge bg-panel/95 backdrop-blur">
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6 h-14 flex items-center gap-4">
         {/* Brand */}
-        <Link to="/" aria-label="NostrFace Home" className="nf-brand flex items-center gap-2.5 shrink-0 group">
+        <Link to="/" aria-label={t("shell.nav.homeAria")} className="nf-brand flex items-center gap-2.5 shrink-0 group">
           <NostrFaceLogo size={28} className="ow-glow rounded" />
           <span className="font-display text-base font-bold tracking-tight text-ink">
             NostrFace
@@ -158,10 +168,10 @@ export default function TopNavBar() {
         </Link>
 
         {/* Primary nav (desktop) */}
-        <nav className="hidden lg:flex items-center gap-0.5 ml-2" aria-label="Primary">
+        <nav className="hidden lg:flex items-center gap-0.5 ml-2" aria-label={t("shell.nav.primaryAria")}>
           {NAV_ITEMS.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={linkCls(item.to)}>
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
         </nav>
@@ -172,11 +182,11 @@ export default function TopNavBar() {
             type="button"
             onClick={openCommandPalette}
             className="inline-flex items-center gap-2 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-primary/60 hover:text-ink transition-colors cursor-pointer"
-            title="Quick search (/ or Cmd+K)"
-            aria-label="Open global search palette"
+            title={t("shell.nav.searchTitle")}
+            aria-label={t("shell.nav.searchAria")}
           >
             <SearchIcon className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-            <span className="hidden md:inline">Search</span>
+            <span className="hidden md:inline">{t("shell.nav.search")}</span>
             <kbd className="hidden sm:inline-flex items-center rounded border border-edge-strong bg-panel px-1 py-0.5 text-[10px] text-ink-faint leading-none">
               /
             </kbd>
@@ -185,20 +195,21 @@ export default function TopNavBar() {
           <Link
             to="/settings#relays"
             className="inline-flex items-center gap-2 rounded border border-edge bg-panel-subtle px-2.5 py-1.5 font-mono text-[11px] text-ink-dim hover:border-edge-strong hover:text-ink transition-colors"
-            title={`${relayStats.online} of ${relayStats.total} configured Nostr relays reachable`}
+            title={t("shell.nav.relaysTitle", { online: relayStats.online, total: relayStats.total })}
           >
             <StatusDot state={relayDot} />
             <span className="whitespace-nowrap">
               {relayStats.online}/{relayStats.total}
-              <span className="hidden sm:inline"> relays</span>
+              <span className="hidden sm:inline"> {t("shell.nav.relays")}</span>
             </span>
           </Link>
 
           {identity && (
             <Link
               to="/settings#keys"
-              className="hidden sm:inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-2 py-1 font-mono text-[11px] text-ink-dim hover:border-edge-strong hover:text-ink transition-colors max-w-[200px]"
-              title={`${myLabel} (${nip07 ? "NIP-07" : "Local key"} · ${myNpub})`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded border border-edge bg-panel-subtle px-1.5 py-1 font-mono text-[11px] text-ink-dim hover:border-edge-strong hover:text-ink transition-colors"
+              title={identityLabel}
+              aria-label={identityLabel}
             >
               <UserAvatar
                 pubkey={identity}
@@ -206,9 +217,6 @@ export default function TopNavBar() {
                 name={myLabel}
                 size={18}
               />
-              <span className={`truncate ${myExplicitName ? "text-ink font-medium" : "italic opacity-80"}`}>
-                {myLabel}
-              </span>
               {myRelation && <SocialDistanceBadge relation={myRelation} size={13} />}
               {nip07 && (
                 <span className="rounded bg-ok-tint text-ok px-1 text-[9px] font-semibold shrink-0">
@@ -225,8 +233,8 @@ export default function TopNavBar() {
                 ? "border-primary bg-primary-tint text-primary"
                 : "border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary"
             }`}
-            aria-label="Settings (Relays, Signer & Web of Trust)"
-            title="Settings (Relays, Signer & Web of Trust)"
+            aria-label={t("shell.nav.settingsAria")}
+            title={t("shell.nav.settingsAria")}
           >
             <SettingsIcon className="w-4 h-4" aria-hidden="true" />
           </Link>
@@ -236,7 +244,7 @@ export default function TopNavBar() {
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center w-8 h-8 rounded border border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary transition-colors"
-            aria-label="NostrFace on GitHub"
+            aria-label={t("shell.nav.githubAria")}
             title="github.com/nostrface/nostrface"
           >
             <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
@@ -244,12 +252,14 @@ export default function TopNavBar() {
             </svg>
           </a>
 
+          <LocaleToggle tone="chrome" />
+
           <button
             type="button"
             onClick={toggleQuick}
             className="inline-flex items-center justify-center w-8 h-8 rounded border border-edge bg-panel-subtle text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
-            aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            aria-label={resolved === "dark" ? t("shell.nav.themeLight") : t("shell.nav.themeDark")}
+            title={resolved === "dark" ? t("shell.nav.themeLight") : t("shell.nav.themeDark")}
           >
             {resolved === "dark" ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -262,7 +272,7 @@ export default function TopNavBar() {
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
             className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded border border-edge bg-panel-subtle text-ink-dim hover:text-ink cursor-pointer"
-            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-label={mobileOpen ? t("shell.nav.menuClose") : t("shell.nav.menuOpen")}
             aria-expanded={mobileOpen}
             aria-controls="mobile-primary-nav"
           >
@@ -279,7 +289,7 @@ export default function TopNavBar() {
       {mobileOpen && (
         <nav
           id="mobile-primary-nav"
-          aria-label="Mobile navigation"
+          aria-label={t("shell.nav.mobileAria")}
           className="lg:hidden border-t border-edge bg-panel px-4 py-3 space-y-1"
         >
           {NAV_ITEMS.map((item) => (
@@ -295,7 +305,7 @@ export default function TopNavBar() {
                 }`
               }
             >
-              {item.label}
+              {t(item.labelKey)}
             </NavLink>
           ))}
           <NavLink
@@ -308,13 +318,13 @@ export default function TopNavBar() {
               }`
             }
           >
-            Settings
+            {t("shell.nav.settings")}
           </NavLink>
           {identity && (
             <Link
               to="/settings#keys"
               className="flex items-center gap-2 rounded px-3 py-2 font-mono text-[11px] text-ink-dim border-t border-edge mt-2 pt-2.5"
-              title={`${myLabel} (${myNpub})`}
+              title={t("shell.nav.identityShort", { name: myLabel, npub: myNpub })}
             >
               <UserAvatar
                 pubkey={identity}

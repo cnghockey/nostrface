@@ -178,28 +178,29 @@ function seederHint(m: ParsedModelEvent): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export function lineageKey(m: ParsedModelEvent) {
+  return {
+    hash: m.infoHashHex.toLowerCase(),
+    type: m.type,
+    ref: normalizeModelRef(m.modelId),
+    base: normalizeModelRef(m.baseModel),
+    repo: baseRepoOf(m.modelId),
+    stem: extractFamilyStem(m.modelId),
+  };
+}
+
+export function relatedKeys(a: ReturnType<typeof lineageKey>, b: ReturnType<typeof lineageKey>): boolean {
+  if (a.hash === b.hash || a.type !== b.type) return false;
+  return Boolean(
+    (a.base && (a.base === b.ref || a.base === b.repo || a.base === b.base)) ||
+    (b.base && (b.base === a.ref || b.base === a.repo)) ||
+    (a.repo && a.repo === b.repo) ||
+    (a.stem && a.stem === b.stem)
+  );
+}
+
 export function isLineageRelated(a: ParsedModelEvent, b: ParsedModelEvent): boolean {
-  if (a.infoHashHex.toLowerCase() === b.infoHashHex.toLowerCase()) return false;
-  if (a.type !== b.type) return false;
-
-  const aRef = normalizeModelRef(a.modelId);
-  const bRef = normalizeModelRef(b.modelId);
-  const aBase = normalizeModelRef(a.baseModel);
-  const bBase = normalizeModelRef(b.baseModel);
-
-  if (aBase && (aBase === bRef || aBase === baseRepoOf(b.modelId))) return true;
-  if (bBase && (bBase === aRef || bBase === baseRepoOf(a.modelId))) return true;
-  if (aBase && bBase && aBase === bBase) return true;
-
-  const aRepo = baseRepoOf(a.modelId);
-  const bRepo = baseRepoOf(b.modelId);
-  if (aRepo && aRepo === bRepo) return true;
-
-  const aStem = extractFamilyStem(a.modelId);
-  const bStem = extractFamilyStem(b.modelId);
-  if (aStem && bStem && aStem === bStem) return true;
-
-  return false;
+  return relatedKeys(lineageKey(a), lineageKey(b));
 }
 
 export function buildModelLineage(

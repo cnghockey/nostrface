@@ -24,7 +24,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Badge, Button, Panel, inputClass } from "../components/ui";
-import { humanSize } from "../lib/format";
+import { humanSize, relativeTime } from "../lib/format";
+import { usePageTitle, useT } from "../lib/i18n";
 
 interface ArchiveJob {
   id: string;
@@ -78,16 +79,9 @@ interface QueueResponse {
   };
 }
 
-function relativeTime(sec: number | null): string {
-  if (!sec) return "—";
-  const delta = Math.max(0, Math.floor(Date.now() / 1000) - sec);
-  if (delta < 60) return `${delta}s ago`;
-  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
-  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
-  return `${Math.floor(delta / 86400)}d ago`;
-}
-
 export default function Archive() {
+  const t = useT();
+  usePageTitle(t("browse.archive.title"));
   const [searchParams] = useSearchParams();
   const [urlInput, setUrlInput] = useState(
     () => (searchParams.get("repo") ?? searchParams.get("url") ?? "").trim(),
@@ -150,17 +144,17 @@ export default function Archive() {
     }
     try {
       const res = await fetch(`${apiBase}/api/archive/queue`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(t("browse.archive.errorHttp", { status: res.status }));
       const data = (await res.json()) as QueueResponse;
-      if (!data.ok) throw new Error("Archiver returned an error");
+      if (!data.ok) throw new Error(t("browse.archive.errorArchiver"));
       setQueue(data);
       setLoadErr(null);
     } catch (err) {
-      setLoadErr(err instanceof Error ? err.message : "Unable to reach archiver queue");
+      setLoadErr(err instanceof Error ? err.message : t("browse.archive.errorUnreachable"));
     } finally {
       setLoading(false);
     }
-  }, [onion]);
+  }, [apiBase, onion, t]);
 
   useEffect(() => {
     void fetchQueue();
@@ -180,7 +174,7 @@ export default function Archive() {
     }
     setFeedback({
       tone: "info",
-      message: `Checking Hugging Face metadata & catalog for ${payload.url}…`,
+      message: t("browse.archive.checkingMeta", { url: payload.url }),
     });
     try {
       const res = await fetch(`${apiBase}/api/archive/enqueue`, {
@@ -192,25 +186,31 @@ export default function Archive() {
       if (!res.ok || !data.ok) {
         setFeedback({
           tone: "danger",
-          message: data?.error || `Submission failed (HTTP ${res.status})`,
+          message: data?.error || t("browse.job.submitFailed", { status: res.status }),
         });
         return;
       }
       if (data.status === "already_archived") {
         setFeedback({
           tone: "ok",
-          message: `Already archived at commit ${(data.existing?.revision || "").slice(0, 12)}.`,
+          message: t("browse.archive.already", {
+            revision: String(data.existing?.revision || "").slice(0, 12),
+          }),
           link: data.existing?.url,
         });
       } else if (data.status === "running") {
         setFeedback({
           tone: "info",
-          message: `${data.job?.repoId} is already streaming right now.`,
+          message: t("browse.archive.alreadyStreaming", { repo: data.job?.repoId ?? "" }),
         });
       } else {
         setFeedback({
           tone: "ok",
-          message: `Enqueued ${data.job?.repoId} (${humanSize(data.job?.bytesTotal || 0)}, ${data.job?.filesTotal || 0} files).`,
+          message: t("browse.job.enqueued", {
+            name: data.job?.repoId ?? "",
+            size: humanSize(data.job?.bytesTotal || 0),
+            files: data.job?.filesTotal || 0,
+          }),
         });
         if (opts?.clearInput) setUrlInput("");
       }
@@ -218,7 +218,7 @@ export default function Archive() {
     } catch (err) {
       setFeedback({
         tone: "danger",
-        message: err instanceof Error ? err.message : "Network error submitting job",
+        message: err instanceof Error ? err.message : t("browse.archive.networkError"),
       });
     } finally {
       if (opts?.retryJobId) {
@@ -269,16 +269,16 @@ export default function Archive() {
       <header className="text-center space-y-3 max-w-2xl mx-auto">
         <div className="inline-flex items-center gap-2 rounded border border-edge-strong bg-panel-subtle px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-primary">
           <HardDrive className="w-3 h-3" aria-hidden="true" />
-          Zero-Disk RAM Stream-Archiver · BEP-52 Hybrid + NIP-35
+          {t("browse.archive.kicker")}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-ink">
-          Archive a Hugging Face Repository
+          {t("browse.archive.title")}
         </h1>
         <p className="font-mono text-xs sm:text-sm text-ink-dim leading-relaxed">
-          Paste any public model, dataset, or <strong className="text-ink">subfolder URL</strong>{" "}
-          (<code className="text-ink">/tree/main/&lt;folder&gt;</code> for single-quant GGUF folders).
-          Workers stream-hash every file in RAM (zero disk), verify upstream LFS SHA-256 digests,
-          compute Canonical Packing v1 BEP-52 v1+v2 infohashes, and publish live to our relays.
+          {t("browse.archive.introLead")}{" "}
+          <strong className="text-ink">{t("browse.archive.introSubfolder")}</strong>{" "}
+          (<code className="text-ink">{t("browse.archive.introCode")}</code>
+          {t("browse.archive.introRest")}
         </p>
       </header>
 
@@ -286,9 +286,11 @@ export default function Archive() {
       <Panel className="p-4 sm:p-5 space-y-3">
         {onion ? (
           <div className="rounded border border-warn/40 bg-warn-tint p-3 font-mono text-xs text-warn">
-            The public clearnet archiver form is disabled on the Tor .onion mirror to avoid clearnet
-            leakage. Use <code className="text-ink">nf publish &lt;dir&gt; --from-hf org/repo</code>{" "}
-            locally or submit via clearnet <code className="text-ink">nostrface.co/archive</code>.
+            {t("browse.archive.onionLead")}{" "}
+            <code className="text-ink">{t("browse.archive.onionCmd")}</code>{" "}
+            {t("browse.archive.onionTail")}{" "}
+            <code className="text-ink">{t("browse.archive.onionHost")}</code>
+            {t("browse.archive.onionAfter")}
           </div>
         ) : (
           <form onSubmit={onSubmit} className="space-y-3">
@@ -297,8 +299,8 @@ export default function Archive() {
                 type="text"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="https://huggingface.co/org/repo  or  .../tree/main/subfolder"
-                aria-label="Hugging Face repository URL or org/repo"
+                placeholder={t("browse.archive.urlPlaceholder")}
+                aria-label={t("browse.archive.urlAria")}
                 className={`${inputClass} flex-1 min-w-0`}
                 disabled={submitting}
               />
@@ -306,19 +308,19 @@ export default function Archive() {
                 <select
                   value={repoType}
                   onChange={(e) => setRepoType(e.target.value as "model" | "dataset")}
-                  aria-label="Repository type"
+                  aria-label={t("browse.archive.repoType")}
                   className={`${inputClass} flex-1 sm:flex-none sm:w-28`}
                   disabled={submitting}
                 >
-                  <option value="model">Model</option>
-                  <option value="dataset">Dataset</option>
+                  <option value="model">{t("browse.type.model")}</option>
+                  <option value="dataset">{t("browse.type.dataset")}</option>
                 </select>
                 <input
                   type="text"
                   value={revision}
                   onChange={(e) => setRevision(e.target.value)}
-                  placeholder="main"
-                  aria-label="Git revision"
+                  placeholder={t("browse.archive.revisionPlaceholder")}
+                  aria-label={t("browse.archive.revisionAria")}
                   className={`${inputClass} flex-1 sm:flex-none sm:w-24`}
                   disabled={submitting}
                 />
@@ -331,12 +333,12 @@ export default function Archive() {
                   {submitting ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                      Checking…
+                      {t("browse.job.checking")}
                     </>
                   ) : (
                     <>
                       <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Enqueue
+                      {t("browse.archive.enqueue")}
                     </>
                   )}
                 </Button>
@@ -359,7 +361,7 @@ export default function Archive() {
                     to={feedback.link}
                     className="inline-flex items-center gap-1 font-semibold underline shrink-0"
                   >
-                    Open archive
+                    {t("browse.archive.open")}
                     <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 )}
@@ -369,10 +371,10 @@ export default function Archive() {
             <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-faint">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-ok" aria-hidden="true" />
-                User submissions always jump ahead of the trending auto-archiver.
+                {t("browse.archive.priority")}
               </span>
               <Link to="/publish" className="text-primary hover:underline">
-                Publishing local weights instead? → /publish
+                {t("browse.archive.publishInstead")}
               </Link>
             </div>
           </form>
@@ -384,13 +386,15 @@ export default function Archive() {
         <div className="flex items-center justify-between gap-3 flex-wrap rounded border border-edge bg-panel px-4 py-2.5 font-mono text-[11px]">
           <div className="flex items-center gap-2 flex-wrap text-ink-dim">
             <Flame className="w-3.5 h-3.5 text-warn shrink-0" aria-hidden="true" />
-            <span className="font-semibold text-ink">Trending Auto-Archiver:</span>
+            <span className="font-semibold text-ink">{t("browse.archive.trendingLabel")}</span>
             <Badge tone={queue.trending.enabled ? "verified" : "unverified"}>
-              {queue.trending.enabled ? "Active" : "Paused"}
+              {queue.trending.enabled ? t("browse.archive.active") : t("browse.archive.paused")}
             </Badge>
             <span>
-              Polls HF trending every {Math.round(queue.trending.intervalMs / 60_000)}m · last scan{" "}
-              {relativeTime(queue.trending.lastRunAt)}
+              {t("browse.archive.poll", {
+                minutes: Math.round(queue.trending.intervalMs / 60_000),
+                when: queue.trending.lastRunAt ? relativeTime(queue.trending.lastRunAt) : "—",
+              })}
             </span>
           </div>
           <button
@@ -399,7 +403,7 @@ export default function Archive() {
             className="inline-flex items-center gap-1 text-ink-faint hover:text-primary cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" aria-hidden="true" />
-            Refresh
+            {t("browse.archive.refresh")}
           </button>
         </div>
       )}
@@ -418,18 +422,18 @@ export default function Archive() {
                   <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     <Activity className="w-4 h-4 text-primary animate-pulse shrink-0" aria-hidden="true" />
                     <span className="font-mono text-sm font-bold text-ink break-all">{job.repoId}</span>
-                    <Badge tone="verified">streaming</Badge>
+                    <Badge tone="verified">{t("browse.archive.streaming")}</Badge>
                     {job.lane && (
                       <Badge tone={job.lane === "fast" ? "info" : "claimed"}>
-                        {job.lane === "fast" ? "fast lane" : "heavy lane"}
+                        {job.lane === "fast" ? t("browse.lane.fast") : t("browse.lane.heavy")}
                       </Badge>
                     )}
                     <Badge tone={job.source === "trending" ? "wot" : "info"}>
-                      {job.source === "trending" ? "trending" : "user"}
+                      {job.source === "trending" ? t("browse.archive.trending") : t("browse.archive.user")}
                     </Badge>
                   </div>
                   <span className="font-mono text-xs text-primary tabular-nums">
-                    {job.mbPerSec > 0 ? `${job.mbPerSec.toFixed(1)} MiB/s` : "connecting…"}
+                    {job.mbPerSec > 0 ? `${job.mbPerSec.toFixed(1)} MiB/s` : t("browse.job.connecting")}
                   </span>
                 </div>
 
@@ -443,8 +447,8 @@ export default function Archive() {
                   <div className="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] text-ink-dim">
                     <span className="tabular-nums">
                       {humanSize(job.bytesDone)} / {humanSize(job.bytesTotal)} ({pct.toFixed(1)}
-                      %) · {job.filesDone}/{job.filesTotal} files
-                      {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
+                      %) · {job.filesDone}/{job.filesTotal} {t("browse.unit.files")}
+                      {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} ${t("browse.unit.reused")}`}
                     </span>
                     {job.currentFile && (
                       <span className="text-ink-faint break-all">{job.currentFile}</span>
@@ -460,17 +464,21 @@ export default function Archive() {
       {/* Live Archival Queue & Completed History */}
       <Panel className="p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-base font-bold text-ink">Live Archival Queue</h2>
+          <h2 className="font-display text-base font-bold text-ink">{t("browse.archive.queueTitle")}</h2>
           <span className="font-mono text-xs text-ink-faint tabular-nums">
             {queue
-              ? `${queue.stats.running} running · ${queue.stats.queued} queued · ${queue.stats.completed} completed`
-              : `${totalShown} jobs`}
+              ? t("browse.archive.stats", {
+                  running: queue.stats.running,
+                  queued: queue.stats.queued,
+                  completed: queue.stats.completed,
+                })
+              : t("browse.archive.jobs", { count: totalShown })}
           </span>
         </div>
 
         {loading && (
           <div className="py-8 text-center font-mono text-xs text-ink-faint">
-            Loading live archival queue…
+            {t("browse.archive.loading")}
           </div>
         )}
 
@@ -482,7 +490,7 @@ export default function Archive() {
 
         {!loading && !loadErr && queued.length === 0 && history.length === 0 && actives.length === 0 && (
           <div className="py-8 text-center font-mono text-xs text-ink-faint">
-            Queue is idle. Paste any public Hugging Face model or dataset above to archive it.
+            {t("browse.archive.idle")}
           </div>
         )}
 
@@ -490,7 +498,7 @@ export default function Archive() {
         {queued.length > 0 && (
           <div className="space-y-2">
             <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              Waiting in Queue ({queued.length})
+              {t("browse.archive.waiting", { count: queued.length })}
             </div>
             <div className="space-y-2">
               {queued.map((job, idx) => (
@@ -505,17 +513,21 @@ export default function Archive() {
                         {job.repoId}
                       </span>
                       <Badge tone={job.source === "trending" ? "wot" : "info"}>
-                        {job.source === "trending" ? "trending" : "user"}
+                        {job.source === "trending" ? t("browse.archive.trending") : t("browse.archive.user")}
                       </Badge>
                     </div>
                     <div className="font-mono text-[11px] text-ink-faint">
-                      {job.type} @ {job.commitSha.slice(0, 12)} · {job.filesTotal} files ·{" "}
-                      {humanSize(job.bytesTotal)}
+                      {t("browse.job.meta", {
+                        type: t(job.type === "dataset" ? "browse.type.datasetLower" : "browse.type.modelLower"),
+                        revision: job.commitSha.slice(0, 12),
+                        files: job.filesTotal,
+                        size: humanSize(job.bytesTotal),
+                      })}
                     </div>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-dim">
                     <Clock className="w-3 h-3" aria-hidden="true" />
-                    queued
+                    {t("browse.archive.queued")}
                   </span>
                 </div>
               ))}
@@ -527,7 +539,7 @@ export default function Archive() {
         {history.length > 0 && (
           <div className="space-y-2">
             <div className="font-mono text-[10px] uppercase tracking-widest text-ink-faint">
-              Recent Archives ({history.length})
+              {t("browse.archive.recent", { count: history.length })}
             </div>
             <div className="space-y-2">
               {history.map((job) => {
@@ -542,14 +554,18 @@ export default function Archive() {
                         {job.source === "trending" && (
                           <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-ink-faint">
                             <Sparkles className="w-2.5 h-2.5 text-warn" aria-hidden="true" />
-                            trending
+                            {t("browse.archive.trending")}
                           </span>
                         )}
                       </div>
                       <div className="font-mono text-[11px] text-ink-faint">
-                        {job.type} @ {job.commitSha.slice(0, 12)} · {job.filesTotal} files ·{" "}
-                        {humanSize(job.bytesTotal)} · {relativeTime(job.completedAt)}
-                        {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} reused`}
+                        {t("browse.job.meta", {
+                          type: t(job.type === "dataset" ? "browse.type.datasetLower" : "browse.type.modelLower"),
+                          revision: job.commitSha.slice(0, 12),
+                          files: job.filesTotal,
+                          size: humanSize(job.bytesTotal),
+                        })} · {job.completedAt ? relativeTime(job.completedAt) : "—"}
+                        {!!job.cachedBytes && ` · ${humanSize(job.cachedBytes)} ${t("browse.unit.reused")}`}
                       </div>
                       {!ok && job.error && (
                         <div className="font-mono text-[11px] text-danger break-words pt-0.5">
@@ -567,18 +583,18 @@ export default function Archive() {
                             void copyJobBadge(job);
                           }}
                           className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary transition-colors cursor-pointer"
-                          title="Copy live NostrFace README.md Markdown badge"
+                          title={t("browse.archive.copyBadgeTitle")}
                         >
                           {copiedBadgeId === job.id ? (
                             <Check className="w-3 h-3 text-ok" aria-hidden="true" />
                           ) : (
                             <Award className="w-3 h-3 text-primary" aria-hidden="true" />
                           )}
-                          {copiedBadgeId === job.id ? "Copied Badge" : "Copy Badge"}
+                          {copiedBadgeId === job.id ? t("browse.archive.copiedBadge") : t("browse.archive.copyBadge")}
                         </button>
                         <span className="inline-flex items-center gap-1 rounded border border-ok/40 bg-ok-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ok">
                           <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                          completed
+                          {t("browse.archive.completed")}
                         </span>
                       </div>
                     ) : (
@@ -589,19 +605,19 @@ export default function Archive() {
                             disabled={retryingId === job.id || submitting}
                             onClick={() => void retryJob(job)}
                             className="inline-flex items-center gap-1 rounded border border-edge-strong bg-panel px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-dim hover:border-primary hover:text-primary disabled:opacity-50 transition-colors cursor-pointer"
-                            title={`Re-enqueue ${job.repoId}`}
+                            title={t("browse.archive.retryTitle", { repo: job.repoId })}
                           >
                             {retryingId === job.id ? (
                               <Loader2 className="w-3 h-3 animate-spin text-primary" aria-hidden="true" />
                             ) : (
                               <RefreshCw className="w-3 h-3 text-primary" aria-hidden="true" />
                             )}
-                            {retryingId === job.id ? "Retrying…" : "Retry"}
+                            {retryingId === job.id ? t("browse.archive.retrying") : t("browse.archive.retry")}
                           </button>
                         )}
                         <span className="inline-flex items-center gap-1 rounded border border-danger/40 bg-danger-tint px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-danger">
                           <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                          failed
+                          {t("browse.archive.failed")}
                         </span>
                       </div>
                     )}
